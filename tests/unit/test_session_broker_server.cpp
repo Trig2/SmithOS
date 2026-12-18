@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <sys/un.h>
+#include <sys/time.h>
+#include <string>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
