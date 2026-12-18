@@ -59,13 +59,14 @@ The `AuditLogger` provides a persistent SQLite audit trail. Every manager D-Bus 
 
 ## Polkit Integration
 
-The `PolkitAuthority` provides secure privilege escalation:
+The `PolkitAuthority` is a low-level wrapper around PolicyKit; it is not yet a complete or integrated privilege-escalation workflow.
 
 - **Synchronous checks**: `checkAuthorization(actionId, subject)`
-- **User interaction**: `obtainAuthorization()` triggers polkit authentication dialog
-- **Subjects**: Unix user, Unix process
-- **Temporary authorizations**: Cached elevation tokens
+- **User interaction**: `obtainAuthorization()` requests authorization with user interaction enabled
+- **Subjects**: Unix user and Unix process; numeric subject IDs are strictly parsed
+- **Temporary authorizations**: The wrapper returns a temporary authorization ID when PolicyKit provides one; SmithOS does not yet manage or bind these IDs to manager operations
 - **Actions**: Custom action IDs per privileged operation (e.g., `org.smithos.service.start`)
+- **Identity requirement**: Subject IDs must be derived from trusted D-Bus/system credentials, never accepted from AI-supplied arguments or an untrusted frontend
 
 ## Authorization Flow
 
@@ -108,7 +109,7 @@ The following are known limitations of the current implementation. The architect
 - The D-Bus authorization middleware is wired to each `ManagerService` and checks the caller's daemon-resolved UID against `PermissionManager` before dispatch. Unknown methods and all decisions other than `Allow` are denied. Direct in-process manager and `SystemAgent` capability calls are not covered by this gateway.
 - D-Bus identity includes a daemon-resolved UID; PID resolution is best-effort. Existing context-aware handlers can still receive the full context when requested.
 - `RequireConfirmation` and `RequireElevation` are decision results only. There is no secure confirmation lifecycle that binds approval to the exact user, operation, arguments, expiry, and one-time execution.
-- `PolkitAuthority` is not yet wired into each privileged manager operation.
+- `PolkitAuthority` is not yet wired into each privileged manager operation. Its subject parameter is a caller-supplied API input, so integrations must construct it from daemon-verified caller credentials; the wrapper itself does not authenticate the subject string.
 - `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
 - Filesystem capabilities accept arbitrary paths and do not yet enforce per-user roots, sandbox boundaries, or protected-path policy.
 - Package install/remove and service/network mutation calls are denied by the D-Bus gateway until a matching policy decision is `Allow`; no confirmation/elevation workflow is connected yet.
@@ -125,7 +126,8 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 | 1 | Error/Result types | ✅ Complete |
 | 1 | Structured logging | ✅ Complete |
 | 2 | Permission Manager | 🟡 Enforced for manager D-Bus calls; direct capability calls and approval/elevation remain open |
-| 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |\n| 2 | One-time approval primitive | 🟡 In-memory binding, expiry, single-use and self-approval checks implemented; trusted UI/IPC, audit and manager integration pending |
+| 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
+| 2 | One-time approval primitive | 🟡 In-memory binding, expiry, single-use and self-approval checks implemented; trusted UI/IPC, audit and manager integration pending |
 | 2 | Polkit Authority | 🟡 Wrapper implemented; manager integration incomplete |
 | 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
 | 3 | Application Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
