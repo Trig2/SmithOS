@@ -16,6 +16,7 @@ target_include_directories(smithos_security PUBLIC
 target_link_libraries(smithos_security PUBLIC
     smithos_core
     smithos_storage
+    smithos_ipc
     ${POLKIT_GOBJECT_1_LIBRARIES}
 )
 
