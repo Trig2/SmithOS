@@ -3,6 +3,7 @@
 #include <smithos/security/security_runtime.hpp>
 #include <filesystem>
 #include <fstream>
+#include <cerrno>
 
 using namespace smithos::managers;
 
@@ -163,5 +164,48 @@ TEST(FilesystemManagerTest, RegistersApprovalExecutorsForEveryMutation) {
     EXPECT_FALSE(security.registerApprovedOperation("filesystem.move", duplicateExecutor).ok());
     EXPECT_FALSE(security.registerApprovedOperation("filesystem.mkdir", duplicateExecutor).ok());
 
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, RejectsSymlinkTargetsWhenReadingFiles) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "smithos_fs_symlink_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path target = directory / "target.txt";
+    const fs::path link = directory / "link.txt";
+    std::ofstream(target) << "protected";
+    fs::create_symlink(target, link);
+
+    auto result = mgr.readFile(link.string());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), ELOOP);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, RejectsFilesLargerThanReadLimit) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "smithos_fs_size_limit_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path file = directory / "large.bin";
+    std::ofstream(file).close();
+    fs::resize_file(file, 16 * 1024 * 1024 + 1);
+
+    auto result = mgr.readFile(file.string());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), EFBIG);
+
+    fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
