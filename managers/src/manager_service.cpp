@@ -211,10 +211,6 @@ Result<void> ManagerService::start() {
         }
 
         const bool granted = decision.value().decision == PermissionDecision::Allow;
-        const std::string reason = (granted ? "granted: " : "denied: ") +
-            decision.value().reason;
-        auto audited = auditDecision(requestId, reason, granted);
-        if (!audited.ok()) return audited;
 
         if (decision.value().decision == PermissionDecision::RequireConfirmation) {
             if (!securityRuntime_ || context.sender.empty()) {
@@ -244,6 +240,11 @@ Result<void> ManagerService::start() {
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
                 reason + "; review it through org.smithos.Approval"));
         }
+
+        const std::string reason = (granted ? "granted: " : "denied: ") +
+            decision.value().reason;
+        auto audited = auditDecision(requestId, reason, granted);
+        if (!audited.ok()) return audited;
 
         if (!granted) {
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
