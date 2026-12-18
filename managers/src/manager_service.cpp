@@ -245,6 +245,15 @@ Result<void> ManagerService::start() {
 }
 
 Result<void> ManagerService::stop() {
+    // Backend::shutdown() runs stop() before shutdown(). Derived shutdown()
+    // methods may also call stop(), so make the operation safely idempotent.
+    // In particular, do not try to unregister D-Bus objects after the
+    // connection has already been closed by an earlier stop().
+    if (!dbus_.isConnected()) {
+        setState(ServiceState::Stopped);
+        return Result<void>(SmithError::Ok());
+    }
+
     auto res = unregisterMethods();
     if (!res.ok()) {
         SMITHOS_WARN("managers", "Failed to unregister methods for " + id() + ": " + res.error().message());
