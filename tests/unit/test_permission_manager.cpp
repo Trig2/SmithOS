@@ -135,3 +135,34 @@ TEST(PermissionManagerTest, AddRemovePolicy) {
     auto notFound = pm.getPolicy("custom.tool");
     EXPECT_FALSE(notFound.ok());
 }
+
+TEST(PermissionManagerTest, EnforcesPerUserAuthorizationRateLimit) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    PermissionPolicy policy;
+    policy.toolName = "test.rate_limited";
+    policy.classification = OperationClass::ReadOnly;
+    policy.defaultDecision = PermissionDecision::Allow;
+    policy.rateLimitPerMinute = 2;
+    ASSERT_TRUE(pm.addPolicy(policy).ok());
+
+    AuthorizationRequest request;
+    request.requestId = "rate-limit";
+    request.toolName = policy.toolName;
+    request.userId = "test-user";
+    request.operation = "read";
+
+    auto first = pm.authorize(request);
+    auto second = pm.authorize(request);
+    auto third = pm.authorize(request);
+
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(second.ok());
+    ASSERT_TRUE(third.ok());
+    EXPECT_EQ(first.value().decision, PermissionDecision::Allow);
+    EXPECT_EQ(second.value().decision, PermissionDecision::Allow);
+    EXPECT_EQ(third.value().decision, PermissionDecision::Deny);
+    EXPECT_EQ(third.value().reason, "authorization rate limit exceeded");
+}
