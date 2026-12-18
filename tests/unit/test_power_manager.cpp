@@ -132,13 +132,8 @@ TEST(PowerManagerTest, SetBrightness) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.setBrightness(50);
-    if (!result.ok()) {
-        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
-    } else {
-        auto brightness = mgr.getBrightness();
-        ASSERT_TRUE(brightness.ok());
-        mgr.setBrightness(100);
-    }
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
     ASSERT_TRUE(mgr.stop().ok());
 }
 
