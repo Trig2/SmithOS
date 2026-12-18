@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -36,12 +37,6 @@ public:
     // IDs are generated from the operating-system CSPRNG and are single-use.
     smithos::core::Result<std::string> requestApproval(const ApprovalRequest& request);
 
-    // Called only by a trusted, user-authenticated approval frontend/broker.
-    // The requester cannot approve its own request.
-    smithos::core::Result<void> decide(const std::string& requestId,
-                                       const std::string& approverPrincipal,
-                                       bool approved);
-
     // Atomically consumes an approval only when the submitted operation and
     // complete argument map match the original request.
     smithos::core::Result<void> consume(const std::string& requestId,
@@ -51,6 +46,14 @@ public:
     void purgeExpired();
 
 private:
+    friend class ApprovalBroker;
+
+    smithos::core::Result<void> decideAuthenticated(
+        const std::string& requestId,
+        const std::string& approverPrincipal,
+        bool approved,
+        const std::function<smithos::core::Result<void>()>& beforeCommit);
+
     enum class State { Pending, Approved, Denied };
     struct Entry {
         ApprovalRequest request;
