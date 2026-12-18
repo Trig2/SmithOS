@@ -1,4 +1,5 @@
 #include "smithos/managers/manager_service.hpp"
+#include "smithos/security/security_runtime.hpp"
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 
@@ -90,6 +91,10 @@ void ManagerService::setDbusNameRegistrationEnabled(bool enabled) {
 
 Result<void> ManagerService::initialize() {
     SMITHOS_INFO("managers", "Initializing manager service: " + id());
+    if (securityRuntime_) {
+        auto registered = registerSecurityOperations();
+        if (!registered.ok()) return registered;
+    }
     auto permissionInit = permissionManager_.initialize(nullptr);
     if (!permissionInit.ok()) return permissionInit;
 
