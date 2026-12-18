@@ -65,6 +65,10 @@ public:
     AuditLogger& auditLogger() { return auditLogger_; }
 
 private:
+    smithos::core::Result<void> executeApprovalForCaller(
+        const smithos::ipc::DBusCallContext& caller,
+        const std::string& requestId);
+
     ApprovalManager approvalManager_;
     AuditLogger auditLogger_;
     PolkitAuthority polkitAuthority_;
