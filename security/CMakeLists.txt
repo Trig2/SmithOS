@@ -4,6 +4,7 @@ add_library(smithos_security STATIC
     src/approval_manager.cpp
     src/approval_broker.cpp
     src/polkit_authority.cpp
+    src/polkit_approval_authenticator.cpp
 )
 
 target_include_directories(smithos_security PUBLIC
