@@ -283,7 +283,12 @@ public:
 
             constexpr std::size_t maximumDirectoryEntries = 5000;
             std::size_t visitedEntries = 0;
-            for (const auto& entry : fs::directory_iterator(path)) {
+            std::error_code iterationError;
+            fs::directory_iterator it(path, iterationError);
+            const fs::directory_iterator end;
+            if (iterationError)
+                return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
+            while (it != end) {
                 if (++visitedEntries > maximumDirectoryEntries) {
                     return Result<std::vector<FileInfo>>(SmithError(
                         ErrorCategory::InvalidArgument, E2BIG,
@@ -291,12 +296,18 @@ public:
                 }
                 if (requiredOwner != UINT32_MAX) {
                     struct stat entryStat{};
-                    if (lstat(entry.path().c_str(), &entryStat) != 0 ||
+                    if (lstat(it->path().c_str(), &entryStat) != 0 ||
                         entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
+                        it.increment(iterationError);
+                        if (iterationError)
+                            return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
                         continue;
                     }
                 }
-                result.push_back(makeFileInfo(entry));
+                result.push_back(makeFileInfo(*it));
+                it.increment(iterationError);
+                if (iterationError)
+                    return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
             }
             return Result<std::vector<FileInfo>>(std::move(result));
         } catch (const fs::filesystem_error& ex) {
@@ -337,24 +348,32 @@ public:
             }
 
             std::size_t visited = 0;
-            for (auto it = fs::recursive_directory_iterator(rootPath);
-                 it != fs::recursive_directory_iterator(); ++it) {
+            std::error_code iterationError;
+            fs::recursive_directory_iterator it(rootPath, fs::directory_options::none,
+                                                 iterationError);
+            const fs::recursive_directory_iterator end;
+            if (iterationError)
+                return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
+            while (it != end) {
                 if (++visited > maximumVisitedEntries) {
                     return Result<std::vector<FileInfo>>(SmithError(
                         ErrorCategory::InvalidArgument, E2BIG,
                         "search traversal exceeded the 100000-entry limit; narrow the search root"));
                 }
+                struct stat entryStat{};
+                const bool haveStat = lstat(it->path().c_str(), &entryStat) == 0;
                 if (requiredOwner != UINT32_MAX) {
-                    struct stat entryStat{};
-                    if (lstat(it->path().c_str(), &entryStat) != 0 ||
-                        entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
-                        if (it->is_directory()) it.disable_recursion_pending();
+                    if (!haveStat || entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
+                        if (haveStat && S_ISDIR(entryStat.st_mode))
+                            it.disable_recursion_pending();
+                        it.increment(iterationError);
+                        if (iterationError)
+                            return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
                         continue;
                     }
-                    if (it->is_directory() &&
+                    if (S_ISDIR(entryStat.st_mode) &&
                         (entryStat.st_mode & (S_IRUSR | S_IXUSR)) != (S_IRUSR | S_IXUSR)) {
                         it.disable_recursion_pending();
-                        continue;
                     }
                 }
                 if (it->path().filename().string().find(pattern) != std::string::npos) {
@@ -365,6 +384,9 @@ public:
                     }
                     result.push_back(makeFileInfo(*it));
                 }
+                it.increment(iterationError);
+                if (iterationError)
+                    return Result<std::vector<FileInfo>>(SmithError::fromErrno(iterationError.value()));
             }
             return Result<std::vector<FileInfo>>(std::move(result));
         } catch (const fs::filesystem_error& ex) {
