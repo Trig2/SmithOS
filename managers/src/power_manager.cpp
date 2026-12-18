@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -229,6 +230,34 @@ public:
 PowerManager::PowerManager()
     : ManagerService("power", "org.smithos.PowerManager", "/org/smithos/PowerManager"),
       impl_(std::make_unique<PowerCapabilityImpl>()) {}
+
+Result<void> PowerManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "power manager has no shared security runtime"));
+    }
+
+    auto registered = securityRuntime()->registerApprovedOperation(
+        "power.brightness",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "power.brightness expects one integer percentage"));
+            }
+            return setBrightness(std::get<int32_t>(args[0]));
+        });
+    if (!registered.ok()) return registered;
+
+    return securityRuntime()->registerApprovedOperation(
+        "power.profile",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "power.profile expects one profile identifier"));
+            }
+            return setPowerProfile(std::get<std::string>(args[0]));
+        });
+}
 
 Result<void> PowerManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
