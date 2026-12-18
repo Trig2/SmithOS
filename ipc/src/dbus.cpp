@@ -322,6 +322,12 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                 if (contextResolved) {
                     callContext.hasUnixProcess = resolveUnixProcessId(
                         conn, sender, callContext.processId);
+                    // UID-only identity is insufficient for session routing or
+                    // process-bound authorization. Fail closed if the bus daemon
+                    // cannot provide the sender PID.
+                    if (!callContext.hasUnixProcess || callContext.processId == 0) {
+                        contextResolved = false;
+                    }
                 }
             }
         }
