@@ -14,9 +14,13 @@ namespace {
 class RecordingService final : public Service {
 public:
     RecordingService(std::string id, std::vector<std::string>& events,
-                     bool failInitialize = false, bool failStart = false)
+                     bool failInitialize = false, bool failStart = false,
+                     int startupOrder = 0)
         : Service(std::move(id)), events_(events),
-          failInitialize_(failInitialize), failStart_(failStart) {}
+          failInitialize_(failInitialize), failStart_(failStart),
+          startupOrder_(startupOrder) {}
+
+    int startupOrder() const override { return startupOrder_; }
 
     Result<void> initialize() override {
         events_.push_back(id() + ".initialize");
@@ -50,6 +54,7 @@ private:
     std::vector<std::string>& events_;
     bool failInitialize_;
     bool failStart_;
+    int startupOrder_;
 };
 
 void resetBackend(Backend& backend) {
@@ -131,4 +136,32 @@ TEST(BackendTest, RollsBackStartedServicesWhenAServiceFailsToStart) {
     for (const auto& service : backend.services()) {
         EXPECT_TRUE(backend.unregisterService(service->id()).ok());
     }
+}
+
+TEST(BackendTest, HonorsServiceStartupOrderAndReversesItForShutdown) {
+    auto& backend = Backend::instance();
+    resetBackend(backend);
+
+    std::vector<std::string> events;
+    // Register in reverse dependency order and use IDs whose lexical order
+    // would also put the manager first. Explicit lifecycle order must win.
+    ASSERT_TRUE(backend.registerService(
+        std::make_shared<RecordingService>("a-manager", events, false, false, 100)).ok());
+    ASSERT_TRUE(backend.registerService(
+        std::make_shared<RecordingService>("z-security", events, false, false, -100)).ok());
+
+    ASSERT_TRUE(backend.initialize().ok());
+    ASSERT_TRUE(backend.start().ok());
+    ASSERT_TRUE(backend.stop().ok());
+    ASSERT_TRUE(backend.shutdown().ok());
+
+    EXPECT_EQ(events, (std::vector<std::string>{
+        "z-security.initialize", "a-manager.initialize",
+        "z-security.start", "a-manager.start",
+        "a-manager.stop", "z-security.stop",
+        "a-manager.shutdown", "z-security.shutdown"
+    }));
+
+    EXPECT_TRUE(backend.unregisterService("a-manager").ok());
+    EXPECT_TRUE(backend.unregisterService("z-security").ok());
 }
