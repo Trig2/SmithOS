@@ -274,9 +274,12 @@ Result<void> DbusConnection::connect(bool systemBus) {
     DBusError error;
     dbus_error_init(&error);
 
+    // Each DbusConnection owns an independent connection. dbus_bus_get()
+    // returns a process-wide shared connection, which breaks isolation when
+    // client and service objects coexist in the same process.
     DBusConnection* conn = systemBus
-        ? dbus_bus_get(DBUS_BUS_SYSTEM, &error)
-        : dbus_bus_get(DBUS_BUS_SESSION, &error);
+        ? dbus_bus_get_private(DBUS_BUS_SYSTEM, &error)
+        : dbus_bus_get_private(DBUS_BUS_SESSION, &error);
 
     if (dbus_error_is_set(&error)) {
         dbus_error_free(&error);
@@ -451,7 +454,7 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
 
     DBusPendingCall* pending = nullptr;
     if (!dbus_connection_send_with_reply(static_cast<DBusConnection*>(connection_.get()),
-                                          msg, &pending, -1)) {
+                                          msg, &pending, 5000)) {
         dbus_message_unref(msg);
         return Result<void>(SmithError(ErrorCategory::Ipc, 0,
             "failed to send method call"));
