@@ -1,6 +1,7 @@
 add_library(smithos_ipc STATIC
     src/dbus.cpp
     src/session_broker_protocol.cpp
+    src/session_broker_listener.cpp
 )
 
 target_include_directories(smithos_ipc PUBLIC
