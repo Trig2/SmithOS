@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/power_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -139,4 +140,20 @@ TEST(PowerManagerTest, SetBrightness) {
         mgr.setBrightness(100);
     }
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, RegistersApprovalExecutorsForMutations) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    PowerManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+    EXPECT_FALSE(security.registerApprovedOperation("power.brightness", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.profile", duplicateExecutor).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
