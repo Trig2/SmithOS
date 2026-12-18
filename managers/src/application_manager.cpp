@@ -326,7 +326,7 @@ public:
         // Exec grammar until a full spec-compliant parser is integrated.
         // Quoting/escaping and embedded field codes must never be interpreted
         // as ordinary argv text, and PATH lookup must not depend on daemon env.
-        if (app.exec.find_first_of("\\"'\\\\\\n\\r") != std::string::npos) {
+        if (app.exec.find_first_of("\"'\\\n\r") != std::string::npos) {
             return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "desktop Exec quoting, escaping, or multiline commands are not supported"));
         }
