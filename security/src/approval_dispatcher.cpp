@@ -101,10 +101,17 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
         executor = registered->second;
     }
 
+    // ApprovalExecutionGate consumes the one-time approval before invoking
+    // the executor. Track that boundary explicitly: executor failure must not
+    // leave a stale dispatcher entry that can be retried or accumulate forever.
+    // A failed preflight audit or failed consume does not invoke this callback,
+    // so the pending dispatcher entry remains available when appropriate.
+    bool executorInvoked = false;
     auto result = gate_.execute(requestId, originalRequest, auditUserId, [&]() {
+        executorInvoked = true;
         return executor(exactArguments);
     });
-    if (result.ok()) {
+    if (executorInvoked) {
         std::lock_guard<std::mutex> lock(mutex_);
         requests_.erase(requestId);
     }
