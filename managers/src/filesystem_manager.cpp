@@ -169,6 +169,11 @@ public:
             std::size_t visited = 0;
             for (auto it = fs::recursive_directory_iterator(rootPath);
                  it != fs::recursive_directory_iterator(); ++it) {
+                if (++visited > maximumVisitedEntries) {
+                    return Result<std::vector<FileInfo>>(SmithError(
+                        ErrorCategory::InvalidArgument, E2BIG,
+                        "search traversal exceeded the 100000-entry limit; narrow the search root"));
+                }
                 if (requiredOwner != UINT32_MAX) {
                     struct stat entryStat{};
                     if (lstat(it->path().c_str(), &entryStat) != 0 ||
@@ -181,11 +186,6 @@ public:
                         it.disable_recursion_pending();
                         continue;
                     }
-                }
-                if (++visited > maximumVisitedEntries) {
-                    return Result<std::vector<FileInfo>>(SmithError(
-                        ErrorCategory::InvalidArgument, E2BIG,
-                        "search traversal exceeded the 100000-entry limit; narrow the search root"));
                 }
                 if (it->path().filename().string().find(pattern) != std::string::npos) {
                     if (result.size() >= maximumSearchResults) {
