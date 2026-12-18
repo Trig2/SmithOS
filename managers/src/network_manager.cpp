@@ -568,30 +568,35 @@ Result<void> NetworkManager::registerMethods() {
          }},
         {"GetInterfaceInfo", "s", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetInterfaceInfo expects one interface name"));
              auto res = getInterfaceInfo(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
          {"SetInterfaceUp", "s", "",
           [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "SetInterfaceUp expects one interface name"));
               auto res = setInterfaceUp(args[0]);
               if (!res.ok()) return Result<std::vector<std::string>>(res.error());
               return Result<std::vector<std::string>>(std::vector<std::string>{});
           }},
          {"SetInterfaceDown", "s", "",
           [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "SetInterfaceDown expects one interface name"));
               auto res = setInterfaceDown(args[0]);
               if (!res.ok()) return Result<std::vector<std::string>>(res.error());
               return Result<std::vector<std::string>>(std::vector<std::string>{});
           }},
          {"SetStaticIP", "ssss", "",
           [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              if (args.size() != 4) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "SetStaticIP expects four arguments"));
               auto res = setStaticIP(args[0], args[1], args[2], args[3]);
               if (!res.ok()) return Result<std::vector<std::string>>(res.error());
               return Result<std::vector<std::string>>(std::vector<std::string>{});
           }},
          {"SetDHCP", "s", "",
           [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "SetDHCP expects one interface name"));
               auto res = setDHCP(args[0]);
               if (!res.ok()) return Result<std::vector<std::string>>(res.error());
               return Result<std::vector<std::string>>(std::vector<std::string>{});
@@ -611,6 +616,7 @@ Result<void> NetworkManager::registerMethods() {
           }},
         {"GetConnectionInfo", "s", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetConnectionInfo expects one interface name"));
              auto res = getConnectionInfo(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
