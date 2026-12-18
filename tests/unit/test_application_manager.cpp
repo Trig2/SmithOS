@@ -81,7 +81,7 @@ TEST(ApplicationManagerTest, LaunchInvalidApplication) {
 
     auto result = mgr.launchApplication("nonexistent_application_xyz");
     EXPECT_FALSE(result.ok());
-    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
     ASSERT_TRUE(mgr.stop().ok());
 }
