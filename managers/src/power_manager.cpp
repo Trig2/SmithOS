@@ -30,16 +30,6 @@ static std::string readFile(const std::string& path) {
     return buffer.str();
 }
 
-static std::vector<std::string> split(const std::string& s, char delim) {
-    std::vector<std::string> result;
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, delim)) {
-        result.push_back(item);
-    }
-    return result;
-}
-
 class PowerManager::PowerCapabilityImpl {
 public:
     struct BatteryInfo {
