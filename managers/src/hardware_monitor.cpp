@@ -15,6 +15,10 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <arpa/inet.h>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace smithos::managers {
 
@@ -26,6 +30,29 @@ using smithos::system::NetworkInfo;
 using smithos::system::PowerInfo;
 using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
+
+template <typename Integer>
+static bool parseInteger(const std::string& raw, Integer& value) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
+           *begin == '\\n' || *begin == '\\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
+           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    if (begin == end) return false;
+    const auto parsed = std::from_chars(begin, end, value, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
+static bool parseUptimeSeconds(const std::string& raw, double& value) {
+    const char* begin = raw.c_str();
+    char* end = nullptr;
+    errno = 0;
+    value = std::strtod(begin, &end);
+    return errno == 0 && end != begin && std::isfinite(value) &&
+           value >= 0.0 && (*end == ' ' || *end == '\\t' ||
+           *end == '\\n' || *end == '\\r' || *end == '\\0');
+}
 
 static std::string readFile(const std::string& path) {
     std::ifstream file(path);
@@ -77,9 +104,11 @@ public:
 
             std::string sizeStr = readFile("/sys/block/" + name + "/size");
             if (!sizeStr.empty()) {
-                uint64_t sectors = std::stoull(sizeStr);
-                uint64_t bytes = sectors * 512;
-                info.storageDevices.emplace_back(name, bytes);
+                uint64_t sectors = 0;
+                if (parseInteger(sizeStr, sectors) &&
+                    sectors <= std::numeric_limits<uint64_t>::max() / 512) {
+                    info.storageDevices.emplace_back(name, sectors * 512);
+                }
             }
         }
 
@@ -133,8 +162,10 @@ public:
             std::string txPath = "/sys/class/net/" + info.interface + "/statistics/tx_bytes";
             std::string rxStr = readFile(rxPath);
             std::string txStr = readFile(txPath);
-            info.rxBytes = rxStr.empty() ? 0 : std::stoull(rxStr);
-            info.txBytes = txStr.empty() ? 0 : std::stoull(txStr);
+            uint64_t rxBytes = 0;
+            uint64_t txBytes = 0;
+            info.rxBytes = parseInteger(rxStr, rxBytes) ? rxBytes : 0;
+            info.txBytes = parseInteger(txStr, txBytes) ? txBytes : 0;
 
             result.push_back(std::move(info));
         }
@@ -158,8 +189,10 @@ public:
             if (type == "Battery") {
                 info.onBattery = true;
                 std::string capacityStr = readFile(entry.path() / "capacity");
-                if (!capacityStr.empty()) {
-                    info.batteryPercent = std::stoi(capacityStr);
+                int capacity = 0;
+                if (parseInteger(capacityStr, capacity) &&
+                    capacity >= 0 && capacity <= 100) {
+                    info.batteryPercent = capacity;
                 }
                 std::string status = readFile(entry.path() / "status");
                 if (!status.empty() && status.back() == '\n') status.pop_back();
@@ -168,10 +201,17 @@ public:
                 std::string energyNow = readFile(entry.path() / "energy_now");
                 std::string powerNow = readFile(entry.path() / "power_now");
                 if (!energyNow.empty() && !powerNow.empty()) {
-                    uint64_t energy = std::stoull(energyNow);
-                    uint64_t power = std::stoull(powerNow);
-                    if (power > 0) {
-                        info.timeRemainingMinutes = (int)(energy * 60 / power);
+                    uint64_t energy = 0;
+                    uint64_t power = 0;
+                    if (parseInteger(energyNow, energy) &&
+                        parseInteger(powerNow, power) && power > 0) {
+                        const long double minutes =
+                            (static_cast<long double>(energy) * 60.0L) /
+                            static_cast<long double>(power);
+                        if (minutes >= 0.0L &&
+                            minutes <= static_cast<long double>(std::numeric_limits<int>::max())) {
+                            info.timeRemainingMinutes = static_cast<int>(minutes);
+                        }
                     }
                 }
                 break;
@@ -190,10 +230,15 @@ public:
         if (uptimeStr.empty()) {
             return Result<std::string>(SmithError(ErrorCategory::Io, 0, "failed to read uptime"));
         }
-        double uptime = std::stod(uptimeStr);
-        int days = (int)(uptime / 86400);
-        int hours = (int)((uptime - days * 86400) / 3600);
-        int minutes = (int)((uptime - days * 86400 - hours * 3600) / 60);
+        double uptime = 0.0;
+        if (!parseUptimeSeconds(uptimeStr, uptime) ||
+            uptime / 86400.0 > static_cast<double>(std::numeric_limits<int>::max())) {
+            return Result<std::string>(SmithError(ErrorCategory::Io, 0,
+                "system uptime contains an invalid or out-of-range value"));
+        }
+        const int days = static_cast<int>(uptime / 86400.0);
+        const int hours = static_cast<int>(std::fmod(uptime, 86400.0) / 3600.0);
+        const int minutes = static_cast<int>(std::fmod(uptime, 3600.0) / 60.0);
 
         std::stringstream ss;
         if (days > 0) ss << days << "d ";
@@ -210,7 +255,9 @@ public:
                 std::string tempStr = readFile(entry.path() / "temp");
                 std::string typeStr = readFile(entry.path() / "type");
                 if (!tempStr.empty() && !typeStr.empty()) {
-                    long temp = std::stol(tempStr) / 1000;
+                    long rawTemperature = 0;
+                    if (!parseInteger(tempStr, rawTemperature)) continue;
+                    const long temp = rawTemperature / 1000;
                     if (!typeStr.empty() && typeStr.back() == '\n') typeStr.pop_back();
                     sensors.push_back(name + " (" + typeStr + "): " + std::to_string(temp) + "°C");
                 }
@@ -248,9 +295,12 @@ public:
             std::string sizeStr = readFile("/sys/block/" + name + "/size");
             std::string modelStr = readFile("/sys/block/" + name + "/device/model");
             if (!sizeStr.empty()) {
-                uint64_t sectors = std::stoull(sizeStr);
-                uint64_t bytes = sectors * 512;
-                double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+                uint64_t sectors = 0;
+                if (!parseInteger(sizeStr, sectors) ||
+                    sectors > std::numeric_limits<uint64_t>::max() / 512) continue;
+                const uint64_t bytes = sectors * 512;
+                const double gb = static_cast<double>(bytes) /
+                    (1024.0 * 1024.0 * 1024.0);
                 result += name + ": " + std::to_string(gb) + " GB";
                 if (!modelStr.empty()) {
                     if (!modelStr.empty() && modelStr.back() == '\n') modelStr.pop_back();
