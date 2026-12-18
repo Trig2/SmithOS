@@ -53,6 +53,16 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
     if (pipe(pipefd) < 0)
         return Result<CommandResult>(SmithError::fromErrno(errno));
 
+    // Build argv and resolve the fixed executable before fork. Only async-
+    // signal-safe operations are performed in the child before exec.
+    std::vector<char*> argv;
+    argv.reserve(arguments.size() + 1);
+    for (const auto& argument : arguments)
+        argv.push_back(const_cast<char*>(argument.c_str()));
+    argv.push_back(nullptr);
+    const std::string executable = arguments.front() == "systemctl"
+        ? "/usr/bin/systemctl" : "/usr/bin/journalctl";
+
     pid_t pid = fork();
     if (pid < 0) {
         const int savedErrno = errno;
@@ -65,13 +75,6 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
         close(pipefd[0]);
         if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
         close(pipefd[1]);
-        std::vector<char*> argv;
-        argv.reserve(arguments.size() + 1);
-        for (const auto& argument : arguments)
-            argv.push_back(const_cast<char*>(argument.c_str()));
-        argv.push_back(nullptr);
-        const std::string executable = arguments.front() == "systemctl"
-            ? "/usr/bin/systemctl" : "/usr/bin/journalctl";
         execv(executable.c_str(), argv.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
