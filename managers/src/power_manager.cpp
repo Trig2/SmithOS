@@ -276,7 +276,7 @@ Result<void> PowerManager::registerMethods() {
          }},
         {"Shutdown", "", "",
          [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
-             auto res = shutdown();
+             auto res = requestShutdown();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
@@ -359,7 +359,7 @@ Result<void> PowerManager::hibernate() {
     return impl_->hibernate();
 }
 
-Result<void> PowerManager::shutdown() {
+Result<void> PowerManager::requestShutdown() {
     return impl_->shutdown();
 }
 
