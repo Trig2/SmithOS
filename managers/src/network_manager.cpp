@@ -15,6 +15,8 @@
 #include <cstring>
 #include <charconv>
 #include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -202,13 +204,62 @@ public:
     }
 
     Result<void> setDnsServers(const std::vector<std::string>& dnsServers) {
-        std::ofstream file("/etc/resolv.conf");
-        if (!file.is_open()) {
-            return Result<void>(SmithError::fromErrno(errno));
+        if (dnsServers.empty() || dnsServers.size() > 6) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "DNS configuration requires between one and six servers"));
         }
+
+        std::string contents;
         for (const auto& dns : dnsServers) {
-            file << "nameserver " << dns << "\n";
+            in_addr ipv4{};
+            in6_addr ipv6{};
+            if (inet_pton(AF_INET, dns.c_str(), &ipv4) != 1 &&
+                inet_pton(AF_INET6, dns.c_str(), &ipv6) != 1) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "invalid DNS server address: " + dns));
+            }
+            contents += "nameserver " + dns + "\\n";
         }
+
+        // resolv.conf is commonly managed through a symlink by NetworkManager
+        // or systemd-resolved. Never follow or replace such a link: doing so
+        // could silently disable the system's resolver integration.
+        const int fd = open("/etc/resolv.conf", O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) return Result<void>(SmithError::fromErrno(errno));
+        struct stat metadata{};
+        if (fstat(fd, &metadata) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (!S_ISREG(metadata.st_mode)) {
+            close(fd);
+            return Result<void>(SmithError(ErrorCategory::Permission, 0,
+                "/etc/resolv.conf is not a regular file; refusing to modify managed resolver configuration"));
+        }
+        if (ftruncate(fd, 0) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+
+        size_t written = 0;
+        while (written < contents.size()) {
+            const ssize_t count = write(fd, contents.data() + written, contents.size() - written);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) {
+                const int error = count < 0 ? errno : EIO;
+                close(fd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+            written += static_cast<size_t>(count);
+        }
+        if (fsync(fd) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (close(fd) != 0) return Result<void>(SmithError::fromErrno(errno));
         return Result<void>(SmithError::Ok());
     }
 
