@@ -275,7 +275,7 @@ ProcessManager::ProcessManager()
 Result<void> ProcessManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"ListProcesses", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = listProcesses();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
