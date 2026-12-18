@@ -187,7 +187,7 @@ public:
             close(pipefd[0]);
             if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
             close(pipefd[1]);
-            execlp("powerprofilesctl", "powerprofilesctl", "list",
+            execl("/usr/bin/powerprofilesctl", "powerprofilesctl", "list",
                    static_cast<char*>(nullptr));
             _exit(127);
         }
@@ -245,7 +245,7 @@ public:
             return Result<void>(SmithError::fromErrno(errno));
         }
         if (pid == 0) {
-            execlp("powerprofilesctl", "powerprofilesctl", "set",
+            execl("/usr/bin/powerprofilesctl", "powerprofilesctl", "set",
                    profile.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
