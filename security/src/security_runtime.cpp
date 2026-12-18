@@ -193,7 +193,8 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
     }
 
     const std::string userId = std::to_string(caller.userId);
-    const std::string requesterPrincipal = "unix-user:" + userId;
+    const std::string requesterPrincipal =
+        "dbus-sender:" + caller.sender + "|unix-user:" + userId;
     return approvalDispatcher_.executeStored(
         requestId, requesterPrincipal, userId);
 }
