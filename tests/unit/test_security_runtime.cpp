@@ -42,7 +42,7 @@ TEST(SecurityRuntimeTest, RejectsUnregisteredApprovedOperation) {
     EXPECT_FALSE(result.ok());
 }
 
-TEST(SecurityRuntimeTest, RejectsRegistrationAfterRuntimeStarts) {
+TEST(SecurityRuntimeTest, AllowsTrustedRegistrationBeforeRuntimeStarts) {
     SecurityRuntime runtime;
     auto result = runtime.registerApprovedOperation("filesystem.delete",
         [](const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
