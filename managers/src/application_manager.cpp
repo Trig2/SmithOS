@@ -216,6 +216,10 @@ public:
     }
 
     Result<void> terminateApplication(int pid) {
+        if (pid <= 1) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "application termination requires a PID greater than 1"));
+        }
         if (kill(pid, SIGTERM) != 0) {
             return Result<void>(SmithError::fromErrno(errno));
         }
