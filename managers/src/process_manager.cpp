@@ -136,8 +136,15 @@ public:
                 if (fields >> rawUid &&
                     rawUid <= static_cast<unsigned long>(std::numeric_limits<uid_t>::max())) {
                     const uid_t uid = static_cast<uid_t>(rawUid);
-                    struct passwd* pw = getpwuid(uid);
-                    return pw ? pw->pw_name : std::to_string(uid);
+                    struct passwd pwd{};
+                    struct passwd* entry = nullptr;
+                    long bufferSize = sysconf(_SC_GETPW_R_SIZE_MAX);
+                    if (bufferSize < 1024) bufferSize = 16384;
+                    std::vector<char> buffer(static_cast<std::size_t>(bufferSize));
+                    const int lookup = getpwuid_r(uid, &pwd, buffer.data(),
+                                                  buffer.size(), &entry);
+                    return lookup == 0 && entry && pwd.pw_name
+                        ? std::string(pwd.pw_name) : std::to_string(uid);
                 }
             }
         }
