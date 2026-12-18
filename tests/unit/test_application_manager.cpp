@@ -103,3 +103,17 @@ TEST(ApplicationManagerTest, RegistersApprovalExecutorsForLaunchAndTermination) 
 
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(ApplicationManagerTest, DirectPackageMutationsRequireApproval) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto install = mgr.installPackage("example-package");
+    ASSERT_FALSE(install.ok());
+    EXPECT_EQ(install.error().category(), smithos::core::ErrorCategory::Permission);
+    auto remove = mgr.removePackage("example-package");
+    ASSERT_FALSE(remove.ok());
+    EXPECT_EQ(remove.error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
