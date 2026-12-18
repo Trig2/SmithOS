@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/service_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -117,4 +118,34 @@ TEST(ServiceManagerTest, InvalidService) {
     EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ServiceManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    ServiceManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+    EXPECT_FALSE(security.registerApprovedOperation("service.start", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("service.stop", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("service.restart", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("service.enable", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("service.disable", duplicateExecutor).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(ServiceManagerTest, RejectsInvalidUnitNamesBeforeCommandExecution) {
+    setupTest();
+    ServiceManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    EXPECT_FALSE(mgr.startService("../../unexpected").ok());
+    EXPECT_FALSE(mgr.stopService("-dangerous.service").ok());
+    EXPECT_FALSE(mgr.getServiceStatus("../etc/passwd").ok());
+    EXPECT_FALSE(mgr.getServiceLogs("bad/name.service", 10).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
