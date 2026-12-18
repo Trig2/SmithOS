@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include <smithos/security/approval_manager.hpp>
+#include <smithos/security/approval_broker.hpp>
 
 #include <thread>
 #include <atomic>
@@ -15,85 +15,123 @@ ApprovalRequest sampleRequest() {
     request.lifetime = std::chrono::seconds(30);
     return request;
 }
+
+class TestAuthenticator final : public ApprovalAuthenticator {
+public:
+    std::string principal = "user:1000";
+    smithos::core::Result<std::string> authenticate(
+        const smithos::ipc::DBusCallContext&,
+        const ApprovalSummary&,
+        bool) override {
+        return principal;
+    }
+};
+
+class ApprovalHarness {
+public:
+    ApprovalHarness()
+        : broker(manager, authenticator, audit) {
+        auditReady = audit.initialize(":memory:").ok();
+        caller.sender = ":1.100";
+        caller.userId = 1000;
+        caller.hasUnixUser = true;
+    }
+
+    ApprovalManager manager;
+    TestAuthenticator authenticator;
+    AuditLogger audit;
+    ApprovalBroker broker;
+    smithos::ipc::DBusCallContext caller;
+    bool auditReady = false;
+};
 }
 
 TEST(ApprovalManagerTest, RequiresExplicitApprovalBeforeConsume) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     const auto request = sampleRequest();
-    auto id = manager.requestApproval(request);
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    EXPECT_FALSE(manager.consume(id.value(), request).ok());
-    ASSERT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
-    EXPECT_TRUE(manager.consume(id.value(), request).ok());
+    EXPECT_FALSE(h.manager.consume(id.value(), request).ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
+    EXPECT_TRUE(h.manager.consume(id.value(), request).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsSelfApproval) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     const auto request = sampleRequest();
-    auto id = manager.requestApproval(request);
+    h.authenticator.principal = request.requesterPrincipal;
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    EXPECT_FALSE(manager.decide(id.value(), request.requesterPrincipal, true).ok());
-    EXPECT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
+    EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
+    h.authenticator.principal = "user:1000";
+    EXPECT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsModifiedArgumentsAndPreservesApproval) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     auto request = sampleRequest();
-    auto id = manager.requestApproval(request);
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    ASSERT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
 
     auto modified = request;
     modified.arguments["path"] = "/etc/shadow";
-    EXPECT_FALSE(manager.consume(id.value(), modified).ok());
-    EXPECT_TRUE(manager.consume(id.value(), request).ok());
+    EXPECT_FALSE(h.manager.consume(id.value(), modified).ok());
+    EXPECT_TRUE(h.manager.consume(id.value(), request).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsReplay) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     const auto request = sampleRequest();
-    auto id = manager.requestApproval(request);
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    ASSERT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
-    ASSERT_TRUE(manager.consume(id.value(), request).ok());
-    EXPECT_FALSE(manager.consume(id.value(), request).ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
+    ASSERT_TRUE(h.manager.consume(id.value(), request).ok());
+    EXPECT_FALSE(h.manager.consume(id.value(), request).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsSecondDecision) {
-    ApprovalManager manager;
-    auto id = manager.requestApproval(sampleRequest());
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
+    auto id = h.manager.requestApproval(sampleRequest());
     ASSERT_TRUE(id.ok());
-    ASSERT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
-    EXPECT_FALSE(manager.decide(id.value(), "user:1000", false).ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
+    EXPECT_FALSE(h.broker.decide(h.caller, id.value(), false).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsInvalidLifetime) {
-    ApprovalManager manager;
+    ApprovalHarness h;
     auto request = sampleRequest();
     request.lifetime = std::chrono::minutes(6);
-    EXPECT_FALSE(manager.requestApproval(request).ok());
+    EXPECT_FALSE(h.manager.requestApproval(request).ok());
 }
 
 TEST(ApprovalManagerTest, RejectsExpiredRequest) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     auto request = sampleRequest();
     request.lifetime = std::chrono::seconds(1);
-    auto id = manager.requestApproval(request);
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
     std::this_thread::sleep_for(std::chrono::milliseconds(1010));
-    EXPECT_FALSE(manager.decide(id.value(), "user:1000", true).ok());
+    EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
 }
 
 TEST(ApprovalManagerTest, ConcurrentConsumeSucceedsOnlyOnce) {
-    ApprovalManager manager;
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
     const auto request = sampleRequest();
-    auto id = manager.requestApproval(request);
+    auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    ASSERT_TRUE(manager.decide(id.value(), "user:1000", true).ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
 
     std::atomic<int> successes{0};
-    std::thread first([&] { if (manager.consume(id.value(), request).ok()) ++successes; });
-    std::thread second([&] { if (manager.consume(id.value(), request).ok()) ++successes; });
+    std::thread first([&] { if (h.manager.consume(id.value(), request).ok()) ++successes; });
+    std::thread second([&] { if (h.manager.consume(id.value(), request).ok()) ++successes; });
     first.join();
     second.join();
     EXPECT_EQ(successes.load(), 1);
