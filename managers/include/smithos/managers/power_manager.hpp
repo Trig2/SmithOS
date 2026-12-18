@@ -23,6 +23,11 @@ public:
     PowerManager& operator=(const PowerManager&) = delete;
 
     Result<void> registerMethods() override;
+
+protected:
+    Result<void> registerSecurityOperations() override;
+
+public:
     Result<void> unregisterMethods() override;
 
     Result<std::string> getBatteryInfo();
