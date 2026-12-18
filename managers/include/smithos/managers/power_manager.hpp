@@ -32,7 +32,7 @@ public:
     Result<bool> isOnBattery();
     Result<void> suspend();
     Result<void> hibernate();
-    Result<void> shutdown();
+    Result<void> requestShutdown();
     Result<void> reboot();
     Result<void> setBrightness(int percent);
     Result<int> getBrightness();
