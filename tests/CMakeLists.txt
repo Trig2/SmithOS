@@ -1,6 +1,7 @@
 add_executable(smithos_tests
     unit/test_error.cpp
     unit/test_backend.cpp
+    unit/test_backend_composition.cpp
     unit/test_logging.cpp
     unit/test_config.cpp
     unit/test_database.cpp
@@ -30,6 +31,7 @@ target_include_directories(smithos_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/system/include
     ${CMAKE_SOURCE_DIR}/security/include
     ${CMAKE_SOURCE_DIR}/managers/include
+    ${CMAKE_SOURCE_DIR}/runtime/include
 )
 
 target_link_libraries(smithos_tests PRIVATE
@@ -39,6 +41,7 @@ target_link_libraries(smithos_tests PRIVATE
     smithos_system
     smithos_security
     smithos_managers
+    smithos_runtime
     GTest::gtest_main
     GTest::gtest
 )
