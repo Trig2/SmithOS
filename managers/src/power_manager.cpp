@@ -119,25 +119,31 @@ public:
         return Result<bool>(info.state == "discharging");
     }
 
-    Result<void> suspend() {
-        return Result<void>(SmithError(ErrorCategory::Permission, 0,
-            "suspend requires polkit authorization"));
+    Result<void> runSystemctl(const char* action) {
+        const pid_t pid = fork();
+        if (pid < 0) return Result<void>(SmithError::fromErrno(errno));
+        if (pid == 0) {
+            execl("/usr/bin/systemctl", "systemctl", action,
+                  static_cast<char*>(nullptr));
+            _exit(errno == ENOENT ? 127 : 126);
+        }
+        int status = 0;
+        pid_t waited;
+        do { waited = waitpid(pid, &status, 0); }
+        while (waited < 0 && errno == EINTR);
+        if (waited < 0) return Result<void>(SmithError::fromErrno(errno));
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+            return Result<void>(SmithError(ErrorCategory::Service, code,
+                std::string("systemctl ") + action + " failed"));
+        }
+        return Result<void>(SmithError::Ok());
     }
 
-    Result<void> hibernate() {
-        return Result<void>(SmithError(ErrorCategory::Permission, 0,
-            "hibernate requires polkit authorization"));
-    }
-
-    Result<void> shutdown() {
-        return Result<void>(SmithError(ErrorCategory::Permission, 0,
-            "shutdown requires polkit authorization"));
-    }
-
-    Result<void> reboot() {
-        return Result<void>(SmithError(ErrorCategory::Permission, 0,
-            "reboot requires polkit authorization"));
-    }
+    Result<void> suspend() { return runSystemctl("suspend"); }
+    Result<void> hibernate() { return runSystemctl("hibernate"); }
+    Result<void> shutdown() { return runSystemctl("poweroff"); }
+    Result<void> reboot() { return runSystemctl("reboot"); }
 
     Result<void> setBrightness(int percent) {
         if (percent < 0 || percent > 100) {
@@ -287,6 +293,25 @@ Result<void> PowerManager::registerSecurityOperations() {
             }
             return executeApprovedMutation("power.brightness", [&] { return setBrightness(std::get<int32_t>(args[0])); });
         });
+    if (!registered.ok()) return registered;
+
+    const auto registerPowerAction = [this](const std::string& operation,
+                                                   std::function<Result<void>()> action) {
+        return securityRuntime()->registerApprovedOperation(operation,
+            [this, operation, action = std::move(action)](
+                const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+                if (!args.empty()) return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    operation + " does not accept arguments"));
+                return executeApprovedMutation(operation, action);
+            });
+    };
+    registered = registerPowerAction("power.suspend", [this] { return suspend(); });
+    if (!registered.ok()) return registered;
+    registered = registerPowerAction("power.hibernate", [this] { return hibernate(); });
+    if (!registered.ok()) return registered;
+    registered = registerPowerAction("power.shutdown", [this] { return requestShutdown(); });
+    if (!registered.ok()) return registered;
+    registered = registerPowerAction("power.reboot", [this] { return reboot(); });
     if (!registered.ok()) return registered;
 
     return securityRuntime()->registerApprovedOperation(
