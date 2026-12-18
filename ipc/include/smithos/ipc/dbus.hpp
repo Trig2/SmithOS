@@ -89,7 +89,9 @@ private:
     struct ConnectionDeleter {
         void operator()(void* ptr) const noexcept {
             if (ptr) {
-                dbus_connection_unref(static_cast<DBusConnection*>(ptr));
+                auto* connection = static_cast<DBusConnection*>(ptr);
+                dbus_connection_close(connection);
+                dbus_connection_unref(connection);
             }
         }
     };
