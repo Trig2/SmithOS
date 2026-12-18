@@ -6,6 +6,7 @@
 #include <iostream>
 #include <unordered_map>
 #include <mutex>
+#include <algorithm>
 
 namespace smithos::ipc {
 
@@ -27,16 +28,24 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
     }
 
-    std::lock_guard<std::mutex> lock(self->registryMutex_);
-    auto it = self->objectRegistry_.find(path);
-    if (it == self->objectRegistry_.end()) {
-        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    DBusMethodInfo selectedMethod;
+    {
+        std::lock_guard<std::mutex> lock(self->registryMutex_);
+        auto it = self->objectRegistry_.find(path);
+        if (it == self->objectRegistry_.end() || it->second.interface != interface) {
+            return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+        }
+
+        auto methodIt = std::find_if(it->second.methods.begin(), it->second.methods.end(),
+            [member](const DBusMethodInfo& method) { return method.name == member; });
+        if (methodIt == it->second.methods.end()) {
+            return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+        }
+        selectedMethod = *methodIt;
     }
 
-    const auto& vtable = it->second;
-
-    for (const auto& method : vtable.methods) {
-        if (method.name == member) {
+    {
+        const auto& method = selectedMethod;
             DBusMessageIter iter;
             dbus_message_iter_init(msg, &iter);
 
@@ -187,7 +196,7 @@ Result<void> DbusConnection::registerObject(const std::string& path,
             "failed to register object path: " + path));
     }
 
-    objectRegistry_[path] = ObjectVTable{methods, signals};
+    objectRegistry_[path] = ObjectVTable{interface, methods, signals};
     return Result<void>(SmithError::Ok());
 }
 
