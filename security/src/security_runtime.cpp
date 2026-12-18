@@ -57,13 +57,13 @@ SecurityRuntime::~SecurityRuntime() {
 Result<void> SecurityRuntime::initialize() {
     if (!auditInitialized_) {
         auto path = auditDatabasePath();
-        if (!path.ok()) return path.error();
+        if (!path.ok()) return Result<void>(path.error());
 
         auto initialized = auditLogger_.initialize(path.value().string());
         if (!initialized.ok()) {
-            return runtimeError(ErrorCategory::Database,
+            return Result<void>(runtimeError(ErrorCategory::Database,
                 "failed to initialize mandatory approval audit log: " +
-                initialized.error().message());
+                initialized.error().message()));
         }
 
         std::error_code error;
@@ -72,8 +72,8 @@ Result<void> SecurityRuntime::initialize() {
             std::filesystem::perm_options::replace, error);
         if (error) {
             auditLogger_.shutdown();
-            return runtimeError(ErrorCategory::Database,
-                "cannot secure approval audit database: " + error.message(), error.value());
+            return Result<void>(runtimeError(ErrorCategory::Database,
+                "cannot secure approval audit database: " + error.message(), error.value()));
         }
         auditInitialized_ = true;
     }
@@ -91,8 +91,8 @@ Result<void> SecurityRuntime::initialize() {
 
 Result<void> SecurityRuntime::start() {
     if (!auditInitialized_) {
-        return runtimeError(ErrorCategory::Service,
-            "security runtime must be initialized before start");
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "security runtime must be initialized before start"));
     }
     auto result = approvalService_.start();
     if (!result.ok()) return result;
@@ -129,8 +129,8 @@ Result<std::string> SecurityRuntime::requestApproval(
     const std::vector<smithos::ipc::DBusValue>& arguments,
     std::chrono::seconds lifetime) {
     if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
-        return runtimeError(ErrorCategory::Service,
-            "security runtime is not running");
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "security runtime is not running"));
     }
 
     auto request = ApprovalRequestFactory::fromTypedCall(
@@ -150,8 +150,8 @@ Result<void> SecurityRuntime::executeApproved(
             "security runtime is not running");
     }
     if (!executor) {
-        return runtimeError(ErrorCategory::InvalidArgument,
-            "approved execution requires a valid executor");
+        return Result<void>(runtimeError(ErrorCategory::InvalidArgument,
+            "approved execution requires a valid executor"));
     }
 
     return executionGate_.execute(requestId, exactRequest, auditUserId, executor);
