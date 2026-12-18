@@ -81,7 +81,6 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                 dbus_message_unref(reply);
             }
             return DBUS_HANDLER_RESULT_HANDLED;
-        }
     }
 
     return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
