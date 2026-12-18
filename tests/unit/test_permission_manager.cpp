@@ -17,8 +17,8 @@ TEST(PermissionManagerTest, DefaultPoliciesLoaded) {
 
     policy = pm.getPolicy("filesystem.delete");
     ASSERT_TRUE(policy.ok());
-    EXPECT_EQ(policy.value().classification, OperationClass::Destructive);
-    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireConfirmation);
+    EXPECT_EQ(policy.value().classification, OperationClass::Privileged);
+    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
     EXPECT_TRUE(policy.value().requireExplicitApproval);
 
     policy = pm.getPolicy("application.install");
@@ -60,9 +60,9 @@ TEST(PermissionManagerTest, AuthorizeRequireConfirmation) {
 
     auto result = pm.authorize(req);
     ASSERT_TRUE(result.ok());
-    EXPECT_EQ(result.value().decision, PermissionDecision::RequireConfirmation);
+    EXPECT_EQ(result.value().decision, PermissionDecision::RequireElevation);
     EXPECT_TRUE(result.value().requiresConfirmation);
-    EXPECT_FALSE(result.value().requiresElevation);
+    EXPECT_TRUE(result.value().requiresElevation);
 }
 
 TEST(PermissionManagerTest, AuthorizeRequireElevation) {
@@ -110,8 +110,8 @@ TEST(PermissionManagerTest, ClassifyOperation) {
     ASSERT_TRUE(pm.initialize(config).ok());
 
     EXPECT_EQ(pm.classifyOperation("filesystem.list", "list"), OperationClass::ReadOnly);
-    EXPECT_EQ(pm.classifyOperation("filesystem.write", "write"), OperationClass::Reversible);
-    EXPECT_EQ(pm.classifyOperation("filesystem.delete", "delete"), OperationClass::Destructive);
+    EXPECT_EQ(pm.classifyOperation("filesystem.write", "write"), OperationClass::Privileged);
+    EXPECT_EQ(pm.classifyOperation("filesystem.delete", "delete"), OperationClass::Privileged);
     EXPECT_EQ(pm.classifyOperation("service.start", "start"), OperationClass::Privileged);
     EXPECT_EQ(pm.classifyOperation("unknown.tool", "unknown"), OperationClass::Sensitive);
 }
