@@ -53,19 +53,30 @@ static std::string readFile(const std::string& path) {
     return content;
 }
 
-static std::vector<std::filesystem::directory_entry> listSysfsEntries(
+static Result<std::vector<std::filesystem::directory_entry>> listSysfsEntries(
     const std::filesystem::path& path) {
+    constexpr std::size_t maximumEntries = 1024;
     std::vector<std::filesystem::directory_entry> entries;
     std::error_code error;
     std::filesystem::directory_iterator it(path, error);
     const std::filesystem::directory_iterator end;
-    if (error) return {};
+    if (error)
+        return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+            ErrorCategory::Io, error.value(),
+            "failed to enumerate " + path.string() + ": " + error.message()));
     while (it != end) {
+        if (entries.size() >= maximumEntries)
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::InvalidArgument, E2BIG,
+                "sysfs directory exceeds the 1024-entry limit: " + path.string()));
         entries.push_back(*it);
         it.increment(error);
-        if (error) return {};
+        if (error)
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::Io, error.value(),
+                "failed while enumerating " + path.string() + ": " + error.message()));
     }
-    return entries;
+    return Result<std::vector<std::filesystem::directory_entry>>(std::move(entries));
 }
 
 class PowerManager::PowerCapabilityImpl {
@@ -78,9 +89,11 @@ public:
         bool present = false;
     };
 
-    BatteryInfo getBattery() {
+    Result<BatteryInfo> getBattery() {
         BatteryInfo info;
-        for (const auto& entry : listSysfsEntries("/sys/class/power_supply")) {
+        auto entries = listSysfsEntries("/sys/class/power_supply");
+        if (!entries.ok()) return Result<BatteryInfo>(entries.error());
+        for (const auto& entry : entries.value()) {
             std::string name = entry.path().filename().string();
             std::string type = readFile(entry.path() / "type");
             if (!type.empty() && type.back() == '\n') type.pop_back();
@@ -117,11 +130,13 @@ public:
                 break;
             }
         }
-        return info;
+        return Result<BatteryInfo>(std::move(info));
     }
 
     Result<std::string> getBatteryInfo() {
-        auto info = getBattery();
+        auto battery = getBattery();
+        if (!battery.ok()) return Result<std::string>(battery.error());
+        const auto& info = battery.value();
         if (!info.present) {
             return Result<std::string>("No battery found");
         }
@@ -134,35 +149,39 @@ public:
     }
 
     Result<int> getBatteryPercent() {
-        auto info = getBattery();
-        if (!info.present) {
+        auto battery = getBattery();
+        if (!battery.ok()) return Result<int>(battery.error());
+        if (!battery.value().present) {
             return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
         }
-        return Result<int>(info.percent);
+        return Result<int>(battery.value().percent);
     }
 
     Result<std::string> getBatteryState() {
-        auto info = getBattery();
-        if (!info.present) {
+        auto battery = getBattery();
+        if (!battery.ok()) return Result<std::string>(battery.error());
+        if (!battery.value().present) {
             return Result<std::string>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
         }
-        return Result<std::string>(info.state);
+        return Result<std::string>(battery.value().state);
     }
 
     Result<int> getTimeRemaining() {
-        auto info = getBattery();
-        if (!info.present) {
+        auto battery = getBattery();
+        if (!battery.ok()) return Result<int>(battery.error());
+        if (!battery.value().present) {
             return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
         }
-        return Result<int>(info.timeRemaining);
+        return Result<int>(battery.value().timeRemaining);
     }
 
     Result<bool> isOnBattery() {
-        auto info = getBattery();
-        if (!info.present) {
+        auto battery = getBattery();
+        if (!battery.ok()) return Result<bool>(battery.error());
+        if (!battery.value().present) {
             return Result<bool>(false);
         }
-        return Result<bool>(info.state == "discharging");
+        return Result<bool>(battery.value().state == "discharging");
     }
 
     Result<void> runSystemctl(const char* action) {
@@ -195,7 +214,9 @@ public:
         if (percent < 0 || percent > 100) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0, "brightness must be 0-100"));
         }
-        for (const auto& entry : listSysfsEntries("/sys/class/backlight")) {
+        auto entries = listSysfsEntries("/sys/class/backlight");
+        if (!entries.ok()) return Result<void>(entries.error());
+        for (const auto& entry : entries.value()) {
             std::string maxStr = readFile(entry.path() / "max_brightness");
             if (!maxStr.empty()) {
                 int maxBrightness = 0;
@@ -214,7 +235,9 @@ public:
     }
 
     Result<int> getBrightness() {
-        for (const auto& entry : listSysfsEntries("/sys/class/backlight")) {
+        auto entries = listSysfsEntries("/sys/class/backlight");
+        if (!entries.ok()) return Result<int>(entries.error());
+        for (const auto& entry : entries.value()) {
             std::string maxStr = readFile(entry.path() / "max_brightness");
             std::string curStr = readFile(entry.path() / "brightness");
             if (!maxStr.empty() && !curStr.empty()) {
