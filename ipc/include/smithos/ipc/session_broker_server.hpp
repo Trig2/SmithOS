@@ -12,4 +12,11 @@ namespace smithos::ipc::session_broker {
 smithos::core::Result<void> handleLaunchConnection(
     int clientSocket, uid_t trustedBackendUid);
 
+
+// Runs a sequential, bounded accept loop. shutdownFd must be a readable
+// eventfd/pipe descriptor; writing to it requests graceful shutdown. The
+// listener and shutdown descriptors remain owned by the caller.
+smithos::core::Result<void> runSessionBroker(
+    int listenerSocket, uid_t trustedBackendUid, int shutdownFd);
+
 } // namespace smithos::ipc::session_broker
