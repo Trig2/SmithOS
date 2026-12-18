@@ -13,6 +13,7 @@
 #include <string>
 #include <filesystem>
 #include <cstring>
+#include <atomic>
 #include <charconv>
 #include <cerrno>
 #include <fcntl.h>
@@ -223,45 +224,87 @@ public:
             contents += "nameserver " + dns + "\n";
         }
 
-        // resolv.conf is commonly managed through a symlink by NetworkManager
-        // or systemd-resolved. Never follow or replace such a link: doing so
-        // could silently disable the system's resolver integration.
-        const int fd = open("/etc/resolv.conf", O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0) return Result<void>(SmithError::fromErrno(errno));
-        struct stat metadata{};
-        if (fstat(fd, &metadata) != 0) {
+        // Replace atomically in /etc. Never follow a managed symlink, and
+        // never truncate the live resolver file before the replacement is ready.
+        const int directoryFd = open("/etc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (directoryFd < 0) return Result<void>(SmithError::fromErrno(errno));
+
+        struct stat original{};
+        if (fstatat(directoryFd, "resolv.conf", &original, AT_SYMLINK_NOFOLLOW) != 0) {
             const int error = errno;
-            close(fd);
+            close(directoryFd);
             return Result<void>(SmithError::fromErrno(error));
         }
-        if (!S_ISREG(metadata.st_mode)) {
-            close(fd);
+        if (!S_ISREG(original.st_mode) || original.st_nlink != 1) {
+            close(directoryFd);
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                "/etc/resolv.conf is not a regular file; refusing to modify managed resolver configuration"));
+                "/etc/resolv.conf is managed, linked, or not a regular file; refusing replacement"));
         }
-        if (ftruncate(fd, 0) != 0) {
+
+        static std::atomic<uint64_t> temporaryCounter{0};
+        const std::string temporaryName = ".smithos-resolv-" +
+            std::to_string(getpid()) + "-" + std::to_string(++temporaryCounter);
+        const int temporaryFd = openat(directoryFd, temporaryName.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (temporaryFd < 0) {
             const int error = errno;
-            close(fd);
+            close(directoryFd);
             return Result<void>(SmithError::fromErrno(error));
         }
 
+        bool keepTemporary = true;
+        const auto fail = [&](int error) {
+            close(temporaryFd);
+            if (keepTemporary) unlinkat(directoryFd, temporaryName.c_str(), 0);
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(error));
+        };
+
+        if (fchown(temporaryFd, original.st_uid, original.st_gid) != 0)
+            return fail(errno);
+        if (fchmod(temporaryFd, original.st_mode & 07777) != 0)
+            return fail(errno);
+
         size_t written = 0;
         while (written < contents.size()) {
-            const ssize_t count = write(fd, contents.data() + written, contents.size() - written);
+            const ssize_t count = write(temporaryFd, contents.data() + written,
+                                        contents.size() - written);
             if (count < 0 && errno == EINTR) continue;
-            if (count <= 0) {
-                const int error = count < 0 ? errno : EIO;
-                close(fd);
-                return Result<void>(SmithError::fromErrno(error));
-            }
+            if (count <= 0) return fail(count < 0 ? errno : EIO);
             written += static_cast<size_t>(count);
         }
-        if (fsync(fd) != 0) {
+        if (fsync(temporaryFd) != 0) return fail(errno);
+        if (close(temporaryFd) != 0) {
             const int error = errno;
-            close(fd);
+            unlinkat(directoryFd, temporaryName.c_str(), 0);
+            close(directoryFd);
             return Result<void>(SmithError::fromErrno(error));
         }
-        if (close(fd) != 0) return Result<void>(SmithError::fromErrno(errno));
+
+        // Re-check the destination immediately before rename to reduce the
+        // chance of replacing a file that changed while contents were written.
+        struct stat current{};
+        if (fstatat(directoryFd, "resolv.conf", &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+            current.st_dev != original.st_dev || current.st_ino != original.st_ino ||
+            !S_ISREG(current.st_mode) || current.st_nlink != 1) {
+            const int error = errno ? errno : ESTALE;
+            unlinkat(directoryFd, temporaryName.c_str(), 0);
+            close(directoryFd);
+            return Result<void>(SmithError(ErrorCategory::Permission, error,
+                "resolver configuration changed during update; refusing replacement"));
+        }
+
+        if (renameat(directoryFd, temporaryName.c_str(), directoryFd, "resolv.conf") != 0) {
+            const int error = errno;
+            unlinkat(directoryFd, temporaryName.c_str(), 0);
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        keepTemporary = false;
+        const int syncResult = fsync(directoryFd);
+        const int syncError = errno;
+        close(directoryFd);
+        if (syncResult != 0) return Result<void>(SmithError::fromErrno(syncError));
         return Result<void>(SmithError::Ok());
     }
 
