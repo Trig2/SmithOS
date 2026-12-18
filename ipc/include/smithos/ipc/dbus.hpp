@@ -9,6 +9,7 @@
 #include <mutex>
 #include <variant>
 #include <utility>
+#include <map>
 
 #include <dbus/dbus.h>
 
@@ -20,6 +21,11 @@ using smithos::core::Result;
 using smithos::core::SmithError;
 
 using DBusValue = std::variant<std::string, bool, int32_t, uint32_t, int64_t, uint64_t, double, std::vector<std::string>>;
+
+// Produces a deterministic, type-preserving representation suitable for binding
+// an approval to the exact decoded D-Bus argument values. Keys are arg0, arg1, ...
+std::map<std::string, std::string> canonicalizeArguments(
+    const std::vector<DBusValue>& arguments);
 
 // Identity supplied by the D-Bus daemon, not by method arguments.
 struct DBusCallContext {
