@@ -177,13 +177,14 @@ public:
             const uint32_t mask = ntohl(parsedMask.s_addr);
             bool zeroSeen = false;
             bool contiguous = true;
+            int prefixLength = 0;
             for (int bit = 31; bit >= 0; --bit) {
                 const bool set = (mask & (uint32_t{1} << bit)) != 0;
                 if (!set) zeroSeen = true;
                 else if (zeroSeen) contiguous = false;
-                if (set) ++addressPrefix;
+                if (set) ++prefixLength;
             }
-            if (!contiguous) addressPrefix = -1;
+            addressPrefix = contiguous ? prefixLength : -1;
         }
         if (inet_pton(AF_INET, ip.c_str(), &parsedIp) != 1 ||
             addressPrefix < 0 ||
