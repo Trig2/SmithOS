@@ -429,3 +429,29 @@ TEST(FilesystemManagerTest, ReadFileRejectsNamedPipesWithoutBlocking) {
     fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(FilesystemManagerTest, SearchDoesNotFollowDirectorySymlinks) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_search_symlink_" + std::to_string(getpid()));
+    const fs::path outside = directory / "outside";
+    fs::remove_all(directory);
+    fs::create_directories(directory / "root");
+    fs::create_directories(outside);
+    std::ofstream(directory / "root" / "inside_match.txt") << "inside";
+    std::ofstream(outside / "outside_match.txt") << "outside";
+    fs::create_directory_symlink(outside, directory / "root" / "external");
+
+    auto result = mgr.searchFiles("match", (directory / "root").string());
+    ASSERT_TRUE(result.ok());
+    ASSERT_EQ(result.value().size(), 1);
+    EXPECT_EQ(result.value().front().name, "inside_match.txt");
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
