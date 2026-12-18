@@ -216,6 +216,34 @@ Result<void> ManagerService::start() {
         auto audited = auditDecision(requestId, reason, granted);
         if (!audited.ok()) return audited;
 
+        if (decision.value().decision == PermissionDecision::RequireConfirmation) {
+            if (!securityRuntime_ || context.sender.empty()) {
+                const std::string reason =
+                    "denied: approval workflow is unavailable for this operation";
+                auto audited = auditDecision(requestId, reason, false);
+                if (!audited.ok()) return audited;
+                return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
+            }
+
+            const std::string requesterPrincipal = "unix-user:" + userId;
+            auto approval = securityRuntime_->requestApproval(
+                requesterPrincipal, policyName, arguments);
+            if (!approval.ok()) {
+                const std::string reason = "denied: approval request could not be created: " +
+                    approval.error().message();
+                auto audited = auditDecision(requestId, reason, false);
+                if (!audited.ok()) return audited;
+                return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
+            }
+
+            const std::string reason =
+                "approval requested; request_id=" + approval.value();
+            auto audited = auditDecision(approval.value(), reason, false);
+            if (!audited.ok()) return audited;
+            return Result<void>(SmithError(ErrorCategory::Permission, 0,
+                reason + "; review it through org.smithos.Approval"));
+        }
+
         if (!granted) {
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
                 "operation denied by policy " + policyName + ": " + decision.value().reason));
