@@ -143,6 +143,9 @@ public:
             return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::Ipc,
                 command.value().exitCode, "systemctl could not list services: " +
                 trim(command.value().output)));
+        if (command.value().truncated)
+            return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::InvalidArgument,
+                EFBIG, "systemctl service list exceeded the 1 MiB output limit"));
 
         // Query unit-file states once rather than spawning systemctl once
         // per service. This keeps enumeration bounded in process creation cost.
@@ -152,6 +155,9 @@ public:
         if (unitFiles.value().exitCode != 0)
             return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::Ipc,
                 unitFiles.value().exitCode, "systemctl could not list service unit files"));
+        if (unitFiles.value().truncated)
+            return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::InvalidArgument,
+                EFBIG, "systemctl unit-file list exceeded the 1 MiB output limit"));
 
         std::unordered_set<std::string> enabledUnits;
         std::istringstream unitInput(unitFiles.value().output);
@@ -249,6 +255,9 @@ public:
         if (result.value().exitCode != 0)
             return Result<std::string>(SmithError(ErrorCategory::Ipc, result.value().exitCode,
                 "journalctl failed: " + trim(result.value().output)));
+        if (result.value().truncated)
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "journal output exceeded the 1 MiB response limit"));
         return Result<std::string>(std::move(result.value().output));
     }
 
@@ -263,6 +272,9 @@ public:
         if (result.value().exitCode != 0)
             return Result<std::string>(SmithError(ErrorCategory::NotFound,
                 result.value().exitCode, "service not found: " + name));
+        if (result.value().truncated)
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "service status output exceeded the 1 MiB response limit"));
         return Result<std::string>("Service: " + name + ", State: " +
                                    trim(result.value().output));
     }
