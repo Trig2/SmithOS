@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <algorithm>
 #include <string>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -288,10 +289,17 @@ public:
 
         close(pipefd[1]);
         std::string output;
+        constexpr size_t maximumPackageOutput = 8 * 1024 * 1024;
         char buffer[4096];
         ssize_t count;
-        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0)
-            output.append(buffer, static_cast<size_t>(count));
+        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+            // Drain all child output but bound memory consumption. A normal
+            // dpkg-query package list is far smaller than this limit.
+            const size_t available = maximumPackageOutput > output.size()
+                ? maximumPackageOutput - output.size() : 0;
+            const size_t captured = std::min(available, static_cast<size_t>(count));
+            if (captured > 0) output.append(buffer, captured);
+        }
         const int readError = count < 0 ? errno : 0;
         close(pipefd[0]);
 
