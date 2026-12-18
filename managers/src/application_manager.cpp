@@ -340,7 +340,7 @@ public:
     Result<std::vector<std::string>> getInstalledPackages() {
         std::vector<std::string> packages;
         int pipefd[2];
-        if (pipe(pipefd) != 0)
+        if (pipe2(pipefd, O_CLOEXEC) != 0)
             return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
 
         const pid_t pid = fork();
