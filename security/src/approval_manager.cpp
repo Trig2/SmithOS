@@ -50,8 +50,9 @@ smithos::core::Result<std::string> ApprovalManager::requestApproval(const Approv
     return id;
 }
 
-smithos::core::Result<void> ApprovalManager::decide(
-    const std::string& requestId, const std::string& approverPrincipal, bool approved) {
+smithos::core::Result<void> ApprovalManager::decideAuthenticated(
+    const std::string& requestId, const std::string& approverPrincipal, bool approved,
+    const std::function<smithos::core::Result<void>()>& beforeCommit) {
     if (approverPrincipal.empty()) return smithos::core::Result<void>(approvalError("approver identity is required"));
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -67,6 +68,12 @@ smithos::core::Result<void> ApprovalManager::decide(
     if (approverPrincipal == entry.request.requesterPrincipal) {
         return smithos::core::Result<void>(approvalError("requester cannot approve its own operation"));
     }
+
+    if (!beforeCommit) {
+        return smithos::core::Result<void>(approvalError("approval audit commit hook is required"));
+    }
+    auto audited = beforeCommit();
+    if (!audited.ok()) return audited;
 
     entry.state = approved ? State::Approved : State::Denied;
     entry.approverPrincipal = approverPrincipal;
