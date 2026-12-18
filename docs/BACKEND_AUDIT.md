@@ -9,6 +9,8 @@
 - Wired every `ManagerService` to its own `PermissionManager` instance using built-in policies. Known read-only manager operations are mapped to explicit policies; unknown methods fail closed.
 - Confirmation and elevation decisions are denied at the D-Bus boundary until a real approval/Polkit execution flow exists.
 - Added a transport regression test proving a denied authorization decision prevents the target handler from running.
+- Integrated the SQLite AuditLogger into every ManagerService authorization callback. Grants, policy denials, unknown methods, and missing-UID attempts are recorded before dispatch; an audit write failure blocks the call. Audit databases are stored per manager under the user's state directory with owner-only permissions.
+- Serialized AuditLogger initialization, shutdown, writes, and queries with its mutex to avoid database-handle races during service lifecycle transitions.
 - Updated the security documentation to distinguish D-Bus enforcement from direct in-process capability access.
 
 - Corrected the `ProcessManager::StartProcess` D-Bus handler to decode its declared `as` argument as a string array and return an `int32` PID.
@@ -32,7 +34,7 @@ These are architectural gaps, not issues that should be hidden by passing unit t
 4. PolkitAuthority is not integrated into all privileged manager operations.
 5. Mutating operations that require confirmation/elevation are currently denied at the D-Bus boundary. They need a secure approval lifecycle and Polkit integration before they can be enabled.
 6. Filesystem capabilities do not yet enforce a constrained root or protected-path policy.
-7. Audit logging is SQLite-backed but not tamper-evident or append-only.
+7. Manager D-Bus authorization decisions are now audited to SQLite and fail closed on audit-write errors, but the log is not tamper-evident or append-only. Direct in-process capability operations are not yet audited.
 8. Filesystem directory watch methods remain unimplemented.
 9. Power suspend/hibernate/shutdown/reboot paths currently fail closed rather than completing a polkit-backed operation.
 10. Subprocess lifecycle handling across the codebase still needs a dedicated audit (exec failure reporting, EINTR-safe waits, child reaping, descriptor inheritance, and bounded execution).
