@@ -86,6 +86,7 @@ public:
         info.size = S_ISREG(st.st_mode) && st.st_size > 0
             ? static_cast<uint64_t>(st.st_size) : 0;
         info.modifiedTime = st.st_mtime;
+        char perm[11] = {0};
         {
             perm[0] = S_ISDIR(st.st_mode) ? 'd' : '-';
             perm[1] = (st.st_mode & S_IRUSR) ? 'r' : '-';
@@ -121,18 +122,19 @@ public:
             }
 
             constexpr std::size_t maximumDirectoryEntries = 5000;
+            std::size_t visitedEntries = 0;
             for (const auto& entry : fs::directory_iterator(path)) {
+                if (++visitedEntries > maximumDirectoryEntries) {
+                    return Result<std::vector<FileInfo>>(SmithError(
+                        ErrorCategory::InvalidArgument, E2BIG,
+                        "directory contains more than 5000 entries; narrow the requested path"));
+                }
                 if (requiredOwner != UINT32_MAX) {
                     struct stat entryStat{};
                     if (lstat(entry.path().c_str(), &entryStat) != 0 ||
                         entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
                         continue;
                     }
-                }
-                if (result.size() >= maximumDirectoryEntries) {
-                    return Result<std::vector<FileInfo>>(SmithError(
-                        ErrorCategory::InvalidArgument, E2BIG,
-                        "directory contains more than 5000 entries; narrow the requested path"));
                 }
                 result.push_back(makeFileInfo(entry));
             }
