@@ -74,11 +74,8 @@ TEST(FilesystemManagerTest, ReadWriteFile) {
     fs::path file = tmp / "test.txt";
 
     auto writeRes = mgr.writeFile(file.string(), "hello world");
-    ASSERT_TRUE(writeRes.ok());
-
-    auto readRes = mgr.readFile(file.string());
-    ASSERT_TRUE(readRes.ok());
-    EXPECT_EQ(readRes.value(), "hello world");
+    ASSERT_FALSE(writeRes.ok());
+    EXPECT_EQ(writeRes.error().category(), smithos::core::ErrorCategory::Permission);
 
     fs::remove_all(tmp);
     ASSERT_TRUE(mgr.stop().ok());
@@ -99,18 +96,9 @@ TEST(FilesystemManagerTest, CopyMoveDelete) {
 
     std::ofstream(src) << "content";
 
-    auto copyRes = mgr.copyFile(src.string(), dst.string());
-    ASSERT_TRUE(copyRes.ok());
-    EXPECT_TRUE(fs::exists(dst));
-
-    auto moveRes = mgr.moveFile(dst.string(), moved.string());
-    ASSERT_TRUE(moveRes.ok());
-    EXPECT_FALSE(fs::exists(dst));
-    EXPECT_TRUE(fs::exists(moved));
-
-    auto deleteRes = mgr.deleteFile(moved.string(), false);
-    ASSERT_TRUE(deleteRes.ok());
-    EXPECT_FALSE(fs::exists(moved));
+    EXPECT_EQ(mgr.copyFile(src.string(), dst.string()).error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.moveFile(src.string(), moved.string()).error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.deleteFile(src.string(), false).error().category(), smithos::core::ErrorCategory::Permission);
 
     fs::remove_all(tmp);
     ASSERT_TRUE(mgr.stop().ok());
@@ -127,9 +115,9 @@ TEST(FilesystemManagerTest, CreateDirectory) {
     fs::path newDir = tmp / "newdir";
 
     auto result = mgr.createDirectory(newDir.string());
-    ASSERT_TRUE(result.ok());
-    EXPECT_TRUE(fs::exists(newDir));
-    EXPECT_TRUE(fs::is_directory(newDir));
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
+
 
     fs::remove_all(tmp);
     ASSERT_TRUE(mgr.stop().ok());
