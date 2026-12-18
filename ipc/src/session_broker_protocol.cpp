@@ -220,7 +220,7 @@ Result<void> sendPacket(int socketFd, const std::vector<uint8_t>& packet) {
 
 Result<std::vector<uint8_t>> receivePacket(int socketFd) {
     auto socketCheck = requireSeqPacketSocket(socketFd);
-    if (!socketCheck.ok()) return socketCheck;
+    if (!socketCheck.ok()) return Result<std::vector<uint8_t>>(socketCheck.error());
 
     std::vector<uint8_t> packet(kMaximumPacketBytes);
     struct iovec iov {};
