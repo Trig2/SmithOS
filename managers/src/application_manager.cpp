@@ -218,7 +218,7 @@ ApplicationManager::ApplicationManager()
 Result<void> ApplicationManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"ListApplications", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = listApplications();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
@@ -257,7 +257,7 @@ Result<void> ApplicationManager::registerMethods() {
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"GetInstalledPackages", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              return getInstalledPackages();
          }},
     };
