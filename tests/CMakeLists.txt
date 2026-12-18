@@ -7,6 +7,7 @@ add_executable(smithos_tests
     unit/test_database.cpp
     unit/test_dbus.cpp
     unit/test_session_broker_protocol.cpp
+    unit/test_session_broker_listener.cpp
     unit/test_permission_manager.cpp
     unit/test_audit_logger.cpp
     unit/test_approval_manager.cpp
