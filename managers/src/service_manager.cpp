@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <vector>
 #include <string>
@@ -20,6 +21,19 @@ using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
 
 namespace {
+static bool validUnitName(const std::string& name) {
+    if (name.empty() || name.size() > 255 || name.front() == '-' ||
+        name.find('/') != std::string::npos || name.find("..") != std::string::npos)
+        return false;
+    for (unsigned char ch : name) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' ||
+              ch == '.' || ch == '@' || ch == ':' || ch == '\\'))
+            return false;
+    }
+    return true;
+}
+
 struct CommandResult {
     std::string output;
     int exitCode{-1};
@@ -139,6 +153,9 @@ public:
     }
 
     Result<void> runUnitAction(const std::string& action, const std::string& name) {
+        if (!validUnitName(name))
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid systemd unit name"));
         auto result = runCommand({"systemctl", action, name});
         if (!result.ok()) return Result<void>(result.error());
         if (result.value().exitCode != 0)
@@ -165,6 +182,9 @@ public:
 
     Result<std::string> getServiceLogs(smithos::ipc::DbusConnection&,
                                        const std::string& name, int lines) {
+        if (!validUnitName(name))
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid systemd unit name"));
         if (lines < 1 || lines > 10000)
             return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "log line count must be between 1 and 10000"));
@@ -180,6 +200,9 @@ public:
 
     Result<std::string> getServiceStatus(smithos::ipc::DbusConnection&,
                                          const std::string& name) {
+        if (!validUnitName(name))
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid systemd unit name"));
         auto result = runCommand({"systemctl", "show", "--property=ActiveState",
                                   "--value", name});
         if (!result.ok()) return Result<std::string>(result.error());
@@ -194,6 +217,42 @@ public:
 ServiceManager::ServiceManager()
     : ManagerService("services", "org.smithos.ServiceManager", "/org/smithos/ServiceManager"),
       impl_(std::make_unique<ServiceCapabilityImpl>()) {}
+
+Result<void> ServiceManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "service manager has no shared security runtime"));
+    }
+
+    const auto registerAction = [this](
+        const std::string& operation,
+        std::function<Result<void>(const std::string&)> action) {
+        return securityRuntime()->registerApprovedOperation(operation,
+            [action = std::move(action)](
+                const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+                if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                    return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                        "service operation expects one systemd unit name"));
+                }
+                return action(std::get<std::string>(args[0]));
+            });
+    };
+
+    auto registered = registerAction("service.start",
+        [this](const std::string& name) { return startService(name); });
+    if (!registered.ok()) return registered;
+    registered = registerAction("service.stop",
+        [this](const std::string& name) { return stopService(name); });
+    if (!registered.ok()) return registered;
+    registered = registerAction("service.restart",
+        [this](const std::string& name) { return restartService(name); });
+    if (!registered.ok()) return registered;
+    registered = registerAction("service.enable",
+        [this](const std::string& name) { return enableService(name); });
+    if (!registered.ok()) return registered;
+    return registerAction("service.disable",
+        [this](const std::string& name) { return disableService(name); });
+}
 
 Result<void> ServiceManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
