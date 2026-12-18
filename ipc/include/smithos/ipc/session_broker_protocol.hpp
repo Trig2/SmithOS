@@ -46,4 +46,10 @@ smithos::core::Result<LaunchResponse> decodeLaunchResponse(const std::vector<uin
 smithos::core::Result<PeerCredentials> getPeerCredentials(int socketFd);
 smithos::core::Result<void> requirePeerUid(int socketFd, uid_t expectedUid);
 
+// Packet I/O is restricted to connected AF_UNIX SOCK_SEQPACKET sockets.
+// Receive rejects empty, oversized, and truncated records rather than parsing
+// a partial packet. Peer authentication remains an explicit caller responsibility.
+smithos::core::Result<void> sendPacket(int socketFd, const std::vector<uint8_t>& packet);
+smithos::core::Result<std::vector<uint8_t>> receivePacket(int socketFd);
+
 } // namespace smithos::ipc::session_broker
