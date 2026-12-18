@@ -414,12 +414,14 @@ Result<void> ApplicationManager::registerMethods() {
          }},
         {"GetApplicationInfo", "s", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetApplicationInfo expects one desktop ID"));
              auto res = getApplicationInfo(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().id});
          }},
         {"LaunchApplication", "s", "i",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "LaunchApplication expects one desktop ID"));
              auto res = launchApplication(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value())});
@@ -438,12 +440,14 @@ Result<void> ApplicationManager::registerMethods() {
          }},
         {"InstallPackage", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "InstallPackage expects one package name"));
              auto res = installPackage(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"RemovePackage", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "RemovePackage expects one package name"));
              auto res = removePackage(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
