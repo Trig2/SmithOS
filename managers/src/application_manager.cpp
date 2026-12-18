@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -214,6 +215,36 @@ public:
 ApplicationManager::ApplicationManager()
     : ManagerService("applications", "org.smithos.ApplicationManager", "/org/smithos/ApplicationManager"),
       impl_(std::make_unique<ApplicationCapabilityImpl>()) {}
+
+Result<void> ApplicationManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "application manager has no shared security runtime"));
+    }
+
+    auto registered = securityRuntime()->registerApprovedOperation(
+        "application.launch",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "application.launch expects one application ID"));
+            }
+            auto result = launchApplication(std::get<std::string>(args[0]));
+            if (!result.ok()) return Result<void>(result.error());
+            return Result<void>(SmithError::Ok());
+        });
+    if (!registered.ok()) return registered;
+
+    return securityRuntime()->registerApprovedOperation(
+        "application.terminate",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "application.terminate expects one PID integer"));
+            }
+            return terminateApplication(std::get<int32_t>(args[0]));
+        });
+}
 
 Result<void> ApplicationManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
