@@ -3,6 +3,7 @@
 #include <limits>
 #include <string>
 #include <sys/types.h>
+#include <utility>
 
 namespace smithos::security {
 namespace {
