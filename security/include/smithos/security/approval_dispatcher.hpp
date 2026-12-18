@@ -55,7 +55,10 @@ private:
     struct PendingExecution {
         ApprovalRequest request;
         std::vector<smithos::ipc::DBusValue> arguments;
+        std::chrono::system_clock::time_point expiresAt;
     };
+
+    void purgeExpiredLocked(std::chrono::system_clock::time_point now);
 
     ApprovalManager& manager_;
     ApprovalExecutionGate& gate_;
