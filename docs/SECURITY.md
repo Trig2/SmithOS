@@ -108,7 +108,7 @@ The following are known limitations of the current implementation. The architect
 
 - The D-Bus authorization middleware is wired to each `ManagerService` and checks the caller's daemon-resolved UID against `PermissionManager` before dispatch. Unknown methods and all decisions other than `Allow` are denied. Direct in-process manager and `SystemAgent` capability calls are not covered by this gateway.
 - D-Bus identity includes a daemon-resolved UID; PID resolution is best-effort. Authorization middleware receives the daemon-derived caller context plus the decoded, signature-validated typed method arguments. The IPC layer now provides deterministic, type-preserving canonicalization of those arguments (including exact floating-point bit patterns and length-prefixed strings/arrays) so an approval can be bound to the complete call. This helper is not yet wired into the approval manager or a trusted broker; manager policy still denies confirmation/elevation decisions.
-- `RequireConfirmation` and `RequireElevation` are decision results only. The in-memory approval primitive binds a request to its operation and string argument map, but no trusted broker currently converts typed D-Bus arguments into that canonical representation or authenticates the approver.
+- `RequireConfirmation` and `RequireElevation` remain fail-closed decision results. An internal `ApprovalBroker` now accepts only daemon-derived D-Bus caller context, delegates human authentication to an injected `ApprovalAuthenticator`, and records the decision before committing it to the in-memory one-time approval manager. `ApprovalManager::decideAuthenticated()` is private to the broker. The authenticator is only an interface/test seam: no production Polkit-backed implementation, D-Bus approval endpoint, trusted UI, or typed-argument-to-approval request adapter is wired yet. Do not instantiate this broker with a permissive authenticator.
 - `PolkitAuthority` is not yet wired into each privileged manager operation. Its subject parameter is a caller-supplied API input, so integrations must construct it from daemon-verified caller credentials; the wrapper itself does not authenticate the subject string.
 - `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
 - Filesystem capabilities accept arbitrary paths and do not yet enforce per-user roots, sandbox boundaries, or protected-path policy.
@@ -127,7 +127,7 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 | 1 | Structured logging | ✅ Complete |
 | 2 | Permission Manager | 🟡 Enforced for manager D-Bus calls; direct capability calls and approval/elevation remain open |
 | 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
-| 2 | One-time approval primitive | 🟡 In-memory binding, expiry, single-use and self-approval checks implemented; trusted UI/IPC, audit and manager integration pending |
+| 2 | One-time approval primitive | 🟡 In-memory binding, expiry and single-use implemented; broker interface and audit-before-commit added; production authenticator, trusted UI/IPC and manager integration pending |
 | 2 | Polkit Authority | 🟡 Wrapper implemented; manager integration incomplete |
 | 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
 | 3 | Application Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
