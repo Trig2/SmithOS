@@ -48,41 +48,32 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     using smithos::core::ErrorCategory;
     using smithos::core::Result;
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        purgeExpiredLocked(std::chrono::system_clock::now());
-        if (executors_.find(operation) == executors_.end()) {
-            return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
-                "no trusted executor is registered for operation: " + operation));
-        }
-        constexpr std::size_t kMaximumStoredExecutions = 500;
-        if (requests_.size() >= kMaximumStoredExecutions) {
-            return Result<std::string>(dispatcherError(ErrorCategory::ResourceExhausted,
-                "approval execution capacity is full; wait for pending requests to expire"));
-        }
-    }
-
     auto request = ApprovalRequestFactory::fromTypedCall(
         trustedRequesterPrincipal, operation, arguments, lifetime);
     if (!request.ok()) return request.error();
 
+    // Keep capacity check, manager insertion, and dispatcher insertion under
+    // one lock so concurrent requests cannot create untracked approvals.
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    purgeExpiredLocked(now);
+
+    if (executors_.find(operation) == executors_.end()) {
+        return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
+            "no trusted executor is registered for operation: " + operation));
+    }
+
+    constexpr std::size_t kMaximumStoredExecutions = 500;
+    if (requests_.size() >= kMaximumStoredExecutions) {
+        return Result<std::string>(dispatcherError(ErrorCategory::Service,
+            "approval execution capacity is full; wait for pending requests to expire"));
+    }
+
     auto id = manager_.requestApproval(request.value());
     if (!id.ok()) return id.error();
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        purgeExpiredLocked(std::chrono::system_clock::now());
-        constexpr std::size_t kMaximumStoredExecutions = 500;
-        if (requests_.size() >= kMaximumStoredExecutions) {
-            // The manager record is also bounded/expired by its own lifecycle.
-            // Refuse to retain an untracked executable request.
-            return Result<std::string>(dispatcherError(ErrorCategory::ResourceExhausted,
-                "approval execution capacity was reached while creating the request"));
-        }
-        requests_.emplace(id.value(), PendingExecution{
-            request.value(), arguments,
-            std::chrono::system_clock::now() + request.value().lifetime});
-    }
+    requests_.emplace(id.value(), PendingExecution{
+        request.value(), arguments, now + request.value().lifetime});
     return id.value();
 }
 
