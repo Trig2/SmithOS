@@ -1,0 +1,17 @@
+[Unit]
+Description=SmithOS user-session launch broker
+Documentation=https://github.com/Trig2/SmithOS/blob/fix/backend-foundation-lifecycle/docs/USER_SESSION_BROKER.md
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+ConditionEnvironment=XDG_RUNTIME_DIR
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/smithos/smithos-session-broker
+Restart=on-failure
+RestartSec=2
+UMask=0077
+TimeoutStopSec=8
+
+[Install]
+WantedBy=graphical-session.target
