@@ -239,19 +239,19 @@ Result<void> ServiceManager::registerSecurityOperations() {
     };
 
     auto registered = registerAction("service.start",
-        [this](const std::string& name) { return startService(name); });
+        [this](const std::string& name) { return executeApprovedMutation("service.start", [&] { return startService(name); }); });
     if (!registered.ok()) return registered;
     registered = registerAction("service.stop",
-        [this](const std::string& name) { return stopService(name); });
+        [this](const std::string& name) { return executeApprovedMutation("service.stop", [&] { return stopService(name); }); });
     if (!registered.ok()) return registered;
     registered = registerAction("service.restart",
-        [this](const std::string& name) { return restartService(name); });
+        [this](const std::string& name) { return executeApprovedMutation("service.restart", [&] { return restartService(name); }); });
     if (!registered.ok()) return registered;
     registered = registerAction("service.enable",
-        [this](const std::string& name) { return enableService(name); });
+        [this](const std::string& name) { return executeApprovedMutation("service.enable", [&] { return enableService(name); }); });
     if (!registered.ok()) return registered;
     return registerAction("service.disable",
-        [this](const std::string& name) { return disableService(name); });
+        [this](const std::string& name) { return executeApprovedMutation("service.disable", [&] { return disableService(name); }); });
 }
 
 Result<void> ServiceManager::registerMethods() {
@@ -338,22 +338,27 @@ Result<ServiceInfo> ServiceManager::getServiceInfo(const std::string& name) {
 }
 
 Result<void> ServiceManager::startService(const std::string& name) {
+    if (!isApprovedMutation("service.start")) return Result<void>(directMutationDenied("service.start"));
     return impl_->startService(dbus(), name);
 }
 
 Result<void> ServiceManager::stopService(const std::string& name) {
+    if (!isApprovedMutation("service.stop")) return Result<void>(directMutationDenied("service.stop"));
     return impl_->stopService(dbus(), name);
 }
 
 Result<void> ServiceManager::restartService(const std::string& name) {
+    if (!isApprovedMutation("service.restart")) return Result<void>(directMutationDenied("service.restart"));
     return impl_->restartService(dbus(), name);
 }
 
 Result<void> ServiceManager::enableService(const std::string& name) {
+    if (!isApprovedMutation("service.enable")) return Result<void>(directMutationDenied("service.enable"));
     return impl_->enableService(dbus(), name);
 }
 
 Result<void> ServiceManager::disableService(const std::string& name) {
+    if (!isApprovedMutation("service.disable")) return Result<void>(directMutationDenied("service.disable"));
     return impl_->disableService(dbus(), name);
 }
 
