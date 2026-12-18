@@ -381,6 +381,12 @@ public:
     }
 
     Result<std::string> getConnectionInfo(const std::string& interface) {
+        // Interface names become path components under sysfs; reject anything
+        // that is not a currently existing kernel interface before building paths.
+        if (!validInterfaceName(interface)) {
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid or unavailable network interface"));
+        }
         std::string rxPath = "/sys/class/net/" + interface + "/statistics/rx_bytes";
         std::string txPath = "/sys/class/net/" + interface + "/statistics/tx_bytes";
         std::string rxStr = readFile(rxPath);
