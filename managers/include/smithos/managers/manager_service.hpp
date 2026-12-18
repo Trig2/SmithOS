@@ -2,6 +2,8 @@
 
 #include <string>
 #include <memory>
+#include <functional>
+#include <utility>
 
 #include "smithos/core/service.hpp"
 #include "smithos/core/error.hpp"
@@ -47,6 +49,32 @@ protected:
     virtual Result<void> registerSecurityOperations() { return {}; }
     smithos::security::SecurityRuntime* securityRuntime() const { return securityRuntime_; }
 
+    // Mutation implementations are reachable only while the trusted approval
+    // dispatcher is invoking their registered executor. The scope is
+    // thread-local and cannot be enabled by D-Bus or ordinary manager callers.
+    template <typename Action>
+    auto executeApprovedMutation(const std::string& operation, Action&& action)
+        -> decltype(action()) {
+        struct Scope {
+            std::string previous;
+            explicit Scope(const std::string& current)
+                : previous(ManagerService::activeApprovedOperation_) {
+                ManagerService::activeApprovedOperation_ = current;
+            }
+            ~Scope() { ManagerService::activeApprovedOperation_ = std::move(previous); }
+        } scope(operation);
+        return action();
+    }
+
+    bool isApprovedMutation(const std::string& operation) const {
+        return activeApprovedOperation_ == operation;
+    }
+
+    smithos::core::SmithError directMutationDenied(const std::string& operation) const {
+        return smithos::core::SmithError(smithos::core::ErrorCategory::Permission, 0,
+            "direct manager mutation denied; approval required for " + operation);
+    }
+
     virtual Result<void> registerMethods() = 0;
     virtual Result<void> unregisterMethods() = 0;
 
@@ -61,6 +89,7 @@ private:
     smithos::security::AuditLogger auditLogger_;
     bool useSystemBus_ = true;
     smithos::security::SecurityRuntime* securityRuntime_ = nullptr;
+    inline static thread_local std::string activeApprovedOperation_;
 };
 
 }
