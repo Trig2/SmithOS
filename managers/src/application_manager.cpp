@@ -118,15 +118,15 @@ Result<void> runAptPackageAction(const std::string& action, const std::string& p
 class ApplicationManager::ApplicationCapabilityImpl {
 public:
     static std::vector<std::string> getDesktopDirs() {
-        std::vector<std::string> dirs;
-        const char* dataDirs = std::getenv("XDG_DATA_DIRS");
-        std::string dirsStr = dataDirs ? dataDirs : "/usr/local/share:/usr/share";
-        std::stringstream ss(dirsStr);
-        std::string dir;
-        while (std::getline(ss, dir, ':')) {
-            dirs.push_back(dir + "/applications");
-        }
-        return dirs;
+        // This manager is a privileged system daemon. Never honor
+        // XDG_DATA_DIRS from its inherited environment: it may point the
+        // daemon at attacker-controlled desktop files. Until application
+        // discovery is performed by a verified user-session broker, inspect
+        // only the fixed, administrator-managed system application roots.
+        return {
+            "/usr/local/share/applications",
+            "/usr/share/applications"
+        };
     }
 
     static ApplicationInfo parseDesktopFile(const fs::path& path) {
