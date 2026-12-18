@@ -326,10 +326,12 @@ Result<void> ApplicationManager::terminateApplication(int pid) {
 }
 
 Result<void> ApplicationManager::installPackage(const std::string& packageName) {
+    if (!isApprovedMutation("application.install")) return Result<void>(directMutationDenied("application.install"));
     return impl_->installPackage(packageName);
 }
 
 Result<void> ApplicationManager::removePackage(const std::string& packageName) {
+    if (!isApprovedMutation("application.remove")) return Result<void>(directMutationDenied("application.remove"));
     return impl_->removePackage(packageName);
 }
 
