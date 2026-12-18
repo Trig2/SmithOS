@@ -134,10 +134,6 @@ Result<std::string> SecurityRuntime::requestApproval(
             "security runtime is not running"));
     }
 
-    auto request = ApprovalRequestFactory::fromTypedCall(
-        trustedRequesterPrincipal, operation, arguments, lifetime);
-    if (!request.ok()) return request.error();
-
     return approvalDispatcher_.request(trustedRequesterPrincipal, operation, arguments, lifetime);
 }
 
