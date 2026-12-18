@@ -29,7 +29,9 @@ ApprovalRequest gateRequest() {
 
 struct GateHarness {
     GateHarness() : broker(manager, authenticator, audit), gate(manager, audit) {
-        if (!audit.initialize(":memory:").ok()) {\n            throw std::runtime_error("failed to initialize in-memory audit database");\n        }
+        if (!audit.initialize(":memory:").ok()) {
+            throw std::runtime_error("failed to initialize in-memory audit database");
+        }
         caller.sender = ":1.50";
         caller.userId = 1000;
         caller.hasUnixUser = true;
