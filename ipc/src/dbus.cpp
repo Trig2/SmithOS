@@ -438,13 +438,18 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
     DBusMessageIter iter;
     dbus_message_iter_init_append(msg, &iter);
     for (const auto& arg : args) {
-        dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &arg);
+        const char* value = arg.c_str();
+        if (!dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &value)) {
+            dbus_message_unref(msg);
+            return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+                "failed to encode string method argument"));
+        }
     }
 
     DBusError error;
     dbus_error_init(&error);
 
-    DBusPendingCall* pending;
+    DBusPendingCall* pending = nullptr;
     if (!dbus_connection_send_with_reply(static_cast<DBusConnection*>(connection_.get()),
                                           msg, &pending, -1)) {
         dbus_message_unref(msg);
