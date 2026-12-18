@@ -171,6 +171,12 @@ public:
     }
 
     Result<int> launchApplication(const std::string& id) {
+        // Desktop applications must run as the logged-in desktop user, never
+        // as root merely because the system manager is privileged.
+        if (geteuid() == 0) {
+            return Result<int>(SmithError(ErrorCategory::Permission, 0,
+                "application launch is disabled in the privileged daemon until a verified user-session launcher is available"));
+        }
         auto appResult = getApplicationInfo(id);
         if (!appResult.ok()) return Result<int>(appResult.error());
 
