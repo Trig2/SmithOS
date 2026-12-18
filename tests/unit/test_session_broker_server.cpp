@@ -159,7 +159,7 @@ TEST(SessionBrokerServerTest, AcceptLoopSurvivesMalformedClientAndStopsCleanly) 
     ASSERT_EQ(pipe2(shutdownPipe, O_CLOEXEC | O_NONBLOCK), 0);
     smithos::core::Result<void> loopResult;
     std::thread loop([&] {
-        loopResult = runSessionBroker(listener.value().descriptor, geteuid(), shutdownPipe[0]);
+        loopResult = runSessionBroker(listener.value().descriptor, 0, shutdownPipe[0]);
     });
 
     int client = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
