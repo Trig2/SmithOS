@@ -1,13 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <cerrno>
+#include <cstring>
+#include <filesystem>
+#include <fcntl.h>
+#include <sys/un.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "smithos/ipc/session_broker_protocol.hpp"
 #include "smithos/ipc/session_broker_server.hpp"
+#include "smithos/ipc/session_broker_listener.hpp"
 
 using namespace smithos::ipc::session_broker;
 
@@ -62,4 +68,47 @@ TEST(SessionBrokerServerTest, RefusesToRunWithRootEffectiveIdentity) {
     EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
     close(sockets[0]);
     close(sockets[1]);
+}
+
+
+TEST(SessionBrokerServerTest, AcceptLoopSurvivesMalformedClientAndStopsCleanly) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
+
+    char pattern[] = "/tmp/smithos-broker-loop-XXXXXX";
+    char* directory = mkdtemp(pattern);
+    ASSERT_NE(directory, nullptr);
+    const std::string runtimeDirectory(directory);
+    ASSERT_EQ(chmod(runtimeDirectory.c_str(), 0700), 0);
+    auto listener = createUserSessionListener(runtimeDirectory, geteuid());
+    ASSERT_TRUE(listener.ok()) << listener.error().message();
+
+    int shutdownPipe[2];
+    ASSERT_EQ(pipe2(shutdownPipe, O_CLOEXEC | O_NONBLOCK), 0);
+    smithos::core::Result<void> loopResult;
+    std::thread loop([&] {
+        loopResult = runSessionBroker(listener.value().descriptor, geteuid(), shutdownPipe[0]);
+    });
+
+    int client = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    ASSERT_GE(client, 0);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    const auto& socketPath = listener.value().path;
+    ASSERT_LT(socketPath.size(), sizeof(address.sun_path));
+    std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    ASSERT_EQ(connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    const uint8_t malformed = 0xff;
+    ASSERT_EQ(send(client, &malformed, sizeof(malformed), MSG_NOSIGNAL), 1);
+    close(client);
+
+    const uint8_t stop = 1;
+    ASSERT_EQ(write(shutdownPipe[1], &stop, sizeof(stop)), 1);
+    loop.join();
+    EXPECT_TRUE(loopResult.ok());
+
+    close(shutdownPipe[0]);
+    close(shutdownPipe[1]);
+    EXPECT_TRUE(closeUserSessionListener(listener.value()).ok());
+    std::error_code error;
+    std::filesystem::remove_all(runtimeDirectory, error);
 }
