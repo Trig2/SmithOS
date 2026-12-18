@@ -26,7 +26,18 @@ PolkitAuthority::~PolkitAuthority() {
 }
 
 Result<void> PolkitAuthority::initialize() {
+    if (impl_->polkitAuthority) {
+        return Result<void>(SmithError::Ok());
+    }
+    if (impl_->cancellable) {
+        g_object_unref(impl_->cancellable);
+        impl_->cancellable = nullptr;
+    }
     impl_->cancellable = g_cancellable_new();
+    if (!impl_->cancellable) {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "failed to create polkit cancellable"));
+    }
     GError* error = nullptr;
     impl_->polkitAuthority = polkit_authority_get_sync(impl_->cancellable, &error);
     if (error) {
@@ -167,6 +178,7 @@ Result<std::string> PolkitAuthority::obtainAuthorization(const std::string& acti
 
     bool authorized = polkit_authorization_result_get_is_authorized(result);
     const gchar* tmpAuthId = polkit_authorization_result_get_temporary_authorization_id(result);
+    const std::string temporaryAuthorizationId = tmpAuthId ? tmpAuthId : "";
     g_object_unref(result);
 
     if (!authorized) {
@@ -174,7 +186,7 @@ Result<std::string> PolkitAuthority::obtainAuthorization(const std::string& acti
             "authorization denied"));
     }
 
-    return Result<std::string>(tmpAuthId ? tmpAuthId : "");
+    return Result<std::string>(temporaryAuthorizationId);
 }
 
 }
