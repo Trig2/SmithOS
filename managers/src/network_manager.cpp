@@ -79,11 +79,12 @@ static Result<void> runNetworkCommand(const std::vector<std::string>& arguments)
     return Result<void>(SmithError::Ok());
 }
 
-static bool interfaceAlreadyHasAddress(const std::string& interface,
-                                         const std::string& address,
-                                         int prefix) {
+static Result<bool> interfaceAlreadyHasAddress(const std::string& interface,
+                                               const std::string& address,
+                                               int prefix) {
     struct ifaddrs* addresses = nullptr;
-    if (getifaddrs(&addresses) != 0) return false;
+    if (getifaddrs(&addresses) != 0)
+        return Result<bool>(SmithError::fromErrno(errno));
     bool found = false;
     for (const struct ifaddrs* entry = addresses; entry; entry = entry->ifa_next) {
         if (!entry->ifa_addr || !entry->ifa_netmask ||
@@ -112,7 +113,7 @@ static bool interfaceAlreadyHasAddress(const std::string& interface,
         }
     }
     freeifaddrs(addresses);
-    return found;
+    return Result<bool>(found);
 }
 
 static bool validInterfaceName(const std::string& name) {
@@ -232,7 +233,9 @@ public:
         // Keep existing addresses intact. If the subsequent route update fails,
         // remove only the address introduced by this operation.
         const std::string address = ip + "/" + std::to_string(addressPrefix);
-        const bool addressExisted = interfaceAlreadyHasAddress(interface, ip, addressPrefix);
+        auto addressState = interfaceAlreadyHasAddress(interface, ip, addressPrefix);
+        if (!addressState.ok()) return Result<void>(addressState.error());
+        const bool addressExisted = addressState.value();
         auto configured = runNetworkCommand({"ip", "addr", "replace", address, "dev", interface});
         if (!configured.ok()) return configured;
         if (gateway.empty()) return Result<void>(SmithError::Ok());
