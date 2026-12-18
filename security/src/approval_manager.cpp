@@ -1,0 +1,120 @@
+#include "smithos/security/approval_manager.hpp"
+
+#include <array>
+#include <cerrno>
+#include <sys/random.h>
+
+namespace smithos::security {
+namespace {
+smithos::core::SmithError approvalError(const std::string& message) {
+    return smithos::core::SmithError(smithos::core::ErrorCategory::Permission, 0, message);
+}
+}
+
+std::string ApprovalManager::generateRequestId() {
+    std::array<unsigned char, 32> bytes{};
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto count = ::getrandom(bytes.data() + offset, bytes.size() - offset, 0);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            return {};
+        }
+        if (count == 0) return {};
+        offset += static_cast<std::size_t>(count);
+    }
+
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string id;
+    id.reserve(bytes.size() * 2);
+    for (const auto byte : bytes) {
+        id.push_back(hex[byte >> 4]);
+        id.push_back(hex[byte & 0x0f]);
+    }
+    return id;
+}
+
+smithos::core::Result<std::string> ApprovalManager::requestApproval(const ApprovalRequest& request) {
+    if (request.requesterPrincipal.empty() || request.operation.empty() ||
+        request.lifetime <= std::chrono::seconds::zero() ||
+        request.lifetime > std::chrono::minutes(5)) {
+        return approvalError("invalid approval request or lifetime (maximum 5 minutes)");
+    }
+
+    const auto id = generateRequestId();
+    if (id.empty()) return approvalError("operating-system random source unavailable");
+
+    const auto expiresAt = std::chrono::system_clock::now() + request.lifetime;
+    std::lock_guard<std::mutex> lock(mutex_);
+    entries_.emplace(id, Entry{request, expiresAt, State::Pending, {}});
+    return id;
+}
+
+smithos::core::Result<void> ApprovalManager::decide(
+    const std::string& requestId, const std::string& approverPrincipal, bool approved) {
+    if (approverPrincipal.empty()) return approvalError("approver identity is required");
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = entries_.find(requestId);
+    if (it == entries_.end()) return approvalError("approval request not found or already consumed");
+
+    auto& entry = it->second;
+    if (std::chrono::system_clock::now() >= entry.expiresAt) {
+        entries_.erase(it);
+        return approvalError("approval request expired");
+    }
+    if (entry.state != State::Pending) return approvalError("approval request already decided");
+    if (approverPrincipal == entry.request.requesterPrincipal) {
+        return approvalError("requester cannot approve its own operation");
+    }
+
+    entry.state = approved ? State::Approved : State::Denied;
+    entry.approverPrincipal = approverPrincipal;
+    return {};
+}
+
+smithos::core::Result<void> ApprovalManager::consume(
+    const std::string& requestId, const ApprovalRequest& exactRequest) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = entries_.find(requestId);
+    if (it == entries_.end()) return approvalError("approval request not found or already consumed");
+
+    auto& entry = it->second;
+    if (std::chrono::system_clock::now() >= entry.expiresAt) {
+        entries_.erase(it);
+        return approvalError("approval request expired");
+    }
+    if (entry.state != State::Approved) return approvalError("operation has not been approved");
+    if (entry.request.requesterPrincipal != exactRequest.requesterPrincipal ||
+        entry.request.operation != exactRequest.operation ||
+        entry.request.arguments != exactRequest.arguments) {
+        return approvalError("approved operation does not match requested operation");
+    }
+
+    entries_.erase(it);
+    return {};
+}
+
+smithos::core::Result<ApprovalSummary> ApprovalManager::getPending(const std::string& requestId) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = entries_.find(requestId);
+    if (it == entries_.end() || std::chrono::system_clock::now() >= it->second.expiresAt ||
+        it->second.state != State::Pending) {
+        return approvalError("pending approval not found");
+    }
+
+    const auto& entry = it->second;
+    return ApprovalSummary{requestId, entry.request.requesterPrincipal,
+                           entry.request.operation, entry.request.arguments, entry.expiresAt};
+}
+
+void ApprovalManager::purgeExpired() {
+    const auto now = std::chrono::system_clock::now();
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (now >= it->second.expiresAt) it = entries_.erase(it);
+        else ++it;
+    }
+}
+
+} // namespace smithos::security
