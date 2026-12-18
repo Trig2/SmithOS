@@ -26,6 +26,7 @@ public:
     FilesystemManager& operator=(const FilesystemManager&) = delete;
 
     Result<void> registerMethods() override;
+    Result<void> registerSecurityOperations() override;
     Result<void> unregisterMethods() override;
 
     Result<std::vector<FileInfo>> listDirectory(const std::string& path);
