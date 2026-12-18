@@ -318,3 +318,27 @@ TEST(PermissionManagerTest, NetworkConfigurationChangesRequireElevationAndExplic
         EXPECT_TRUE(policy.value().requireExplicitApproval);
     }
 }
+
+
+TEST(PermissionManagerTest, ApplicationAndProcessLaunchRequireHumanConfirmation) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+
+    for (const auto* operation : {"process.start", "application.launch"}) {
+        auto policy = pm.getPolicy(operation);
+        ASSERT_TRUE(policy.ok()) << operation;
+        EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireConfirmation);
+
+        AuthorizationRequest request;
+        request.requestId = std::string("launch-") + operation;
+        request.toolName = operation;
+        request.userId = "1000";
+        request.operation = operation;
+        request.timestamp = std::chrono::system_clock::now();
+
+        auto decision = pm.authorize(request);
+        ASSERT_TRUE(decision.ok()) << operation;
+        EXPECT_EQ(decision.value().decision, PermissionDecision::RequireConfirmation);
+        EXPECT_TRUE(decision.value().requiresConfirmation);
+    }
+}
