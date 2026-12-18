@@ -237,16 +237,20 @@ public:
                 "invalid exec command: " + app.exec));
         }
 
+        // Allocate argv before fork; this daemon is multithreaded and the
+        // child must not touch allocator state before exec.
+        std::vector<char*> argv;
+        argv.reserve(parts.size() + 1);
+        for (const auto& part : parts) {
+            argv.push_back(const_cast<char*>(part.c_str()));
+        }
+        argv.push_back(nullptr);
+
         pid_t pid = fork();
         if (pid < 0) {
             return Result<int>(SmithError::fromErrno(errno));
         }
         if (pid == 0) {
-            std::vector<char*> argv;
-            for (const auto& p : parts) {
-                argv.push_back(const_cast<char*>(p.c_str()));
-            }
-            argv.push_back(nullptr);
             execvp(parts[0].c_str(), argv.data());
             _exit(127);
         }
