@@ -387,21 +387,17 @@ public:
             success = false;
         }
         close(sourceFd);
+        if (!success) {
+            // Remove only the file created by this operation, using the same
+            // pinned destination directory descriptor. Never re-resolve a
+            // pathname during rollback.
+            unlinkat(destinationDirectory, destinationLeaf.c_str(), 0);
+        }
         close(sourceDirectory);
         close(destinationDirectory);
 
-        if (!success) {
-            // The destination was created by this operation and is still
-            // addressed relative to the pinned directory, never by a path.
-            // Reopen the parent only if it remains resolvable without symlinks.
-            std::string cleanupLeaf;
-            const int cleanupDirectory = openParentDirectoryNoSymlinks(dst, cleanupLeaf);
-            if (cleanupDirectory >= 0) {
-                unlinkat(cleanupDirectory, cleanupLeaf.c_str(), 0);
-                close(cleanupDirectory);
-            }
+        if (!success)
             return Result<void>(SmithError::fromErrno(failure ? failure : EIO));
-        }
         return Result<void>(SmithError::Ok());
     }
 
