@@ -71,24 +71,69 @@ Result<void> PermissionManager::loadPolicies() {
     if (!policiesJson.ok()) {
         return Result<void>(SmithError::Ok());
     }
-
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& [key, value] : policiesJson.value().items()) {
-        PermissionPolicy policy;
-        policy.toolName = key;
-        policy.classification = static_cast<OperationClass>(value.value("classification", 0));
-        policy.defaultDecision = static_cast<PermissionDecision>(value.value("defaultDecision", 0));
-        policy.requireExplicitApproval = value.value("requireExplicitApproval", false);
-        policy.rateLimitPerMinute = value.value("rateLimitPerMinute", 0);
-        if (value.contains("allowedUsers")) {
-            for (const auto& user : value["allowedUsers"]) policy.allowedUsers.push_back(user);
-        }
-        if (value.contains("deniedUsers")) {
-            for (const auto& user : value["deniedUsers"]) policy.deniedUsers.push_back(user);
-        }
-        policies_[key] = std::move(policy);
+    if (!policiesJson.value().is_object()) {
+        return Result<void>(SmithError(ErrorCategory::Config, 0,
+            "security.policies must be a JSON object"));
     }
 
+    std::map<std::string, PermissionPolicy> loadedPolicies;
+    try {
+        for (const auto& [key, value] : policiesJson.value().items()) {
+            if (!value.is_object()) {
+                return Result<void>(SmithError(ErrorCategory::Config, 0,
+                    "policy must be a JSON object: " + key));
+            }
+
+            const int classification = value.value("classification", 0);
+            const int decision = value.value("defaultDecision", 0);
+            if (classification < static_cast<int>(OperationClass::ReadOnly) ||
+                classification > static_cast<int>(OperationClass::Privileged) ||
+                decision < static_cast<int>(PermissionDecision::Allow) ||
+                decision > static_cast<int>(PermissionDecision::RequireElevation)) {
+                return Result<void>(SmithError(ErrorCategory::Config, 0,
+                    "policy contains an invalid classification or decision: " + key));
+            }
+
+            PermissionPolicy policy;
+            policy.toolName = key;
+            policy.classification = static_cast<OperationClass>(classification);
+            policy.defaultDecision = static_cast<PermissionDecision>(decision);
+            policy.requireExplicitApproval = value.value("requireExplicitApproval", false);
+            policy.rateLimitPerMinute = value.value("rateLimitPerMinute", 0);
+            if (policy.rateLimitPerMinute < 0) {
+                return Result<void>(SmithError(ErrorCategory::Config, 0,
+                    "policy rateLimitPerMinute cannot be negative: " + key));
+            }
+
+            for (const auto* field : {"allowedUsers", "deniedUsers"}) {
+                if (!value.contains(field)) continue;
+                if (!value[field].is_array()) {
+                    return Result<void>(SmithError(ErrorCategory::Config, 0,
+                        std::string("policy field must be an array: ") + field));
+                }
+                for (const auto& user : value[field]) {
+                    if (!user.is_string()) {
+                        return Result<void>(SmithError(ErrorCategory::Config, 0,
+                            std::string("policy user entries must be strings: ") + field));
+                    }
+                    if (std::string(field) == "allowedUsers") {
+                        policy.allowedUsers.push_back(user.get<std::string>());
+                    } else {
+                        policy.deniedUsers.push_back(user.get<std::string>());
+                    }
+                }
+            }
+            loadedPolicies.emplace(key, std::move(policy));
+        }
+    } catch (const nlohmann::json::exception& ex) {
+        return Result<void>(SmithError(ErrorCategory::Config, 0,
+            std::string("invalid security policy configuration: ") + ex.what()));
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [key, policy] : loadedPolicies) {
+        policies_.insert_or_assign(key, std::move(policy));
+    }
     return Result<void>(SmithError::Ok());
 }
 
