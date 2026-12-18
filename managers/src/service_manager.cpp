@@ -9,6 +9,7 @@
 #include <sstream>
 #include <algorithm>
 #include <unordered_set>
+#include <fcntl.h>
 #include <cerrno>
 #include <signal.h>
 #include <sys/wait.h>
@@ -51,7 +52,7 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
     }
 
     int pipefd[2];
-    if (pipe(pipefd) < 0)
+    if (pipe2(pipefd, O_CLOEXEC) < 0)
         return Result<CommandResult>(SmithError::fromErrno(errno));
 
     // Build argv and resolve the fixed executable before fork. Only async-
