@@ -2,7 +2,11 @@
 
 ## Status
 
-Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-user listener, unprivileged broker accept loop, broker executable, and a systemd user unit attached to graphical-session.target. Backend logind session discovery/routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-user listener, unprivileged broker accept loop, broker executable, a systemd user unit attached to graphical-session.target, and a logind-backed caller-session resolver. The resolver maps the authenticated caller PID to a logind session and validates UID, active/local state, graphical type, user class, and runtime-directory ownership/mode. Backend broker routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+
+## Current implementation boundary
+
+`resolveGraphicalSession()` in `ipc/logind_session.*` is a fail-closed identity/session validation primitive. It is not yet called by the D-Bus backend, does not connect to the broker socket, and does not prove that a per-user broker is bound to the caller's particular session when one UID has multiple graphical sessions. Do not enable the broker service or remove root-launch denial on the strength of this resolver alone.
 
 ## Security objective
 
