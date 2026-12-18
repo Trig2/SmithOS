@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_managers.a CMakeFiles/smithos_managers.dir/src/manager_service.cpp.o CMakeFiles/smithos_managers.dir/src/filesystem_manager.cpp.o CMakeFiles/smithos_managers.dir/src/application_manager.cpp.o CMakeFiles/smithos_managers.dir/src/process_manager.cpp.o CMakeFiles/smithos_managers.dir/src/service_manager.cpp.o CMakeFiles/smithos_managers.dir/src/hardware_monitor.cpp.o CMakeFiles/smithos_managers.dir/src/network_manager.cpp.o CMakeFiles/smithos_managers.dir/src/power_manager.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_managers.a

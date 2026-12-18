@@ -1,0 +1,142 @@
+#include <smithos/managers/manager_service.hpp>
+#include <gtest/gtest.h>
+#include <smithos/managers/power_manager.hpp>
+
+using namespace smithos::managers;
+static void setupTest() {
+    ManagerService::setUseSystemBus(false);
+    ManagerService::setDbusNameRegistrationEnabled(false);
+}
+
+TEST(PowerManagerTest, CreateAndInitialize) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+    EXPECT_TRUE(mgr.isHealthy());
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, ShutdownRequiresAuthorization) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+    auto res = mgr.shutdown();
+    EXPECT_FALSE(res.ok());
+    EXPECT_EQ(res.error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetBatteryInfo) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getBatteryInfo();
+    ASSERT_TRUE(result.ok());
+    EXPECT_FALSE(result.value().empty());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetBatteryPercent) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getBatteryPercent();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GE(result.value(), 0);
+    EXPECT_LE(result.value(), 100);
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetBatteryState) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getBatteryState();
+    ASSERT_TRUE(result.ok());
+    EXPECT_FALSE(result.value().empty());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetTimeRemaining) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getTimeRemaining();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GE(result.value(), -1);
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, IsOnBattery) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.isOnBattery();
+    ASSERT_TRUE(result.ok());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetBrightness) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getBrightness();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GE(result.value(), 0);
+    EXPECT_LE(result.value(), 100);
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, GetPowerProfiles) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getPowerProfiles();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    for (const auto& profile : result.value()) {
+        EXPECT_FALSE(profile.empty());
+    }
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, SetBrightness) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.setBrightness(50);
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+    } else {
+        auto brightness = mgr.getBrightness();
+        ASSERT_TRUE(brightness.ok());
+        mgr.setBrightness(100);
+    }
+    ASSERT_TRUE(mgr.stop().ok());
+}

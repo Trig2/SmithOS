@@ -1,0 +1,137 @@
+#include <gtest/gtest.h>
+#include <smithos/security/permission_manager.hpp>
+#include <smithos/core/config.hpp>
+
+using namespace smithos::security;
+using namespace smithos::core;
+
+TEST(PermissionManagerTest, DefaultPoliciesLoaded) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    auto policy = pm.getPolicy("filesystem.list");
+    ASSERT_TRUE(policy.ok());
+    EXPECT_EQ(policy.value().classification, OperationClass::ReadOnly);
+    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::Allow);
+
+    policy = pm.getPolicy("filesystem.delete");
+    ASSERT_TRUE(policy.ok());
+    EXPECT_EQ(policy.value().classification, OperationClass::Destructive);
+    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireConfirmation);
+    EXPECT_TRUE(policy.value().requireExplicitApproval);
+
+    policy = pm.getPolicy("application.install");
+    ASSERT_TRUE(policy.ok());
+    EXPECT_EQ(policy.value().classification, OperationClass::Privileged);
+    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
+}
+
+TEST(PermissionManagerTest, AuthorizeAllow) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    AuthorizationRequest req;
+    req.requestId = "test-1";
+    req.toolName = "filesystem.list";
+    req.userId = "albert";
+    req.operation = "list";
+    req.timestamp = std::chrono::system_clock::now();
+
+    auto result = pm.authorize(req);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().decision, PermissionDecision::Allow);
+    EXPECT_FALSE(result.value().requiresConfirmation);
+    EXPECT_FALSE(result.value().requiresElevation);
+}
+
+TEST(PermissionManagerTest, AuthorizeRequireConfirmation) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    AuthorizationRequest req;
+    req.requestId = "test-2";
+    req.toolName = "filesystem.write";
+    req.userId = "albert";
+    req.operation = "write";
+    req.timestamp = std::chrono::system_clock::now();
+
+    auto result = pm.authorize(req);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().decision, PermissionDecision::RequireConfirmation);
+    EXPECT_TRUE(result.value().requiresConfirmation);
+    EXPECT_FALSE(result.value().requiresElevation);
+}
+
+TEST(PermissionManagerTest, AuthorizeRequireElevation) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    AuthorizationRequest req;
+    req.requestId = "test-3";
+    req.toolName = "application.install";
+    req.userId = "albert";
+    req.operation = "install";
+    req.timestamp = std::chrono::system_clock::now();
+
+    auto result = pm.authorize(req);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().decision, PermissionDecision::RequireElevation);
+    EXPECT_TRUE(result.value().requiresElevation);
+}
+
+TEST(PermissionManagerTest, DenyUserExplicitly) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    AuthorizationRequest req;
+    req.requestId = "test-4";
+    req.toolName = "filesystem.list";
+    req.userId = "blocked_user";
+    req.operation = "list";
+    req.timestamp = std::chrono::system_clock::now();
+
+    ASSERT_TRUE(pm.setUserPermission("blocked_user", "filesystem.list", false).ok());
+
+    auto result = pm.authorize(req);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().decision, PermissionDecision::Deny);
+}
+
+TEST(PermissionManagerTest, ClassifyOperation) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    EXPECT_EQ(pm.classifyOperation("filesystem.list", "list"), OperationClass::ReadOnly);
+    EXPECT_EQ(pm.classifyOperation("filesystem.write", "write"), OperationClass::Reversible);
+    EXPECT_EQ(pm.classifyOperation("filesystem.delete", "delete"), OperationClass::Destructive);
+    EXPECT_EQ(pm.classifyOperation("service.start", "start"), OperationClass::Privileged);
+    EXPECT_EQ(pm.classifyOperation("unknown.tool", "unknown"), OperationClass::Sensitive);
+}
+
+TEST(PermissionManagerTest, AddRemovePolicy) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    PermissionPolicy policy;
+    policy.toolName = "custom.tool";
+    policy.classification = OperationClass::Sensitive;
+    policy.defaultDecision = PermissionDecision::RequireConfirmation;
+
+    ASSERT_TRUE(pm.addPolicy(policy).ok());
+
+    auto retrieved = pm.getPolicy("custom.tool");
+    ASSERT_TRUE(retrieved.ok());
+    EXPECT_EQ(retrieved.value().toolName, "custom.tool");
+    EXPECT_EQ(retrieved.value().classification, OperationClass::Sensitive);
+
+    ASSERT_TRUE(pm.removePolicy("custom.tool").ok());
+    auto notFound = pm.getPolicy("custom.tool");
+    EXPECT_FALSE(notFound.ok());
+}

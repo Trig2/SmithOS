@@ -1,0 +1,86 @@
+#include <smithos/managers/manager_service.hpp>
+#include <gtest/gtest.h>
+#include <smithos/managers/application_manager.hpp>
+
+using namespace smithos::managers;
+static void setupTest() {
+    ManagerService::setUseSystemBus(false);
+    ManagerService::setDbusNameRegistrationEnabled(false);
+}
+
+TEST(ApplicationManagerTest, CreateAndInitialize) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+    EXPECT_TRUE(mgr.isHealthy());
+    ASSERT_TRUE(mgr.stop().ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(ApplicationManagerTest, ListApplications) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.listApplications();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    for (const auto& app : result.value()) {
+        EXPECT_FALSE(app.id.empty());
+        EXPECT_FALSE(app.name.empty());
+    }
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ApplicationManagerTest, GetApplicationInfo) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto listResult = mgr.listApplications();
+    ASSERT_TRUE(listResult.ok());
+    ASSERT_GT(listResult.value().size(), 0);
+
+    std::string firstId = listResult.value()[0].id;
+    auto result = mgr.getApplicationInfo(firstId);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().id, firstId);
+    EXPECT_FALSE(result.value().name.empty());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ApplicationManagerTest, GetInstalledPackages) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.getInstalledPackages();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    for (const auto& pkg : result.value()) {
+        EXPECT_FALSE(pkg.empty());
+    }
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ApplicationManagerTest, LaunchInvalidApplication) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.launchApplication("nonexistent_application_xyz");
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+
+    ASSERT_TRUE(mgr.stop().ok());
+}

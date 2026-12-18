@@ -1,0 +1,28 @@
+add_library(smithos_security STATIC
+    src/permission_manager.cpp
+    src/audit_logger.cpp
+    src/polkit_authority.cpp
+)
+
+target_include_directories(smithos_security PUBLIC
+    ${CMAKE_SOURCE_DIR}/security/include
+    ${CMAKE_SOURCE_DIR}/core/include
+    ${CMAKE_SOURCE_DIR}/storage/include
+)
+
+target_link_libraries(smithos_security PUBLIC
+    smithos_core
+    smithos_storage
+    ${POLKIT_GOBJECT_1_LIBRARIES}
+)
+
+target_include_directories(smithos_security PUBLIC
+    ${POLKIT_GOBJECT_1_INCLUDE_DIRS}
+)
+
+set_target_properties(smithos_security PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME smithos_security
+)

@@ -1,0 +1,366 @@
+#include "smithos/managers/process_manager.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/core/logging.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <cstring>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <pwd.h>
+
+namespace smithos::managers {
+
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::system::ProcessInfo;
+using smithos::ipc::DBusMethodInfo;
+using smithos::ipc::DBusSignalInfo;
+
+namespace fs = std::filesystem;
+
+static std::string readFile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+static std::vector<std::string> split(const std::string& s, char delim) {
+    std::vector<std::string> result;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, delim)) {
+        result.push_back(item);
+    }
+    return result;
+}
+
+class ProcessManager::ProcessCapabilityImpl {
+public:
+    std::string getProcessName(int pid) {
+        std::string comm = readFile("/proc/" + std::to_string(pid) + "/comm");
+        if (!comm.empty() && comm.back() == '\n') comm.pop_back();
+        return comm.empty() ? "unknown" : comm;
+    }
+
+    std::string getProcessUser(int pid) {
+        std::string status = readFile("/proc/" + std::to_string(pid) + "/status");
+        for (const auto& line : split(status, '\n')) {
+            if (line.rfind("Uid:", 0) == 0) {
+                auto parts = split(line, '\t');
+                if (parts.size() >= 2) {
+                    uid_t uid = std::stoul(parts[1]);
+                    struct passwd* pw = getpwuid(uid);
+                    return pw ? pw->pw_name : std::to_string(uid);
+                }
+            }
+        }
+        return "unknown";
+    }
+
+    std::vector<std::string> getCmdline(int pid) {
+        std::string cmdline = readFile("/proc/" + std::to_string(pid) + "/cmdline");
+        std::vector<std::string> args;
+        std::string current;
+        for (char c : cmdline) {
+            if (c == '\0') {
+                if (!current.empty()) {
+                    args.push_back(current);
+                    current.clear();
+                }
+            } else {
+                current += c;
+            }
+        }
+        if (!current.empty()) args.push_back(current);
+        return args.empty() ? std::vector<std::string>{getProcessName(pid)} : args;
+    }
+
+    double getCpuPercent(int pid) {
+        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
+        auto parts = split(stat, ' ');
+        if (parts.size() < 22) return 0.0;
+
+        unsigned long utime = std::stoul(parts[13]);
+        unsigned long stime = std::stoul(parts[14]);
+        unsigned long starttime = std::stoul(parts[21]);
+
+        long clk_tck = sysconf(_SC_CLK_TCK);
+        if (clk_tck <= 0) return 0.0;
+
+        std::string uptimeStr = readFile("/proc/uptime");
+        double uptime = std::stod(uptimeStr);
+        double total_time = (utime + stime) / (double)clk_tck;
+        double seconds = uptime - (starttime / (double)clk_tck);
+        if (seconds <= 0) return 0.0;
+
+        return (total_time / seconds) * 100.0;
+    }
+
+    uint64_t getMemoryBytes(int pid) {
+        std::string status = readFile("/proc/" + std::to_string(pid) + "/status");
+        for (const auto& line : split(status, '\n')) {
+            if (line.rfind("VmRSS:", 0) == 0) {
+                auto parts = split(line, ' ');
+                if (parts.size() >= 2) {
+                    return std::stoull(parts[1]) * 1024;
+                }
+            }
+        }
+        return 0;
+    }
+
+    std::string getProcessState(int pid) {
+        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
+        auto parts = split(stat, ' ');
+        if (parts.size() < 3) return "unknown";
+        char state = parts[2][0];
+        switch (state) {
+            case 'R': return "running";
+            case 'S': return "sleeping";
+            case 'D': return "disk sleep";
+            case 'Z': return "zombie";
+            case 'T': return "stopped";
+            case 't': return "tracing stop";
+            case 'X': return "dead";
+            case 'x': return "dead";
+            case 'K': return "wakekill";
+            case 'W': return "waking";
+            case 'P': return "parked";
+            default: return std::string(1, state);
+        }
+    }
+
+    std::time_t getStartTime(int pid) {
+        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
+        auto parts = split(stat, ' ');
+        if (parts.size() < 22) return 0;
+        unsigned long starttime = std::stoul(parts[21]);
+        long clk_tck = sysconf(_SC_CLK_TCK);
+        std::string uptimeStr = readFile("/proc/uptime");
+        double uptime = std::stod(uptimeStr);
+        time_t bootTime = time(nullptr) - (time_t)uptime;
+        return bootTime + (starttime / clk_tck);
+    }
+
+    Result<std::vector<ProcessInfo>> listProcesses() {
+        std::vector<ProcessInfo> result;
+        try {
+            for (const auto& entry : fs::directory_iterator("/proc")) {
+                if (!entry.is_directory()) continue;
+                std::string name = entry.path().filename().string();
+                bool isDigit = true;
+                for (char c : name) {
+                    if (!std::isdigit(c)) { isDigit = false; break; }
+                }
+                if (!isDigit) continue;
+
+                int pid = std::stoi(name);
+                try {
+                    ProcessInfo info;
+                    info.pid = pid;
+                    info.name = getProcessName(pid);
+                    info.user = getProcessUser(pid);
+                    info.cpuPercent = getCpuPercent(pid);
+                    info.memoryBytes = getMemoryBytes(pid);
+                    info.state = getProcessState(pid);
+                    info.startTime = getStartTime(pid);
+                    info.cmdline = getCmdline(pid);
+                    result.push_back(std::move(info));
+                } catch (const std::exception&) {
+                    continue;
+                }
+            }
+            return Result<std::vector<ProcessInfo>>(std::move(result));
+        } catch (const std::exception& ex) {
+            return Result<std::vector<ProcessInfo>>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        }
+    }
+
+    Result<ProcessInfo> getProcessInfo(int pid) {
+        std::string path = "/proc/" + std::to_string(pid);
+        if (!fs::exists(path)) {
+            return Result<ProcessInfo>(SmithError(ErrorCategory::NotFound, 0,
+                "process not found: " + std::to_string(pid)));
+        }
+
+        try {
+            ProcessInfo info;
+            info.pid = pid;
+            info.name = getProcessName(pid);
+            info.user = getProcessUser(pid);
+            info.cpuPercent = getCpuPercent(pid);
+            info.memoryBytes = getMemoryBytes(pid);
+            info.state = getProcessState(pid);
+            info.startTime = getStartTime(pid);
+            info.cmdline = getCmdline(pid);
+            return Result<ProcessInfo>(std::move(info));
+        } catch (const std::exception& ex) {
+            return Result<ProcessInfo>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        }
+    }
+
+    Result<int> startProcess(const std::string& command, const std::vector<std::string>& args) {
+        pid_t pid = fork();
+        if (pid < 0) {
+            return Result<int>(SmithError::fromErrno(errno));
+        }
+        if (pid == 0) {
+            std::vector<char*> argv;
+            argv.push_back(const_cast<char*>(command.c_str()));
+            for (const auto& arg : args) {
+                argv.push_back(const_cast<char*>(arg.c_str()));
+            }
+            argv.push_back(nullptr);
+            execvp(command.c_str(), argv.data());
+            _exit(127);
+        }
+        return Result<int>(pid);
+    }
+
+    Result<void> terminateProcess(int pid, int signal) {
+        if (kill(pid, signal) != 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> killProcess(int pid) {
+        return terminateProcess(pid, SIGKILL);
+    }
+
+    Result<std::vector<ProcessInfo>> getProcessesByUser(const std::string& user) {
+        auto all = listProcesses();
+        if (!all.ok()) return all;
+        std::vector<ProcessInfo> result;
+        for (const auto& p : all.value()) {
+            if (p.user == user) result.push_back(p);
+        }
+        return Result<std::vector<ProcessInfo>>(std::move(result));
+    }
+
+    Result<std::vector<ProcessInfo>> getProcessesByName(const std::string& name) {
+        auto all = listProcesses();
+        if (!all.ok()) return all;
+        std::vector<ProcessInfo> result;
+        for (const auto& p : all.value()) {
+            if (p.name.find(name) != std::string::npos) result.push_back(p);
+        }
+        return Result<std::vector<ProcessInfo>>(std::move(result));
+    }
+};
+
+ProcessManager::ProcessManager()
+    : ManagerService("processes", "org.smithos.ProcessManager", "/org/smithos/ProcessManager"),
+      impl_(std::make_unique<ProcessCapabilityImpl>()) {}
+
+Result<void> ProcessManager::registerMethods() {
+    std::vector<DBusMethodInfo> methods = {
+        {"ListProcesses", "", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = listProcesses();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             std::vector<std::string> out;
+             for (const auto& p : res.value()) out.push_back(std::to_string(p.pid));
+             return Result<std::vector<std::string>>(std::move(out));
+         }},
+        {"GetProcessInfo", "i", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getProcessInfo(std::stoi(args[0]));
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value().name});
+         }},
+        {"StartProcess", "as", "i",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             std::string cmd = args[0];
+             std::vector<std::string> procArgs(args.begin() + 1, args.end());
+             auto res = startProcess(cmd, procArgs);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({std::to_string(res.value())});
+         }},
+        {"TerminateProcess", "ii", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             int pid = std::stoi(args[0]);
+             int signal = args.size() > 1 ? std::stoi(args[1]) : 15;
+             auto res = terminateProcess(pid, signal);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"KillProcess", "i", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             int pid = std::stoi(args[0]);
+             auto res = killProcess(pid);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"GetProcessesByUser", "s", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getProcessesByUser(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             std::vector<std::string> out;
+             for (const auto& p : res.value()) out.push_back(std::to_string(p.pid));
+             return Result<std::vector<std::string>>(std::move(out));
+         }},
+        {"GetProcessesByName", "s", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getProcessesByName(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             std::vector<std::string> out;
+             for (const auto& p : res.value()) out.push_back(std::to_string(p.pid));
+             return Result<std::vector<std::string>>(std::move(out));
+         }},
+    };
+
+    std::vector<DBusSignalInfo> signals = {
+        {"ProcessStarted", "is"},
+        {"ProcessTerminated", "i"},
+        {"ProcessCpuHigh", "id"},
+        {"ProcessMemoryHigh", "id"},
+    };
+
+    return dbus().registerObject(dbusPath(), dbusInterface(), methods, signals);
+}
+
+Result<void> ProcessManager::unregisterMethods() {
+    return dbus().unregisterObject(dbusPath());
+}
+
+Result<std::vector<ProcessInfo>> ProcessManager::listProcesses() {
+    return impl_->listProcesses();
+}
+
+Result<ProcessInfo> ProcessManager::getProcessInfo(int pid) {
+    return impl_->getProcessInfo(pid);
+}
+
+Result<int> ProcessManager::startProcess(const std::string& command, const std::vector<std::string>& args) {
+    return impl_->startProcess(command, args);
+}
+
+Result<void> ProcessManager::terminateProcess(int pid, int signal) {
+    return impl_->terminateProcess(pid, signal);
+}
+
+Result<void> ProcessManager::killProcess(int pid) {
+    return impl_->killProcess(pid);
+}
+
+Result<std::vector<ProcessInfo>> ProcessManager::getProcessesByUser(const std::string& user) {
+    return impl_->getProcessesByUser(user);
+}
+
+Result<std::vector<ProcessInfo>> ProcessManager::getProcessesByName(const std::string& name) {
+    return impl_->getProcessesByName(name);
+}
+
+ProcessManager::~ProcessManager() = default;
+
+}

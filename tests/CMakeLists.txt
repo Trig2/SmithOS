@@ -1,0 +1,46 @@
+add_executable(smithos_tests
+    unit/test_error.cpp
+    unit/test_logging.cpp
+    unit/test_config.cpp
+    unit/test_database.cpp
+    unit/test_permission_manager.cpp
+    unit/test_audit_logger.cpp
+    unit/test_system_agent.cpp
+    unit/test_filesystem_manager.cpp
+    unit/test_application_manager.cpp
+    unit/test_process_manager.cpp
+    unit/test_service_manager.cpp
+    unit/test_hardware_monitor.cpp
+    unit/test_network_manager.cpp
+    unit/test_power_manager.cpp
+)
+
+target_include_directories(smithos_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/include
+    ${CMAKE_SOURCE_DIR}/storage/include
+    ${CMAKE_SOURCE_DIR}/ipc/include
+    ${CMAKE_SOURCE_DIR}/system/include
+    ${CMAKE_SOURCE_DIR}/security/include
+    ${CMAKE_SOURCE_DIR}/managers/include
+)
+
+target_link_libraries(smithos_tests PRIVATE
+    smithos_core
+    smithos_storage
+    smithos_ipc
+    smithos_system
+    smithos_security
+    smithos_managers
+    GTest::gtest_main
+    GTest::gtest
+)
+
+set_target_properties(smithos_tests PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME smithos_tests
+)
+
+include(GoogleTest)
+gtest_discover_tests(smithos_tests)

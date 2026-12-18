@@ -1,0 +1,138 @@
+#include <smithos/managers/manager_service.hpp>
+#include <gtest/gtest.h>
+#include <smithos/managers/process_manager.hpp>
+
+using namespace smithos::managers;
+static void setupTest() {
+    ManagerService::setUseSystemBus(false);
+    ManagerService::setDbusNameRegistrationEnabled(false);
+}
+
+TEST(ProcessManagerTest, CreateAndInitialize) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+    EXPECT_TRUE(mgr.isHealthy());
+    ASSERT_TRUE(mgr.stop().ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(ProcessManagerTest, ListProcesses) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.listProcesses();
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    bool foundValidProcess = false;
+    for (const auto& p : result.value()) {
+        if (p.pid > 0 && !p.name.empty()) {
+            foundValidProcess = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(foundValidProcess);
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, GetProcessInfo) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto listResult = mgr.listProcesses();
+    ASSERT_TRUE(listResult.ok());
+    ASSERT_GT(listResult.value().size(), 0);
+
+    int testPid = listResult.value()[0].pid;
+    auto result = mgr.getProcessInfo(testPid);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().pid, testPid);
+    EXPECT_FALSE(result.value().name.empty());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, GetProcessesByUser) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto listResult = mgr.listProcesses();
+    ASSERT_TRUE(listResult.ok());
+    ASSERT_GT(listResult.value().size(), 0);
+
+    std::string testUser = listResult.value()[0].user;
+    auto result = mgr.getProcessesByUser(testUser);
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    for (const auto& p : result.value()) {
+        EXPECT_EQ(p.user, testUser);
+    }
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, GetProcessesByName) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto listResult = mgr.listProcesses();
+    ASSERT_TRUE(listResult.ok());
+    ASSERT_GT(listResult.value().size(), 0);
+
+    std::string testName = listResult.value()[0].name;
+    auto result = mgr.getProcessesByName(testName);
+    ASSERT_TRUE(result.ok());
+    EXPECT_GT(result.value().size(), 0);
+
+    for (const auto& p : result.value()) {
+        EXPECT_NE(p.name.find(testName), std::string::npos);
+    }
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, StartTerminateProcess) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.startProcess("sleep", {"10"});
+    ASSERT_TRUE(result.ok());
+    int pid = result.value();
+    EXPECT_GT(pid, 0);
+
+    auto terminateRes = mgr.terminateProcess(pid, SIGTERM);
+    ASSERT_TRUE(terminateRes.ok());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, KillProcess) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    ASSERT_TRUE(mgr.start().ok());
+
+    auto result = mgr.startProcess("sleep", {"10"});
+    ASSERT_TRUE(result.ok());
+    int pid = result.value();
+    EXPECT_GT(pid, 0);
+
+    auto killRes = mgr.killProcess(pid);
+    ASSERT_TRUE(killRes.ok());
+
+    ASSERT_TRUE(mgr.stop().ok());
+}

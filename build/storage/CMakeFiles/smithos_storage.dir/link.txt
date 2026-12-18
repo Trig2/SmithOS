@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_storage.a CMakeFiles/smithos_storage.dir/src/database.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_storage.a

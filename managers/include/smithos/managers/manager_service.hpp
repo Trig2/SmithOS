@@ -1,0 +1,54 @@
+#pragma once
+
+#include <string>
+#include <memory>
+
+#include "smithos/core/service.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+namespace smithos::managers {
+
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::core::Service;
+using smithos::core::ServiceState;
+using smithos::ipc::DbusConnection;
+
+class ManagerService : public Service {
+public:
+    ManagerService(const std::string& id, const std::string& dbusInterface,
+                   const std::string& dbusPath);
+    ~ManagerService() override = default;
+
+    ManagerService(const ManagerService&) = delete;
+    ManagerService& operator=(const ManagerService&) = delete;
+
+    static void setUseSystemBus(bool useSystemBus);
+    static void setDbusNameRegistrationEnabled(bool enabled);
+
+    Result<void> initialize() override;
+    Result<void> start() override;
+    Result<void> stop() override;
+    Result<void> shutdown() override;
+
+    bool isHealthy() const override;
+
+    const std::string& dbusInterface() const { return dbusInterface_; }
+    const std::string& dbusPath() const { return dbusPath_; }
+
+protected:
+    virtual Result<void> registerMethods() = 0;
+    virtual Result<void> unregisterMethods() = 0;
+
+    DbusConnection& dbus() { return dbus_; }
+    const DbusConnection& dbus() const { return dbus_; }
+
+private:
+    std::string dbusInterface_;
+    std::string dbusPath_;
+    DbusConnection dbus_;
+    bool useSystemBus_ = true;
+};
+
+}

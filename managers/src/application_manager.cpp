@@ -1,0 +1,309 @@
+#include "smithos/managers/application_manager.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/core/logging.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <pwd.h>
+
+namespace smithos::managers {
+
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::system::ApplicationInfo;
+using smithos::ipc::DBusMethodInfo;
+using smithos::ipc::DBusSignalInfo;
+
+namespace fs = std::filesystem;
+
+class ApplicationManager::ApplicationCapabilityImpl {
+public:
+    static std::vector<std::string> getDesktopDirs() {
+        std::vector<std::string> dirs;
+        const char* dataDirs = std::getenv("XDG_DATA_DIRS");
+        std::string dirsStr = dataDirs ? dataDirs : "/usr/local/share:/usr/share";
+        std::stringstream ss(dirsStr);
+        std::string dir;
+        while (std::getline(ss, dir, ':')) {
+            dirs.push_back(dir + "/applications");
+        }
+        return dirs;
+    }
+
+    static ApplicationInfo parseDesktopFile(const fs::path& path) {
+        ApplicationInfo info;
+        info.id = path.stem().string();
+        info.name = info.id;
+        info.exec = "";
+        info.icon = "";
+        info.terminal = false;
+        info.categories.clear();
+        info.description = "";
+
+        std::ifstream file(path);
+        std::string line;
+        bool inDesktopEntry = false;
+
+        while (std::getline(file, line)) {
+            if (line == "[Desktop Entry]") {
+                inDesktopEntry = true;
+                continue;
+            }
+            if (line.size() > 0 && line[0] == '[' && line != "[Desktop Entry]") {
+                inDesktopEntry = false;
+                continue;
+            }
+            if (!inDesktopEntry) continue;
+
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = line.substr(0, eq);
+            std::string value = line.substr(eq + 1);
+
+            if (key == "Name") info.name = value;
+            else if (key == "Exec") info.exec = value;
+            else if (key == "Icon") info.icon = value;
+            else if (key == "Terminal") info.terminal = (value == "true");
+            else if (key == "Categories") {
+                std::stringstream ss(value);
+                std::string cat;
+                while (std::getline(ss, cat, ';')) {
+                    if (!cat.empty()) info.categories.push_back(cat);
+                }
+            }
+            else if (key == "Comment") info.description = value;
+        }
+
+        return info;
+    }
+
+    Result<std::vector<ApplicationInfo>> listApplications() {
+        std::vector<ApplicationInfo> result;
+        try {
+            for (const auto& dir : getDesktopDirs()) {
+                if (!fs::exists(dir) || !fs::is_directory(dir)) continue;
+                for (const auto& entry : fs::directory_iterator(dir)) {
+                    if (entry.path().extension() == ".desktop") {
+                        result.push_back(parseDesktopFile(entry.path()));
+                    }
+                }
+            }
+            return Result<std::vector<ApplicationInfo>>(std::move(result));
+        } catch (const std::exception& ex) {
+            return Result<std::vector<ApplicationInfo>>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        }
+    }
+
+    Result<ApplicationInfo> getApplicationInfo(const std::string& id) {
+        for (const auto& dir : getDesktopDirs()) {
+            fs::path path = fs::path(dir) / (id + ".desktop");
+            if (fs::exists(path)) {
+                return Result<ApplicationInfo>(parseDesktopFile(path));
+            }
+        }
+        return Result<ApplicationInfo>(SmithError(ErrorCategory::NotFound, 0,
+            "application not found: " + id));
+    }
+
+    Result<int> launchApplication(const std::string& id) {
+        auto appResult = getApplicationInfo(id);
+        if (!appResult.ok()) return Result<int>(appResult.error());
+
+        ApplicationInfo app = appResult.value();
+        if (app.exec.empty()) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "application has no exec command: " + id));
+        }
+
+        std::vector<std::string> parts;
+        std::stringstream ss(app.exec);
+        std::string part;
+        while (ss >> part) {
+            if (part != "%f" && part != "%u" && part != "%F" && part != "%U") {
+                parts.push_back(part);
+            }
+        }
+        if (parts.empty()) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid exec command: " + app.exec));
+        }
+
+        pid_t pid = fork();
+        if (pid < 0) {
+            return Result<int>(SmithError::fromErrno(errno));
+        }
+        if (pid == 0) {
+            std::vector<char*> argv;
+            for (const auto& p : parts) {
+                argv.push_back(const_cast<char*>(p.c_str()));
+            }
+            argv.push_back(nullptr);
+            execvp(parts[0].c_str(), argv.data());
+            _exit(127);
+        }
+        return Result<int>(pid);
+    }
+
+    Result<void> terminateApplication(int pid) {
+        if (kill(pid, SIGTERM) != 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> installPackage(const std::string& packageName) {
+        pid_t pid = fork();
+        if (pid < 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        if (pid == 0) {
+            execl("/usr/bin/apt", "apt", "install", "-y", packageName.c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        int status;
+        waitpid(pid, &status, 0);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            return Result<void>(SmithError(ErrorCategory::Service, WEXITSTATUS(status),
+                "package install failed: " + packageName));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> removePackage(const std::string& packageName) {
+        pid_t pid = fork();
+        if (pid < 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        if (pid == 0) {
+            execl("/usr/bin/apt", "apt", "remove", "-y", packageName.c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        int status;
+        waitpid(pid, &status, 0);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            return Result<void>(SmithError(ErrorCategory::Service, WEXITSTATUS(status),
+                "package remove failed: " + packageName));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<std::vector<std::string>> getInstalledPackages() {
+        std::vector<std::string> packages;
+        FILE* pipe = popen("dpkg-query -f '${Package}\\n' -W", "r");
+        if (!pipe) {
+            return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
+        }
+        char buffer[1024];
+        while (fgets(buffer, sizeof(buffer), pipe)) {
+            std::string pkg = buffer;
+            if (!pkg.empty() && pkg.back() == '\n') pkg.pop_back();
+            if (!pkg.empty()) packages.push_back(pkg);
+        }
+        pclose(pipe);
+        return Result<std::vector<std::string>>(std::move(packages));
+    }
+};
+
+ApplicationManager::ApplicationManager()
+    : ManagerService("applications", "org.smithos.ApplicationManager", "/org/smithos/ApplicationManager"),
+      impl_(std::make_unique<ApplicationCapabilityImpl>()) {}
+
+Result<void> ApplicationManager::registerMethods() {
+    std::vector<DBusMethodInfo> methods = {
+        {"ListApplications", "", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = listApplications();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             std::vector<std::string> out;
+             for (const auto& a : res.value()) out.push_back(a.id);
+             return Result<std::vector<std::string>>(std::move(out));
+         }},
+        {"GetApplicationInfo", "s", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getApplicationInfo(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value().id});
+         }},
+        {"LaunchApplication", "s", "i",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = launchApplication(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({std::to_string(res.value())});
+         }},
+        {"TerminateApplication", "i", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             int pid = std::stoi(args[0]);
+             auto res = terminateApplication(pid);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"InstallPackage", "s", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = installPackage(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"RemovePackage", "s", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = removePackage(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"GetInstalledPackages", "", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             return getInstalledPackages();
+         }},
+    };
+
+    std::vector<DBusSignalInfo> signals = {
+        {"ApplicationLaunched", "si"},
+        {"ApplicationTerminated", "i"},
+        {"PackageInstalled", "s"},
+        {"PackageRemoved", "s"},
+    };
+
+    return dbus().registerObject(dbusPath(), dbusInterface(), methods, signals);
+}
+
+Result<void> ApplicationManager::unregisterMethods() {
+    return dbus().unregisterObject(dbusPath());
+}
+
+Result<std::vector<ApplicationInfo>> ApplicationManager::listApplications() {
+    return impl_->listApplications();
+}
+
+Result<ApplicationInfo> ApplicationManager::getApplicationInfo(const std::string& id) {
+    return impl_->getApplicationInfo(id);
+}
+
+Result<int> ApplicationManager::launchApplication(const std::string& id) {
+    return impl_->launchApplication(id);
+}
+
+Result<void> ApplicationManager::terminateApplication(int pid) {
+    return impl_->terminateApplication(pid);
+}
+
+Result<void> ApplicationManager::installPackage(const std::string& packageName) {
+    return impl_->installPackage(packageName);
+}
+
+Result<void> ApplicationManager::removePackage(const std::string& packageName) {
+    return impl_->removePackage(packageName);
+}
+
+Result<std::vector<std::string>> ApplicationManager::getInstalledPackages() {
+    return impl_->getInstalledPackages();
+}
+
+ApplicationManager::~ApplicationManager() = default;
+
+}

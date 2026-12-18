@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_ipc.a CMakeFiles/smithos_ipc.dir/src/dbus.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_ipc.a

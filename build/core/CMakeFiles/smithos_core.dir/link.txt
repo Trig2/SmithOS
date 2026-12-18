@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_core.a CMakeFiles/smithos_core.dir/src/error.cpp.o CMakeFiles/smithos_core.dir/src/logging.cpp.o CMakeFiles/smithos_core.dir/src/config.cpp.o CMakeFiles/smithos_core.dir/src/service.cpp.o CMakeFiles/smithos_core.dir/src/backend.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_core.a

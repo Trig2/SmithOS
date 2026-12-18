@@ -1,0 +1,5 @@
+if(EXISTS "/home/albert/Desktop/SmithOS/build/tests/smithos_tests[1]_tests.cmake")
+  include("/home/albert/Desktop/SmithOS/build/tests/smithos_tests[1]_tests.cmake")
+else()
+  add_test(smithos_tests_NOT_BUILT smithos_tests_NOT_BUILT)
+endif()

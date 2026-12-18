@@ -1,0 +1,564 @@
+{
+  "tests": 90,
+  "name": "AllTests",
+  "testsuites": [
+    {
+      "name": "ErrorTest",
+      "tests": 3,
+      "testsuite": [
+        {
+          "name": "OkIsEmpty",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 6
+        },
+        {
+          "name": "FromErrnoEnOent",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 14
+        },
+        {
+          "name": "FromErrnoEacces",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "name": "ResultTest",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "ValueResultOk",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 28
+        },
+        {
+          "name": "ErrorResultNotOk",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 34
+        },
+        {
+          "name": "ValueOr",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 41
+        },
+        {
+          "name": "ValueOrOkReturnsValue",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_error.cpp",
+          "line": 46
+        }
+      ]
+    },
+    {
+      "name": "LoggingTest",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "DefaultLevelIsInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_logging.cpp",
+          "line": 7
+        },
+        {
+          "name": "SetAndGetLevel",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_logging.cpp",
+          "line": 12
+        },
+        {
+          "name": "LogDoesNotCrash",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_logging.cpp",
+          "line": 20
+        },
+        {
+          "name": "MacrosWork",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_logging.cpp",
+          "line": 44
+        }
+      ]
+    },
+    {
+      "name": "ConfigTest",
+      "tests": 5,
+      "testsuite": [
+        {
+          "name": "SetAndGet",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_config.cpp",
+          "line": 7
+        },
+        {
+          "name": "GetMissingKeyReturnsError",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_config.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetWrongTypeReturnsError",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_config.cpp",
+          "line": 28
+        },
+        {
+          "name": "HasKey",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_config.cpp",
+          "line": 36
+        },
+        {
+          "name": "LoadAndSaveRoundTrip",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_config.cpp",
+          "line": 43
+        }
+      ]
+    },
+    {
+      "name": "DatabaseTest",
+      "tests": 3,
+      "testsuite": [
+        {
+          "name": "OpenAndClose",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_database.cpp",
+          "line": 7
+        },
+        {
+          "name": "ExecuteCreateTable",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_database.cpp",
+          "line": 22
+        },
+        {
+          "name": "OpenMissingDirectoryFails",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_database.cpp",
+          "line": 38
+        }
+      ]
+    },
+    {
+      "name": "PermissionManagerTest",
+      "tests": 7,
+      "testsuite": [
+        {
+          "name": "DefaultPoliciesLoaded",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 8
+        },
+        {
+          "name": "AuthorizeAllow",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 30
+        },
+        {
+          "name": "AuthorizeRequireConfirmation",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 49
+        },
+        {
+          "name": "AuthorizeRequireElevation",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 68
+        },
+        {
+          "name": "DenyUserExplicitly",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 86
+        },
+        {
+          "name": "ClassifyOperation",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 105
+        },
+        {
+          "name": "AddRemovePolicy",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_permission_manager.cpp",
+          "line": 117
+        }
+      ]
+    },
+    {
+      "name": "AuditLoggerTest",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "InitializeAndShutdown",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_audit_logger.cpp",
+          "line": 7
+        },
+        {
+          "name": "LogAuthorizationRequest",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_audit_logger.cpp",
+          "line": 18
+        },
+        {
+          "name": "LogToolExecution",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_audit_logger.cpp",
+          "line": 35
+        },
+        {
+          "name": "QueryLogs",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_audit_logger.cpp",
+          "line": 52
+        }
+      ]
+    },
+    {
+      "name": "SystemAgentTest",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 11
+        }
+      ]
+    },
+    {
+      "name": "FileSystemCapabilityTest",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "ListDirectory",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 26
+        },
+        {
+          "name": "GetFileInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 42
+        },
+        {
+          "name": "ReadWriteFile",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 59
+        },
+        {
+          "name": "CopyMoveDelete",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 77
+        }
+      ]
+    },
+    {
+      "name": "ProcessCapabilityTest",
+      "tests": 2,
+      "testsuite": [
+        {
+          "name": "ListProcesses",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 105
+        },
+        {
+          "name": "GetProcessInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 122
+        }
+      ]
+    },
+    {
+      "name": "HardwareCapabilityTest",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "GetHardwareInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 136
+        },
+        {
+          "name": "GetNetworkInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 145
+        },
+        {
+          "name": "GetPowerInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 157
+        },
+        {
+          "name": "GetSystemUptime",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_system_agent.cpp",
+          "line": 165
+        }
+      ]
+    },
+    {
+      "name": "FilesystemManagerTest",
+      "tests": 7,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 13
+        },
+        {
+          "name": "ListDirectory",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 23
+        },
+        {
+          "name": "GetFileInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 42
+        },
+        {
+          "name": "ReadWriteFile",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 62
+        },
+        {
+          "name": "CopyMoveDelete",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 83
+        },
+        {
+          "name": "CreateDirectory",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 114
+        },
+        {
+          "name": "SearchFiles",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_filesystem_manager.cpp",
+          "line": 132
+        }
+      ]
+    },
+    {
+      "name": "ApplicationManagerTest",
+      "tests": 5,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_application_manager.cpp",
+          "line": 11
+        },
+        {
+          "name": "ListApplications",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_application_manager.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetApplicationInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_application_manager.cpp",
+          "line": 39
+        },
+        {
+          "name": "GetInstalledPackages",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_application_manager.cpp",
+          "line": 58
+        },
+        {
+          "name": "LaunchInvalidApplication",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_application_manager.cpp",
+          "line": 75
+        }
+      ]
+    },
+    {
+      "name": "ProcessManagerTest",
+      "tests": 7,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 11
+        },
+        {
+          "name": "ListProcesses",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetProcessInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 43
+        },
+        {
+          "name": "GetProcessesByUser",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 62
+        },
+        {
+          "name": "GetProcessesByName",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 84
+        },
+        {
+          "name": "StartTerminateProcess",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 106
+        },
+        {
+          "name": "KillProcess",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_process_manager.cpp",
+          "line": 123
+        }
+      ]
+    },
+    {
+      "name": "ServiceManagerTest",
+      "tests": 6,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 11
+        },
+        {
+          "name": "ListServices",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetServiceInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 40
+        },
+        {
+          "name": "GetServiceLogs",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 63
+        },
+        {
+          "name": "GetServiceStatus",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 86
+        },
+        {
+          "name": "InvalidService",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_service_manager.cpp",
+          "line": 109
+        }
+      ]
+    },
+    {
+      "name": "HardwareMonitorTest",
+      "tests": 9,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 11
+        },
+        {
+          "name": "GetHardwareInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetNetworkInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 37
+        },
+        {
+          "name": "GetPowerInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 55
+        },
+        {
+          "name": "GetSystemUptime",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 70
+        },
+        {
+          "name": "GetTemperatureSensors",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 83
+        },
+        {
+          "name": "GetCpuInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 95
+        },
+        {
+          "name": "GetMemoryInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 108
+        },
+        {
+          "name": "GetDiskInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_hardware_monitor.cpp",
+          "line": 121
+        }
+      ]
+    },
+    {
+      "name": "NetworkManagerTest",
+      "tests": 5,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_network_manager.cpp",
+          "line": 11
+        },
+        {
+          "name": "ListInterfaces",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_network_manager.cpp",
+          "line": 21
+        },
+        {
+          "name": "GetInterfaceInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_network_manager.cpp",
+          "line": 38
+        },
+        {
+          "name": "GetDnsServers",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_network_manager.cpp",
+          "line": 56
+        },
+        {
+          "name": "GetConnectionInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_network_manager.cpp",
+          "line": 68
+        }
+      ]
+    },
+    {
+      "name": "PowerManagerTest",
+      "tests": 10,
+      "testsuite": [
+        {
+          "name": "CreateAndInitialize",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 11
+        },
+        {
+          "name": "ShutdownRequiresAuthorization",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 20
+        },
+        {
+          "name": "GetBatteryInfo",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 31
+        },
+        {
+          "name": "GetBatteryPercent",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 44
+        },
+        {
+          "name": "GetBatteryState",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 58
+        },
+        {
+          "name": "GetTimeRemaining",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 71
+        },
+        {
+          "name": "IsOnBattery",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 84
+        },
+        {
+          "name": "GetBrightness",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 96
+        },
+        {
+          "name": "GetPowerProfiles",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 110
+        },
+        {
+          "name": "SetBrightness",
+          "file": "\/home\/albert\/Desktop\/SmithOS\/tests\/unit\/test_power_manager.cpp",
+          "line": 127
+        }
+      ]
+    }
+  ]
+}

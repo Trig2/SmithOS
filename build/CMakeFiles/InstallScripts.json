@@ -1,0 +1,14 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/albert/Desktop/SmithOS/build/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/core/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/storage/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/ipc/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/system/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/security/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/managers/cmake_install.cmake",
+		"/home/albert/Desktop/SmithOS/build/tests/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

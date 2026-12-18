@@ -1,0 +1,213 @@
+#include "smithos/security/permission_manager.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/core/logging.hpp"
+
+#include <chrono>
+
+namespace smithos::security {
+
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+
+Result<void> PermissionManager::initialize(const std::shared_ptr<smithos::core::Config>& config) {
+    config_ = config;
+    loadDefaultPolicies();
+    return loadPolicies();
+}
+
+void PermissionManager::loadDefaultPolicies() {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    policies_["filesystem.list"] = {"filesystem.list", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["filesystem.read"] = {"filesystem.read", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["filesystem.search"] = {"filesystem.search", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["filesystem.info"] = {"filesystem.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+
+    policies_["filesystem.write"] = {"filesystem.write", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+    policies_["filesystem.copy"] = {"filesystem.copy", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+    policies_["filesystem.move"] = {"filesystem.move", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+    policies_["filesystem.mkdir"] = {"filesystem.mkdir", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+
+    policies_["filesystem.delete"] = {"filesystem.delete", OperationClass::Destructive, PermissionDecision::RequireConfirmation, {}, {}, true};
+
+    policies_["process.list"] = {"process.list", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["process.info"] = {"process.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+
+    policies_["process.start"] = {"process.start", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+    policies_["process.terminate"] = {"process.terminate", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
+    policies_["process.kill"] = {"process.kill", OperationClass::Destructive, PermissionDecision::RequireConfirmation, {}, {}, true};
+
+    policies_["application.list"] = {"application.list", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["application.info"] = {"application.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["application.launch"] = {"application.launch", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
+
+    policies_["application.install"] = {"application.install", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["application.remove"] = {"application.remove", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+
+    policies_["service.list"] = {"service.list", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["service.info"] = {"service.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+
+    policies_["service.start"] = {"service.start", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["service.stop"] = {"service.stop", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["service.restart"] = {"service.restart", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["service.enable"] = {"service.enable", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["service.disable"] = {"service.disable", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["service.logs"] = {"service.logs", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
+
+    policies_["hardware.info"] = {"hardware.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["network.info"] = {"network.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["power.info"] = {"power.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["uptime.info"] = {"uptime.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+}
+
+Result<void> PermissionManager::loadPolicies() {
+    if (!config_) {
+        return Result<void>(SmithError(ErrorCategory::Config, 0, "config not initialized"));
+    }
+
+    auto policiesJson = config_->get<nlohmann::json>("security.policies");
+    if (!policiesJson.ok()) {
+        return Result<void>(SmithError::Ok());
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [key, value] : policiesJson.value().items()) {
+        PermissionPolicy policy;
+        policy.toolName = key;
+        policy.classification = static_cast<OperationClass>(value.value("classification", 0));
+        policy.defaultDecision = static_cast<PermissionDecision>(value.value("defaultDecision", 0));
+        policy.requireExplicitApproval = value.value("requireExplicitApproval", false);
+        policy.rateLimitPerMinute = value.value("rateLimitPerMinute", 0);
+        if (value.contains("allowedUsers")) {
+            for (const auto& user : value["allowedUsers"]) policy.allowedUsers.push_back(user);
+        }
+        if (value.contains("deniedUsers")) {
+            for (const auto& user : value["deniedUsers"]) policy.deniedUsers.push_back(user);
+        }
+        policies_[key] = std::move(policy);
+    }
+
+    return Result<void>(SmithError::Ok());
+}
+
+Result<AuthorizationResult> PermissionManager::authorize(const AuthorizationRequest& request) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    AuthorizationResult result;
+    result.decision = PermissionDecision::Deny;
+    result.reason = "no policy found";
+
+    auto it = policies_.find(request.toolName);
+    if (it == policies_.end()) {
+        result.reason = "no policy for tool: " + request.toolName;
+        return Result<AuthorizationResult>(std::move(result));
+    }
+
+    const auto& policy = it->second;
+    result.decision = evaluatePolicy(policy, request);
+
+    if (result.decision == PermissionDecision::RequireConfirmation) {
+        result.requiresConfirmation = true;
+        result.confirmationId = request.requestId;
+    }
+    if (result.decision == PermissionDecision::RequireElevation) {
+        result.requiresElevation = true;
+    }
+
+    return Result<AuthorizationResult>(std::move(result));
+}
+
+PermissionDecision PermissionManager::evaluatePolicy(const PermissionPolicy& policy, const AuthorizationRequest& request) const {
+    for (const auto& denied : policy.deniedUsers) {
+        if (denied == request.userId || denied == "*") {
+            return PermissionDecision::Deny;
+        }
+    }
+    if (!policy.allowedUsers.empty()) {
+        bool allowed = false;
+        for (const auto& allowedUser : policy.allowedUsers) {
+            if (allowedUser == request.userId || allowedUser == "*") {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) return PermissionDecision::Deny;
+    }
+
+    // Check user-specific permissions
+    auto toolIt = userPermissions_.find(policy.toolName);
+    if (toolIt != userPermissions_.end()) {
+        auto userIt = toolIt->second.find(request.userId);
+        if (userIt != toolIt->second.end() && !userIt->second) {
+            return PermissionDecision::Deny;
+        }
+    }
+
+    return policy.defaultDecision;
+}
+
+Result<void> PermissionManager::addPolicy(const PermissionPolicy& policy) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    policies_[policy.toolName] = policy;
+    return Result<void>(SmithError::Ok());
+}
+
+Result<void> PermissionManager::removePolicy(const std::string& toolName) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    policies_.erase(toolName);
+    return Result<void>(SmithError::Ok());
+}
+
+Result<PermissionPolicy> PermissionManager::getPolicy(const std::string& toolName) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = policies_.find(toolName);
+    if (it == policies_.end()) {
+        return Result<PermissionPolicy>(SmithError(ErrorCategory::NotFound, 0, "policy not found: " + toolName));
+    }
+    return Result<PermissionPolicy>(it->second);
+}
+
+Result<void> PermissionManager::setUserPermission(const std::string& userId, const std::string& toolName, bool allowed) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    userPermissions_[toolName][userId] = allowed;
+    return Result<void>(SmithError::Ok());
+}
+
+Result<bool> PermissionManager::checkUserPermission(const std::string& userId, const std::string& toolName) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto toolIt = userPermissions_.find(toolName);
+    if (toolIt == userPermissions_.end()) return Result<bool>(false);
+    auto userIt = toolIt->second.find(userId);
+    return Result<bool>(userIt != toolIt->second.end() && userIt->second);
+}
+
+OperationClass PermissionManager::classifyOperation(const std::string& toolName, const std::string& operation) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = policies_.find(toolName);
+    if (it != policies_.end()) {
+        return it->second.classification;
+    }
+
+    if (operation.rfind("list", 0) == 0 || operation.rfind("read", 0) == 0 ||
+        operation.rfind("info", 0) == 0 || operation.rfind("search", 0) == 0) {
+        return OperationClass::ReadOnly;
+    }
+    if (operation.rfind("write", 0) == 0 || operation.rfind("copy", 0) == 0 ||
+        operation.rfind("move", 0) == 0 || operation.rfind("create", 0) == 0) {
+        return OperationClass::Reversible;
+    }
+    if (operation.rfind("delete", 0) == 0 || operation.rfind("remove", 0) == 0 ||
+        operation.rfind("kill", 0) == 0) {
+        return OperationClass::Destructive;
+    }
+    if (operation.rfind("install", 0) == 0 || operation.rfind("enable", 0) == 0 ||
+        operation.rfind("disable", 0) == 0 || operation.rfind("start", 0) == 0 ||
+        operation.rfind("stop", 0) == 0 || operation.rfind("restart", 0) == 0) {
+        return OperationClass::Privileged;
+    }
+
+    return OperationClass::Sensitive;
+}
+
+}

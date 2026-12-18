@@ -1,0 +1,90 @@
+#pragma once
+
+#include <string>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+#include <unordered_map>
+#include <mutex>
+
+#include <dbus/dbus.h>
+
+#include "smithos/core/error.hpp"
+
+namespace smithos::ipc {
+
+using smithos::core::Result;
+using smithos::core::SmithError;
+
+struct DBusMethodInfo {
+    std::string name;
+    std::string inArgs;
+    std::string outArgs;
+    std::function<Result<std::vector<std::string>>(const std::vector<std::string>&)> handler;
+};
+
+struct DBusSignalInfo {
+    std::string name;
+    std::string args;
+};
+
+struct ObjectVTable {
+    std::vector<DBusMethodInfo> methods;
+    std::vector<DBusSignalInfo> signals;
+};
+
+class DbusConnection {
+public:
+    DbusConnection();
+    ~DbusConnection();
+
+    DbusConnection(const DbusConnection&) = delete;
+    DbusConnection& operator=(const DbusConnection&) = delete;
+
+    Result<void> connect(bool systemBus);
+    void disconnect();
+    bool isConnected() const { return connection_ != nullptr; }
+
+    Result<void> requestName(const std::string& name);
+
+    Result<void> registerObject(const std::string& path,
+                                const std::string& interface,
+                                const std::vector<DBusMethodInfo>& methods,
+                                const std::vector<DBusSignalInfo>& signals);
+
+    Result<void> unregisterObject(const std::string& path);
+
+    Result<void> emitSignal(const std::string& interface,
+                            const std::string& member,
+                            const std::string& path);
+
+    Result<void> callMethod(const std::string& destination,
+                            const std::string& path,
+                            const std::string& interface,
+                            const std::string& member,
+                            const std::vector<std::string>& args,
+                            std::vector<std::string>& reply);
+
+    void processEvents(int timeoutMs = 0);
+
+    std::unordered_map<std::string, ObjectVTable>& getObjectRegistry() { return objectRegistry_; }
+    std::mutex& getRegistryMutex() { return registryMutex_; }
+
+    friend DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* userData);
+
+private:
+    struct ConnectionDeleter {
+        void operator()(void* ptr) const noexcept {
+            if (ptr) {
+                dbus_connection_unref(static_cast<DBusConnection*>(ptr));
+            }
+        }
+    };
+    std::unique_ptr<void, ConnectionDeleter> connection_;
+    bool systemBus_ = false;
+    std::unordered_map<std::string, ObjectVTable> objectRegistry_;
+    std::mutex registryMutex_;
+};
+
+}

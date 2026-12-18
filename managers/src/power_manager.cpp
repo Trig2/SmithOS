@@ -1,0 +1,360 @@
+#include "smithos/managers/power_manager.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/core/logging.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <unistd.h>
+#include <sys/reboot.h>
+
+namespace smithos::managers {
+
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::ipc::DBusMethodInfo;
+using smithos::ipc::DBusSignalInfo;
+
+static std::string readFile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+static std::vector<std::string> split(const std::string& s, char delim) {
+    std::vector<std::string> result;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, delim)) {
+        result.push_back(item);
+    }
+    return result;
+}
+
+class PowerManager::PowerCapabilityImpl {
+public:
+    struct BatteryInfo {
+        std::string name;
+        int percent = 0;
+        std::string state = "unknown";
+        int timeRemaining = -1;
+        bool present = false;
+    };
+
+    BatteryInfo getBattery() {
+        BatteryInfo info;
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply")) {
+            std::string name = entry.path().filename().string();
+            std::string type = readFile(entry.path() / "type");
+            if (!type.empty() && type.back() == '\n') type.pop_back();
+
+            if (type == "Battery") {
+                info.present = true;
+                info.name = name;
+                std::string capacityStr = readFile(entry.path() / "capacity");
+                if (!capacityStr.empty()) {
+                    info.percent = std::stoi(capacityStr);
+                }
+                std::string status = readFile(entry.path() / "status");
+                if (!status.empty() && status.back() == '\n') status.pop_back();
+                info.state = status;
+
+                std::string energyNow = readFile(entry.path() / "energy_now");
+                std::string powerNow = readFile(entry.path() / "power_now");
+                if (!energyNow.empty() && !powerNow.empty()) {
+                    uint64_t energy = std::stoull(energyNow);
+                    uint64_t power = std::stoull(powerNow);
+                    if (power > 0) {
+                        info.timeRemaining = (int)(energy * 60 / power);
+                    }
+                }
+                break;
+            }
+        }
+        return info;
+    }
+
+    Result<std::string> getBatteryInfo() {
+        auto info = getBattery();
+        if (!info.present) {
+            return Result<std::string>("No battery found");
+        }
+        std::stringstream ss;
+        ss << "Battery: " << info.name << "\n";
+        ss << "  Percent: " << info.percent << "%\n";
+        ss << "  State: " << info.state << "\n";
+        ss << "  Time Remaining: " << (info.timeRemaining >= 0 ? std::to_string(info.timeRemaining) + " min" : "Unknown") << "\n";
+        return Result<std::string>(ss.str());
+    }
+
+    Result<int> getBatteryPercent() {
+        auto info = getBattery();
+        if (!info.present) {
+            return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
+        }
+        return Result<int>(info.percent);
+    }
+
+    Result<std::string> getBatteryState() {
+        auto info = getBattery();
+        if (!info.present) {
+            return Result<std::string>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
+        }
+        return Result<std::string>(info.state);
+    }
+
+    Result<int> getTimeRemaining() {
+        auto info = getBattery();
+        if (!info.present) {
+            return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no battery"));
+        }
+        return Result<int>(info.timeRemaining);
+    }
+
+    Result<bool> isOnBattery() {
+        auto info = getBattery();
+        if (!info.present) {
+            return Result<bool>(false);
+        }
+        return Result<bool>(info.state == "discharging");
+    }
+
+    Result<void> suspend() {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "suspend requires polkit authorization"));
+    }
+
+    Result<void> hibernate() {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "hibernate requires polkit authorization"));
+    }
+
+    Result<void> shutdown() {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "shutdown requires polkit authorization"));
+    }
+
+    Result<void> reboot() {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "reboot requires polkit authorization"));
+    }
+
+    Result<void> setBrightness(int percent) {
+        if (percent < 0 || percent > 100) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0, "brightness must be 0-100"));
+        }
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/backlight")) {
+            std::string maxStr = readFile(entry.path() / "max_brightness");
+            if (!maxStr.empty()) {
+                int maxBrightness = std::stoi(maxStr);
+                int brightness = (maxBrightness * percent) / 100;
+                std::ofstream file(entry.path() / "brightness");
+                if (file.is_open()) {
+                    file << brightness;
+                    return Result<void>(SmithError::Ok());
+                }
+            }
+        }
+        return Result<void>(SmithError(ErrorCategory::NotFound, 0, "no backlight device"));
+    }
+
+    Result<int> getBrightness() {
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/backlight")) {
+            std::string maxStr = readFile(entry.path() / "max_brightness");
+            std::string curStr = readFile(entry.path() / "brightness");
+            if (!maxStr.empty() && !curStr.empty()) {
+                int maxBrightness = std::stoi(maxStr);
+                int curBrightness = std::stoi(curStr);
+                return Result<int>((curBrightness * 100) / maxBrightness);
+            }
+        }
+        return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no backlight device"));
+    }
+
+    Result<std::vector<std::string>> getPowerProfiles() {
+        std::vector<std::string> profiles = {"performance", "balanced", "power-saver"};
+        FILE* pipe = popen("powerprofilesctl list 2>/dev/null | grep -E '^\\s*\\*' | sed 's/.*\\*\\s*//' || true", "r");
+        if (pipe) {
+            profiles.clear();
+            char buffer[256];
+            while (fgets(buffer, sizeof(buffer), pipe)) {
+                std::string line = buffer;
+                if (!line.empty() && line.back() == '\n') line.pop_back();
+                if (!line.empty()) profiles.push_back(line);
+            }
+            pclose(pipe);
+        }
+        return Result<std::vector<std::string>>(std::move(profiles));
+    }
+
+    Result<void> setPowerProfile(const std::string& profile) {
+        int ret = system(("powerprofilesctl set " + profile).c_str());
+        if (ret != 0) {
+            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set power profile"));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+};
+
+PowerManager::PowerManager()
+    : ManagerService("power", "org.smithos.PowerManager", "/org/smithos/PowerManager"),
+      impl_(std::make_unique<PowerCapabilityImpl>()) {}
+
+Result<void> PowerManager::registerMethods() {
+    std::vector<DBusMethodInfo> methods = {
+        {"GetBatteryInfo", "", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getBatteryInfo();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value()});
+         }},
+        {"GetBatteryPercent", "", "i",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getBatteryPercent();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({std::to_string(res.value())});
+         }},
+        {"GetBatteryState", "", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getBatteryState();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value()});
+         }},
+        {"GetTimeRemaining", "", "i",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getTimeRemaining();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({std::to_string(res.value())});
+         }},
+        {"IsOnBattery", "", "b",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = isOnBattery();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value() ? "true" : "false"});
+         }},
+        {"Suspend", "", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = suspend();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"Hibernate", "", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = hibernate();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"Shutdown", "", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = shutdown();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"Reboot", "", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = reboot();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"SetBrightness", "i", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = setBrightness(std::stoi(args[0]));
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+        {"GetBrightness", "", "i",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getBrightness();
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({std::to_string(res.value())});
+         }},
+        {"GetPowerProfiles", "", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             return getPowerProfiles();
+         }},
+        {"SetPowerProfile", "s", "",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = setPowerProfile(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>(std::vector<std::string>{});
+         }},
+    };
+
+    std::vector<DBusSignalInfo> signals = {
+        {"BatteryLow", "i"},
+        {"BatteryCritical", "i"},
+        {"PowerSourceChanged", "s"},
+        {"BrightnessChanged", "i"},
+        {"PowerProfileChanged", "s"},
+        {"SuspendRequested", ""},
+        {"ShutdownRequested", ""},
+    };
+
+    return dbus().registerObject(dbusPath(), dbusInterface(), methods, signals);
+}
+
+Result<void> PowerManager::unregisterMethods() {
+    return dbus().unregisterObject(dbusPath());
+}
+
+Result<std::string> PowerManager::getBatteryInfo() {
+    return impl_->getBatteryInfo();
+}
+
+Result<int> PowerManager::getBatteryPercent() {
+    return impl_->getBatteryPercent();
+}
+
+Result<std::string> PowerManager::getBatteryState() {
+    return impl_->getBatteryState();
+}
+
+Result<int> PowerManager::getTimeRemaining() {
+    return impl_->getTimeRemaining();
+}
+
+Result<bool> PowerManager::isOnBattery() {
+    return impl_->isOnBattery();
+}
+
+Result<void> PowerManager::suspend() {
+    return impl_->suspend();
+}
+
+Result<void> PowerManager::hibernate() {
+    return impl_->hibernate();
+}
+
+Result<void> PowerManager::shutdown() {
+    return impl_->shutdown();
+}
+
+Result<void> PowerManager::reboot() {
+    return impl_->reboot();
+}
+
+Result<void> PowerManager::setBrightness(int percent) {
+    return impl_->setBrightness(percent);
+}
+
+Result<int> PowerManager::getBrightness() {
+    return impl_->getBrightness();
+}
+
+Result<std::vector<std::string>> PowerManager::getPowerProfiles() {
+    return impl_->getPowerProfiles();
+}
+
+Result<void> PowerManager::setPowerProfile(const std::string& profile) {
+    return impl_->setPowerProfile(profile);
+}
+
+PowerManager::~PowerManager() = default;
+
+}

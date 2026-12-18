@@ -1,0 +1,300 @@
+#include "smithos/managers/network_manager.hpp"
+#include "smithos/core/error.hpp"
+#include "smithos/core/logging.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <arpa/inet.h>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <filesystem>
+#include <cstring>
+
+namespace smithos::managers {
+
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::ipc::DBusMethodInfo;
+using smithos::ipc::DBusSignalInfo;
+
+static std::string readFile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+static std::vector<std::string> split(const std::string& s, char delim) {
+    std::vector<std::string> result;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, delim)) {
+        result.push_back(item);
+    }
+    return result;
+}
+
+class NetworkManager::NetworkCapabilityImpl {
+public:
+    Result<std::vector<std::string>> listInterfaces() {
+        std::vector<std::string> result;
+
+        struct ifaddrs* ifaddr;
+        if (getifaddrs(&ifaddr) != 0) {
+            return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
+        }
+
+        for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr) continue;
+            if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
+
+            result.push_back(ifa->ifa_name);
+        }
+
+        freeifaddrs(ifaddr);
+        return Result<std::vector<std::string>>(std::move(result));
+    }
+
+    Result<std::string> getInterfaceInfo(const std::string& interface) {
+        struct ifaddrs* ifaddr;
+        if (getifaddrs(&ifaddr) != 0) {
+            return Result<std::string>(SmithError::fromErrno(errno));
+        }
+
+        std::stringstream ss;
+        for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr) continue;
+            if (ifa->ifa_name != interface) continue;
+
+            ss << "Interface: " << ifa->ifa_name << "\n";
+            ss << "  Flags: " << ifa->ifa_flags << "\n";
+
+            char ip[INET6_ADDRSTRLEN];
+            if (ifa->ifa_addr->sa_family == AF_INET) {
+                struct sockaddr_in* sa = (struct sockaddr_in*)ifa->ifa_addr;
+                inet_ntop(AF_INET, &sa->sin_addr, ip, sizeof(ip));
+                ss << "  IPv4: " << ip << "\n";
+            } else if (ifa->ifa_addr->sa_family == AF_INET6) {
+                struct sockaddr_in6* sa = (struct sockaddr_in6*)ifa->ifa_addr;
+                inet_ntop(AF_INET6, &sa->sin6_addr, ip, sizeof(ip));
+                ss << "  IPv6: " << ip << "\n";
+            }
+
+            if (ifa->ifa_netmask) {
+                if (ifa->ifa_netmask->sa_family == AF_INET) {
+                    struct sockaddr_in* sa = (struct sockaddr_in*)ifa->ifa_netmask;
+                    inet_ntop(AF_INET, &sa->sin_addr, ip, sizeof(ip));
+                    ss << "  Netmask: " << ip << "\n";
+                }
+            }
+        }
+
+        freeifaddrs(ifaddr);
+        return Result<std::string>(ss.str());
+    }
+
+    Result<void> setInterfaceUp(const std::string& interface) {
+        std::string cmd = "ip link set " + interface + " up";
+        int ret = system(cmd.c_str());
+        if (ret != 0) {
+            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set interface up"));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> setInterfaceDown(const std::string& interface) {
+        std::string cmd = "ip link set " + interface + " down";
+        int ret = system(cmd.c_str());
+        if (ret != 0) {
+            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set interface down"));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> setStaticIP(const std::string& interface, const std::string& ip, const std::string& netmask, const std::string& gateway) {
+        std::string cmd = "ip addr add " + ip + "/" + netmask + " dev " + interface;
+        int ret = system(cmd.c_str());
+        if (ret != 0) {
+            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set static IP"));
+        }
+        if (!gateway.empty()) {
+            cmd = "ip route add default via " + gateway + " dev " + interface;
+            ret = system(cmd.c_str());
+            if (ret != 0) {
+                return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set gateway"));
+            }
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<void> setDHCP(const std::string& interface) {
+        int ret = system(("dhclient -r " + interface).c_str());
+        ret = system(("dhclient " + interface).c_str());
+        if (ret != 0) {
+            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set DHCP"));
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<std::string> getDnsServers() {
+        std::string resolv = readFile("/etc/resolv.conf");
+        std::stringstream ss;
+        for (const auto& line : split(resolv, '\n')) {
+            if (line.rfind("nameserver", 0) == 0) {
+                ss << line.substr(10) << "\n";
+            }
+        }
+        return Result<std::string>(ss.str());
+    }
+
+    Result<void> setDnsServers(const std::vector<std::string>& dnsServers) {
+        std::ofstream file("/etc/resolv.conf");
+        if (!file.is_open()) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        for (const auto& dns : dnsServers) {
+            file << "nameserver " << dns << "\n";
+        }
+        return Result<void>(SmithError::Ok());
+    }
+
+    Result<std::string> getConnectionInfo(const std::string& interface) {
+        std::string rxPath = "/sys/class/net/" + interface + "/statistics/rx_bytes";
+        std::string txPath = "/sys/class/net/" + interface + "/statistics/tx_bytes";
+        std::string rxStr = readFile(rxPath);
+        std::string txStr = readFile(txPath);
+        uint64_t rx = rxStr.empty() ? 0 : std::stoull(rxStr);
+        uint64_t tx = txStr.empty() ? 0 : std::stoull(txStr);
+
+        std::string carrierPath = "/sys/class/net/" + interface + "/carrier";
+        std::string carrierStr = readFile(carrierPath);
+        bool carrier = !carrierStr.empty() && carrierStr[0] == '1';
+
+        std::stringstream ss;
+        ss << "Interface: " << interface << "\n";
+        ss << "  Carrier: " << (carrier ? "up" : "down") << "\n";
+        ss << "  RX bytes: " << rx << "\n";
+        ss << "  TX bytes: " << tx << "\n";
+        return Result<std::string>(ss.str());
+    }
+};
+
+NetworkManager::NetworkManager()
+    : ManagerService("network", "org.smithos.NetworkManager", "/org/smithos/NetworkManager"),
+      impl_(std::make_unique<NetworkCapabilityImpl>()) {}
+
+Result<void> NetworkManager::registerMethods() {
+    std::vector<DBusMethodInfo> methods = {
+        {"ListInterfaces", "", "as",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             return listInterfaces();
+         }},
+        {"GetInterfaceInfo", "s", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getInterfaceInfo(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value()});
+         }},
+         {"SetInterfaceUp", "s", "",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              auto res = setInterfaceUp(args[0]);
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>(std::vector<std::string>{});
+          }},
+         {"SetInterfaceDown", "s", "",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              auto res = setInterfaceDown(args[0]);
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>(std::vector<std::string>{});
+          }},
+         {"SetStaticIP", "ssss", "",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              auto res = setStaticIP(args[0], args[1], args[2], args[3]);
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>(std::vector<std::string>{});
+          }},
+         {"SetDHCP", "s", "",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              auto res = setDHCP(args[0]);
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>(std::vector<std::string>{});
+          }},
+         {"GetDnsServers", "", "s",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              auto res = getDnsServers();
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>({res.value()});
+          }},
+         {"SetDnsServers", "as", "",
+          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+              std::vector<std::string> dns(args.begin(), args.end());
+              auto res = setDnsServers(dns);
+              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+              return Result<std::vector<std::string>>(std::vector<std::string>{});
+          }},
+        {"GetConnectionInfo", "s", "s",
+         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             auto res = getConnectionInfo(args[0]);
+             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
+             return Result<std::vector<std::string>>({res.value()});
+         }},
+    };
+
+    std::vector<DBusSignalInfo> signals = {
+        {"InterfaceAdded", "s"},
+        {"InterfaceRemoved", "s"},
+        {"InterfaceChanged", "s"},
+        {"ConnectionStateChanged", "ss"},
+    };
+
+    return dbus().registerObject(dbusPath(), dbusInterface(), methods, signals);
+}
+
+Result<void> NetworkManager::unregisterMethods() {
+    return dbus().unregisterObject(dbusPath());
+}
+
+Result<std::vector<std::string>> NetworkManager::listInterfaces() {
+    return impl_->listInterfaces();
+}
+
+Result<std::string> NetworkManager::getInterfaceInfo(const std::string& interface) {
+    return impl_->getInterfaceInfo(interface);
+}
+
+Result<void> NetworkManager::setInterfaceUp(const std::string& interface) {
+    return impl_->setInterfaceUp(interface);
+}
+
+Result<void> NetworkManager::setInterfaceDown(const std::string& interface) {
+    return impl_->setInterfaceDown(interface);
+}
+
+Result<void> NetworkManager::setStaticIP(const std::string& interface, const std::string& ip, const std::string& netmask, const std::string& gateway) {
+    return impl_->setStaticIP(interface, ip, netmask, gateway);
+}
+
+Result<void> NetworkManager::setDHCP(const std::string& interface) {
+    return impl_->setDHCP(interface);
+}
+
+Result<std::string> NetworkManager::getDnsServers() {
+    return impl_->getDnsServers();
+}
+
+Result<void> NetworkManager::setDnsServers(const std::vector<std::string>& dnsServers) {
+    return impl_->setDnsServers(dnsServers);
+}
+
+Result<std::string> NetworkManager::getConnectionInfo(const std::string& interface) {
+    return impl_->getConnectionInfo(interface);
+}
+
+NetworkManager::~NetworkManager() = default;
+
+}

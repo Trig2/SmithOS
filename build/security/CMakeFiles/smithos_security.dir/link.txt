@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_security.a CMakeFiles/smithos_security.dir/src/permission_manager.cpp.o CMakeFiles/smithos_security.dir/src/audit_logger.cpp.o CMakeFiles/smithos_security.dir/src/polkit_authority.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_security.a

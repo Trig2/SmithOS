@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libsmithos_system.a CMakeFiles/smithos_system.dir/src/agent.cpp.o CMakeFiles/smithos_system.dir/src/filesystem_capability.cpp.o CMakeFiles/smithos_system.dir/src/process_capability.cpp.o CMakeFiles/smithos_system.dir/src/application_capability.cpp.o CMakeFiles/smithos_system.dir/src/service_capability.cpp.o CMakeFiles/smithos_system.dir/src/hardware_capability.cpp.o
+/usr/bin/ranlib ../lib/libsmithos_system.a
