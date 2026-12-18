@@ -21,27 +21,40 @@ using smithos::core::SmithError;
 
 using DBusValue = std::variant<std::string, bool, int32_t, uint32_t, int64_t, uint64_t, double, std::vector<std::string>>;
 
+// Identity supplied by the D-Bus daemon, not by method arguments.
+struct DBusCallContext {
+    std::string sender;
+    uint32_t userId = 0;
+    uint32_t processId = 0;
+    bool hasUnixUser = false;
+    bool hasUnixProcess = false;
+};
+
 struct DBusMethodInfo {
     using LegacyHandler =
         std::function<Result<std::vector<std::string>>(const std::vector<std::string>&)>;
     using TypedHandler =
         std::function<Result<std::vector<DBusValue>>(const std::vector<DBusValue>&)>;
+    using ContextHandler = std::function<Result<std::vector<DBusValue>>(
+        const DBusCallContext&, const std::vector<DBusValue>&)>;
 
     std::string name;
     std::string inArgs;
     std::string outArgs;
     LegacyHandler handler;
     TypedHandler typedHandler;
+    ContextHandler contextHandler;
 
     DBusMethodInfo() = default;
     DBusMethodInfo(std::string methodName, std::string inputSignature,
                    std::string outputSignature, LegacyHandler legacy = {},
-                   TypedHandler typed = {})
+                   TypedHandler typed = {}, ContextHandler contextual = {})
         : name(std::move(methodName)),
           inArgs(std::move(inputSignature)),
           outArgs(std::move(outputSignature)),
           handler(std::move(legacy)),
-          typedHandler(std::move(typed)) {}
+          typedHandler(std::move(typed)),
+          contextHandler(std::move(contextual)) {}
 };
 
 struct DBusSignalInfo {
