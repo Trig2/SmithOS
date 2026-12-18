@@ -43,6 +43,12 @@ Result<void> Backend::initialize() {
             service->setState(ServiceState::Failed);
             SMITHOS_ERROR("core", "failed to initialize service '" + service->id() +
                                   "': " + result.error().message());
+            auto failedServiceCleanup = service->shutdown();
+            if (!failedServiceCleanup.ok()) {
+                SMITHOS_WARN("core", "cleanup failed for partially initialized service '" +
+                                      service->id() + "': " +
+                                      failedServiceCleanup.error().message());
+            }
 
             for (auto it = initializedServices.rbegin(); it != initializedServices.rend(); ++it) {
                 auto shutdownResult = (*it)->shutdown();
@@ -92,6 +98,12 @@ Result<void> Backend::start() {
             service->setState(ServiceState::Failed);
             SMITHOS_ERROR("core", "failed to start service '" + service->id() +
                                   "': " + result.error().message());
+            auto failedServiceCleanup = service->stop();
+            if (!failedServiceCleanup.ok()) {
+                SMITHOS_WARN("core", "cleanup failed for partially started service '" +
+                                      service->id() + "': " +
+                                      failedServiceCleanup.error().message());
+            }
 
             for (auto it = startedServices.rbegin(); it != startedServices.rend(); ++it) {
                 auto stopResult = (*it)->stop();
