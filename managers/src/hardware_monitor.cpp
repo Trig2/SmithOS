@@ -51,7 +51,7 @@ static bool parseUptimeSeconds(const std::string& raw, double& value) {
     value = std::strtod(begin, &end);
     return errno == 0 && end != begin && std::isfinite(value) &&
            value >= 0.0 && (*end == ' ' || *end == '\\t' ||
-           *end == '\\n' || *end == '\\r' || *end == '\\0');
+           *end == '\\n' || *end == '\\r' || *end == '\0');
 }
 
 static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntries(
