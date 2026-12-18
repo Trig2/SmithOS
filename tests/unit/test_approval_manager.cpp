@@ -130,6 +130,7 @@ TEST(ApprovalManagerTest, RejectsSelfApprovalAcrossDbusAndPolicyKitIdentityForma
     EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
 
     // The rejected attempt leaves the request pending for a different user.
+    h.caller.userId = 1001;
     h.authenticator.principal = "unix-user:1001";
     EXPECT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
 }
