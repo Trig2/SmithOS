@@ -219,7 +219,8 @@ Result<void> ManagerService::start() {
 
         const bool granted = decision.value().decision == PermissionDecision::Allow;
 
-        if (decision.value().decision == PermissionDecision::RequireConfirmation) {
+        if (decision.value().decision == PermissionDecision::RequireConfirmation ||
+            decision.value().decision == PermissionDecision::RequireElevation) {
             if (!securityRuntime_ || context.sender.empty()) {
                 const std::string reason =
                     "denied: approval workflow is unavailable for this operation";
