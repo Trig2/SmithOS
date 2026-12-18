@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <type_traits>
 #include <string>
+#include <charconv>
+#include <limits>
+#include <cstdlib>
+#include <cerrno>
 
 namespace smithos::ipc {
 
@@ -131,11 +135,37 @@ static bool legacyValues(const std::vector<std::string>& strings, const std::str
             case DBUS_TYPE_BOOLEAN:
                 if (s != "true" && s != "false" && s != "1" && s != "0") return false;
                 values.emplace_back(s == "true" || s == "1"); break;
-            case DBUS_TYPE_INT32: values.emplace_back(static_cast<int32_t>(std::stol(s))); break;
-            case DBUS_TYPE_UINT32: values.emplace_back(static_cast<uint32_t>(std::stoul(s))); break;
-            case DBUS_TYPE_INT64: values.emplace_back(static_cast<int64_t>(std::stoll(s))); break;
-            case DBUS_TYPE_UINT64: values.emplace_back(static_cast<uint64_t>(std::stoull(s))); break;
-            case DBUS_TYPE_DOUBLE: values.emplace_back(std::stod(s)); break;
+            case DBUS_TYPE_INT32: {
+                int32_t value{};
+                auto parsed = std::from_chars(s.data(), s.data() + s.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size()) return false;
+                values.emplace_back(value); break;
+            }
+            case DBUS_TYPE_UINT32: {
+                uint32_t value{};
+                auto parsed = std::from_chars(s.data(), s.data() + s.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size()) return false;
+                values.emplace_back(value); break;
+            }
+            case DBUS_TYPE_INT64: {
+                int64_t value{};
+                auto parsed = std::from_chars(s.data(), s.data() + s.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size()) return false;
+                values.emplace_back(value); break;
+            }
+            case DBUS_TYPE_UINT64: {
+                uint64_t value{};
+                auto parsed = std::from_chars(s.data(), s.data() + s.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size()) return false;
+                values.emplace_back(value); break;
+            }
+            case DBUS_TYPE_DOUBLE: {
+                errno = 0;
+                char* end = nullptr;
+                const double value = std::strtod(s.c_str(), &end);
+                if (errno == ERANGE || end != s.c_str() + s.size() || end == s.c_str()) return false;
+                values.emplace_back(value); break;
+            }
             case DBUS_TYPE_ARRAY:
                 if (std::string(sig) != "as") return false;
                 values.emplace_back(std::vector<std::string>{}); break;
