@@ -4,6 +4,9 @@ project(SmithOS
     LANGUAGES CXX
 )
 
+# Enable CTest and register tests added by subdirectories.
+include(CTest)
+
 set(SMITHOS_VERSION_MAJOR 0)
 set(SMITHOS_VERSION_MINOR 1)
 set(SMITHOS_VERSION_PATCH 0)
