@@ -97,8 +97,14 @@ TEST(SessionBrokerServerTest, AcceptLoopSurvivesMalformedClientAndStopsCleanly) 
     ASSERT_LT(socketPath.size(), sizeof(address.sun_path));
     std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
     ASSERT_EQ(connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    const timeval clientTimeout{2, 0};
+    ASSERT_EQ(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+                         &clientTimeout, sizeof(clientTimeout)), 0);
     const uint8_t malformed = 0xff;
     ASSERT_EQ(send(client, &malformed, sizeof(malformed), MSG_NOSIGNAL), 1);
+    uint8_t responseByte = 0;
+    EXPECT_EQ(recv(client, &responseByte, sizeof(responseByte), 0), 0)
+        << "broker should close a malformed client's connection";
     close(client);
 
     const uint8_t stop = 1;
