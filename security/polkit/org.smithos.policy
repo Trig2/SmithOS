@@ -14,4 +14,13 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+  <action id="org.smithos.approval.list">
+    <description>View pending SmithOS system operations</description>
+    <message>Authentication is required to view pending SmithOS approval requests</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>
