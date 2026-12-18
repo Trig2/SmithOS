@@ -37,6 +37,18 @@ static std::string readFile(const std::string& path) {
     return buffer.str();
 }
 
+static bool parseByteCounter(const std::string& raw, uint64_t& value) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
+           *begin == '\\n' || *begin == '\\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
+           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    if (begin == end) return false;
+    const auto parsed = std::from_chars(begin, end, value, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
 static std::vector<std::string> split(const std::string& s, char delim) {
     std::vector<std::string> result;
     std::stringstream ss(s);
@@ -467,8 +479,12 @@ public:
         std::string txPath = "/sys/class/net/" + interface + "/statistics/tx_bytes";
         std::string rxStr = readFile(rxPath);
         std::string txStr = readFile(txPath);
-        uint64_t rx = rxStr.empty() ? 0 : std::stoull(rxStr);
-        uint64_t tx = txStr.empty() ? 0 : std::stoull(txStr);
+        uint64_t rx = 0;
+        uint64_t tx = 0;
+        // A malformed or unavailable sysfs counter is represented as zero;
+        // parsing must never throw through the manager API.
+        (void)parseByteCounter(rxStr, rx);
+        (void)parseByteCounter(txStr, tx);
 
         std::string carrierPath = "/sys/class/net/" + interface + "/carrier";
         std::string carrierStr = readFile(carrierPath);
