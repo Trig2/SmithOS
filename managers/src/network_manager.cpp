@@ -328,12 +328,17 @@ public:
             return Result<void>(SmithError::fromErrno(error));
         }
         struct stat opened{};
-        if (fstat(sourceFd, &opened) != 0 || opened.st_dev != original.st_dev ||
-            opened.st_ino != original.st_ino || !S_ISREG(opened.st_mode)) {
-            const int error = errno ? errno : ESTALE;
+        if (fstat(sourceFd, &opened) != 0) {
+            const int error = errno;
             close(sourceFd);
             close(directoryFd);
             return Result<void>(SmithError::fromErrno(error));
+        }
+        if (opened.st_dev != original.st_dev || opened.st_ino != original.st_ino ||
+            !S_ISREG(opened.st_mode)) {
+            close(sourceFd);
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(ESTALE));
         }
         std::string previous;
         char resolverBuffer[4096];
