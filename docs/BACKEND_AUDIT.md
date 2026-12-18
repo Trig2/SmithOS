@@ -60,3 +60,11 @@ The previous verified baseline was 103/103 tests passing before this authorizati
 - Added `ApprovalRequestFactory` to convert signature-validated typed D-Bus arguments into deterministic, type-preserving canonical bindings while requiring the requester principal to be supplied by trusted backend code. Tests cover identity/operation validation, lifetime bounds, and type distinctions.
 - Added the factory source and its unit tests to the security and test build targets. This adapter is not yet connected to `ManagerService`; manager mutations remain denied.
 - This is a security primitive, not a completed end-to-end workflow. No manager operation is wired to it yet. The trusted backend must construct the requester identity and canonical argument binding; neither may come from an untrusted D-Bus payload. Mutating operations remain fail-closed pending that integration and end-to-end validation.
+
+
+## Shared security runtime (new; local verification pending)
+
+- Added `SecurityRuntime` as a single owner for the approval manager, approval audit logger, PolicyKit authority, D-Bus `ApprovalService`, and approval execution gate.
+- The runtime initializes a dedicated owner-only audit database at `$XDG_STATE_HOME/smithos/audit/approvals.sqlite` (or the equivalent under `$HOME/.local/state`), then initializes the approval service. Startup exposes the authenticated approval D-Bus endpoint; shutdown stops it before closing the audit database.
+- Added trusted in-process `requestApproval` and `executeApproved` entry points. Request creation uses `ApprovalRequestFactory`; execution uses `ApprovalExecutionGate`. These methods are not D-Bus methods and must only be called by trusted backend code that assigns the requester principal itself.
+- This establishes shared dependency ownership but does **not** yet connect individual manager methods to this runtime or create the application composition root. Manager mutations remain fail-closed. The runtime addition must be built and tested locally before further integration.
