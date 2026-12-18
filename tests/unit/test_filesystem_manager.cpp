@@ -209,3 +209,42 @@ TEST(FilesystemManagerTest, RejectsFilesLargerThanReadLimit) {
     fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+TEST(FilesystemManagerTest, RejectsDirectoryListingsAboveEntryLimit) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "smithos_fs_listing_limit_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    for (int index = 0; index < 5001; ++index) {
+        std::ofstream(directory / ("entry_" + std::to_string(index))) << "x";
+    }
+
+    auto result = mgr.listDirectory(directory.string());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), E2BIG);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, RejectsOverlongSearchPatterns) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "smithos_fs_search_pattern_limit_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+
+    auto result = mgr.searchFiles(std::string(257, 'x'), directory.string());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
