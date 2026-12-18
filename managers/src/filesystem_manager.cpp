@@ -70,11 +70,15 @@ int removeEntryAt(int parentFd, const char* name) {
     if (childFd < 0) return -1;
 
     struct stat opened{};
-    if (fstat(childFd, &opened) != 0 ||
-        opened.st_dev != initial.st_dev || opened.st_ino != initial.st_ino) {
-        const int error = errno ? errno : ESTALE;
+    if (fstat(childFd, &opened) != 0) {
+        const int error = errno;
         close(childFd);
         errno = error;
+        return -1;
+    }
+    if (opened.st_dev != initial.st_dev || opened.st_ino != initial.st_ino) {
+        close(childFd);
+        errno = ESTALE;
         return -1;
     }
 
@@ -114,12 +118,14 @@ int removeEntryAt(int parentFd, const char* name) {
     }
 
     struct stat current{};
-    if (result == 0 &&
-        (fstatat(parentFd, name, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
-         !S_ISDIR(current.st_mode) ||
-         current.st_dev != opened.st_dev || current.st_ino != opened.st_ino)) {
-        result = -1;
-        if (errno == 0) errno = ESTALE;
+    if (result == 0) {
+        if (fstatat(parentFd, name, &current, AT_SYMLINK_NOFOLLOW) != 0) {
+            result = -1;
+        } else if (!S_ISDIR(current.st_mode) ||
+                   current.st_dev != opened.st_dev || current.st_ino != opened.st_ino) {
+            result = -1;
+            errno = ESTALE;
+        }
     }
 
     const int savedError = errno;
