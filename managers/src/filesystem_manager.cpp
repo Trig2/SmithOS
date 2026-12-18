@@ -54,13 +54,16 @@ int openParentDirectoryNoSymlinks(const std::string& requestedPath, std::string&
         if (relativeParent.empty()) relativeParent = ".";
     }
 
+    // Keep a readable directory descriptor: atomic writes fsync the pinned
+    // parent after rename so the directory entry is durable. fsync(O_PATH)
+    // fails with EBADF even though openat operations on that descriptor work.
     const int root = open(absolute ? "/" : ".",
-                         O_PATH | O_DIRECTORY | O_CLOEXEC);
+                         O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return -1;
 
 #if defined(SYS_openat2)
     struct open_how how{};
-    how.flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+    how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
     how.resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
                   (absolute ? RESOLVE_IN_ROOT : RESOLVE_BENEATH);
     const int directory = static_cast<int>(syscall(
