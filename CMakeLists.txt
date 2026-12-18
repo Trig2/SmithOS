@@ -39,6 +39,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/system/include
     ${CMAKE_SOURCE_DIR}/security/include
     ${CMAKE_SOURCE_DIR}/managers/include
+    ${CMAKE_SOURCE_DIR}/runtime/include
 )
 
 add_subdirectory(core)
@@ -47,4 +48,5 @@ add_subdirectory(ipc)
 add_subdirectory(system)
 add_subdirectory(security)
 add_subdirectory(managers)
+add_subdirectory(runtime)
 add_subdirectory(tests)
