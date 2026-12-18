@@ -12,6 +12,7 @@
 #include <string>
 #include <filesystem>
 #include <cstring>
+#include <charconv>
 #include <cerrno>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -156,10 +157,17 @@ public:
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "invalid or unavailable network interface"));
         in_addr parsedIp{}, parsedGateway{}, parsedMask{};
+        int prefix = -1;
+        const auto prefixParse = std::from_chars(
+            netmask.data(), netmask.data() + netmask.size(), prefix);
+        const bool validPrefix = !netmask.empty() &&
+            prefixParse.ec == std::errc{} &&
+            prefixParse.ptr == netmask.data() + netmask.size() &&
+            prefix >= 0 && prefix <= 32;
+        const bool validNetmask = validPrefix ||
+            inet_pton(AF_INET, netmask.c_str(), &parsedMask) == 1;
         if (inet_pton(AF_INET, ip.c_str(), &parsedIp) != 1 ||
-            (netmask.find_first_not_of("0123456789") == std::string::npos
-                ? (std::stoi(netmask) < 0 || std::stoi(netmask) > 32)
-                : inet_pton(AF_INET, netmask.c_str(), &parsedMask) != 1) ||
+            !validNetmask ||
             (!gateway.empty() && inet_pton(AF_INET, gateway.c_str(), &parsedGateway) != 1)) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "invalid IPv4 address, prefix/netmask, or gateway"));
