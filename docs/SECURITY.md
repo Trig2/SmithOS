@@ -49,7 +49,7 @@ The `PermissionManager` evaluates operation policies and returns authorization d
 
 ## Audit Logger
 
-The `AuditLogger` provides a persistent SQLite audit trail (tamper-evidence and append-only protection are not yet implemented):
+The `AuditLogger` provides a persistent SQLite audit trail. Every manager D-Bus authorization attempt is written before dispatch, including unknown methods, missing caller UIDs, grants, and denials. If the audit write fails, the request is denied (fail-closed). Each manager stores its audit database under `$XDG_STATE_HOME/smithos/audit/` or `$HOME/.local/state/smithos/audit/`, with owner-only directory and database permissions. Tamper-evidence and append-only protection are not yet implemented:
 
 - **Event types**: AuthorizationRequest, AuthorizationGranted, AuthorizationDenied, ToolExecution, ToolSuccess, ToolFailure, PolicyChange, UserLogin, UserLogout, SystemEvent
 - **Storage**: SQLite with indexed queries
@@ -112,7 +112,7 @@ The following are known limitations of the current implementation. The architect
 - `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
 - Filesystem capabilities accept arbitrary paths and do not yet enforce per-user roots, sandbox boundaries, or protected-path policy.
 - Package install/remove and service/network mutation calls are denied by the D-Bus gateway until a matching policy decision is `Allow`; no confirmation/elevation workflow is connected yet.
-- Audit records are stored in SQLite, but tamper-evidence, append-only enforcement, retention controls, and fail-closed behavior are not implemented.
+- Audit records are stored in per-manager SQLite databases and manager D-Bus authorization fails closed if an audit write fails. Tamper-evidence, append-only enforcement, and retention controls are not implemented. Direct in-process capability operations are not yet routed through the audit gateway.
 - `FilesystemManager::watchDirectory()` and `unwatchDirectory()` are placeholders and return `not implemented`.
 - Power suspend/hibernate/shutdown/reboot currently fail closed with a permission error; a complete polkit-backed execution path is not implemented.
 
