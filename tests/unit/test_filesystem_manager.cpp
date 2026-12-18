@@ -3,6 +3,7 @@
 #include <smithos/security/security_runtime.hpp>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
