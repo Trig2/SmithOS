@@ -31,10 +31,10 @@ smithos::core::Result<void> ApprovalBroker::decide(
     auto authenticated = authenticator_.authenticate(caller, pending.value(), approved);
     if (!authenticated.ok()) {
         const auto audit = auditLogger_.logAuthorizationRequest(
-            requestId, std::to_string(caller.userId), pending.value().operation,
+            "", std::to_string(caller.userId), pending.value().operation,
             approved ? "human approval authentication failed"
                      : "human denial authentication failed",
-            authenticated.error().message(), false);
+            "approval_request_id=" + requestId + "; " + authenticated.error().message(), false);
         if (!audit.ok()) {
             return brokerError("audit log write failed; approval decision refused");
         }
@@ -52,10 +52,12 @@ smithos::core::Result<void> ApprovalBroker::decide(
         requestId, approverPrincipal, approved,
         [this, &caller, &pending, &requestId, approved, &approverPrincipal]() {
             return auditLogger_.logAuthorizationRequest(
-                requestId, std::to_string(caller.userId), pending.value().operation,
-                approved ? "authenticated human approval by " + approverPrincipal
-                         : "authenticated human denial by " + approverPrincipal,
-                "decision authenticated by configured approval authority", approved);
+                "", std::to_string(caller.userId), pending.value().operation,
+                approved ? "authenticated human approval"
+                         : "authenticated human denial",
+                "approval_request_id=" + requestId +
+                    "; approver=" + approverPrincipal +
+                    "; authenticated by configured approval authority", approved);
         });
 }
 
