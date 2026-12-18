@@ -82,6 +82,45 @@ TEST(SessionBrokerServerTest, DoesNotForwardUnapprovedEnvironmentVariables) {
     ASSERT_EQ(unsetenv("SMITHOS_TEST_SECRET"), 0);
 }
 
+TEST(SessionBrokerServerTest, DoesNotInheritBrokerFileDescriptors) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must be tested as an unprivileged user";
+
+    char path[] = "/tmp/smithos-inherited-fd-XXXXXX";
+    const int inheritedFd = mkstemp(path);
+    ASSERT_GE(inheritedFd, 0);
+    unlink(path);
+    const int descriptorFlags = fcntl(inheritedFd, F_GETFD);
+    ASSERT_GE(descriptorFlags, 0);
+    ASSERT_EQ(fcntl(inheritedFd, F_SETFD, descriptorFlags & ~FD_CLOEXEC), 0);
+
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    smithos::core::Result<void> serverResult;
+    std::thread server([&] {
+        serverResult = handleLaunchConnection(sockets[1], getuid());
+        close(sockets[1]);
+    });
+
+    const std::string fdPath = "/proc/self/fd/" + std::to_string(inheritedFd);
+    auto packet = encodeLaunchRequest({103, "/usr/bin/test", {"!", "-e", fdPath}});
+    ASSERT_TRUE(packet.ok());
+    ASSERT_TRUE(sendPacket(sockets[0], packet.value()).ok());
+    auto responsePacket = receivePacket(sockets[0]);
+    ASSERT_TRUE(responsePacket.ok());
+    auto response = decodeLaunchResponse(responsePacket.value());
+    ASSERT_TRUE(response.ok());
+    EXPECT_EQ(response.value().errorCode, 0);
+
+    server.join();
+    EXPECT_TRUE(serverResult.ok());
+    int status = 0;
+    EXPECT_EQ(waitpid(response.value().processId, &status, 0), response.value().processId);
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    close(sockets[0]);
+    close(inheritedFd);
+}
+
 TEST(SessionBrokerServerTest, RejectsUntrustedPeerBeforeReadingRequest) {
     if (geteuid() == 0) GTEST_SKIP() << "broker must be tested as an unprivileged user";
 
