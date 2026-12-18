@@ -130,13 +130,10 @@ Result<VerifiedUserSession> resolveGraphicalSession(
     }
     properties.state = state.get();
 
-    char* rawRuntimePath = nullptr;
-    const int runtimeResult = sd_uid_get_runtime_path(expectedCallerUid, &rawRuntimePath);
-    OwnedCString runtimePath(rawRuntimePath, &std::free);
-    if (runtimeResult < 0 || !runtimePath) {
-        return Result<VerifiedUserSession>(denied("could not resolve user runtime directory", -runtimeResult));
-    }
-    properties.runtimePath = runtimePath.get();
+    // systemd-logind's standard per-user runtime directory is /run/user/<uid>.
+    // sd-login exposes per-session metadata but has no sd_uid_get_runtime_path()
+    // API; validate this canonical path on disk before using it for broker routing.
+    properties.runtimePath = "/run/user/" + std::to_string(expectedCallerUid);
 
     return validateLogindSession(properties, expectedCallerUid);
 }
