@@ -5,6 +5,7 @@
 #include <smithos/system/hardware_capability.hpp>
 #include <filesystem>
 #include <fstream>
+#include <csignal>
 
 using namespace smithos::system;
 
@@ -167,4 +168,12 @@ TEST(HardwareCapabilityTest, GetSystemUptime) {
     auto result = hw.getSystemUptime();
     ASSERT_TRUE(result.ok());
     EXPECT_FALSE(result.value().empty());
+}
+
+TEST(ProcessCapabilityTest, RejectsUnsafeProcessArguments) {
+    ProcessCapability proc;
+
+    EXPECT_FALSE(proc.startProcess("", {}).ok());
+    EXPECT_FALSE(proc.terminateProcess(1, SIGTERM).ok());
+    EXPECT_FALSE(proc.terminateProcess(12345, 0).ok());
 }
