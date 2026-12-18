@@ -464,9 +464,12 @@ Result<void> DbusConnection::requestName(const std::string& name) {
         static_cast<DBusConnection*>(connection_.get()), name.c_str(),
         DBUS_NAME_FLAG_REPLACE_EXISTING, &error);
     if (dbus_error_is_set(&error)) {
+        const std::string errorName = error.name ? error.name : "unknown D-Bus error";
+        const std::string errorMessage = error.message ? error.message : "no error detail";
         dbus_error_free(&error);
         return Result<void>(SmithError(ErrorCategory::Ipc, ret,
-            "failed to request dbus name: " + name));
+            "failed to request D-Bus name '" + name + "' (" + errorName +
+            "): " + errorMessage));
     }
     if (ret != DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER) {
         return Result<void>(SmithError(ErrorCategory::Ipc, ret,
