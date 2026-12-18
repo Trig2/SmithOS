@@ -21,7 +21,7 @@
 These are architectural gaps, not issues that should be hidden by passing unit tests:
 
 1. PermissionManager is not yet a mandatory authorization gateway for manager APIs or SystemAgent capabilities.
-2. D-Bus method dispatch does not bind the caller's Unix identity to a permission request and does not enforce a decision before invoking handlers.
+2. Context-aware D-Bus handlers can receive the bus-authenticated sender name, UID, and PID. The identity is not yet connected to PermissionManager, and dispatch does not enforce a decision before invoking existing handlers.
 3. Confirmation has no complete approval/expiry/one-time-execution lifecycle bound to exact arguments.
 4. PolkitAuthority is not integrated into all privileged manager operations.
 5. Process creation, package installation/removal, service mutation, and network mutation need a common authorization boundary before exposure to an untrusted AI process.
