@@ -79,6 +79,42 @@ static Result<void> runNetworkCommand(const std::vector<std::string>& arguments)
     return Result<void>(SmithError::Ok());
 }
 
+static bool interfaceAlreadyHasAddress(const std::string& interface,
+                                         const std::string& address,
+                                         int prefix) {
+    struct ifaddrs* addresses = nullptr;
+    if (getifaddrs(&addresses) != 0) return false;
+    bool found = false;
+    for (const struct ifaddrs* entry = addresses; entry; entry = entry->ifa_next) {
+        if (!entry->ifa_addr || !entry->ifa_netmask ||
+            entry->ifa_addr->sa_family != AF_INET ||
+            entry->ifa_netmask->sa_family != AF_INET ||
+            interface != entry->ifa_name) continue;
+
+        const auto* current = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+        const auto* maskAddress = reinterpret_cast<const sockaddr_in*>(entry->ifa_netmask);
+        const uint32_t mask = ntohl(maskAddress->sin_addr.s_addr);
+        int currentPrefix = 0;
+        bool zeroSeen = false;
+        bool contiguous = true;
+        for (int bit = 31; bit >= 0; --bit) {
+            const bool set = (mask & (uint32_t{1} << bit)) != 0;
+            if (!set) zeroSeen = true;
+            else if (zeroSeen) contiguous = false;
+            if (set) ++currentPrefix;
+        }
+        in_addr requested{};
+        if (contiguous && currentPrefix == prefix &&
+            inet_pton(AF_INET, address.c_str(), &requested) == 1 &&
+            current->sin_addr.s_addr == requested.s_addr) {
+            found = true;
+            break;
+        }
+    }
+    freeifaddrs(addresses);
+    return found;
+}
+
 static bool validInterfaceName(const std::string& name) {
     return !name.empty() && name.size() < IFNAMSIZ &&
            name.find('/') == std::string::npos && if_nametoindex(name.c_str()) != 0;
@@ -193,21 +229,34 @@ public:
                 "invalid IPv4 address, contiguous prefix/netmask, or gateway"));
         }
         // iproute2 expects CIDR prefix notation, not a dotted netmask.
-        std::string address = ip + "/" + std::to_string(addressPrefix);
+        // Keep existing addresses intact. If the subsequent route update fails,
+        // remove only the address introduced by this operation.
+        const std::string address = ip + "/" + std::to_string(addressPrefix);
+        const bool addressExisted = interfaceAlreadyHasAddress(interface, ip, addressPrefix);
         auto configured = runNetworkCommand({"ip", "addr", "replace", address, "dev", interface});
         if (!configured.ok()) return configured;
-        if (!gateway.empty())
-            return runNetworkCommand({"ip", "route", "replace", "default", "via", gateway, "dev", interface});
-        return Result<void>(SmithError::Ok());
+        if (gateway.empty()) return Result<void>(SmithError::Ok());
+
+        auto route = runNetworkCommand({"ip", "route", "replace", "default",
+                                        "via", gateway, "dev", interface});
+        if (route.ok() || addressExisted) return route;
+
+        auto rollback = runNetworkCommand({"ip", "addr", "del", address, "dev", interface});
+        if (!rollback.ok()) {
+            return Result<void>(SmithError(ErrorCategory::Service, rollback.error().code(),
+                "default route update failed and the newly added address could not be rolled back"));
+        }
+        return route;
     }
 
     Result<void> setDHCP(const std::string& interface) {
         if (!validInterfaceName(interface))
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "invalid or unavailable network interface"));
-        auto release = runNetworkCommand({"dhclient", "-r", interface});
-        if (!release.ok()) return release;
-        return runNetworkCommand({"dhclient", interface});
+        // Do not release the current lease before attempting renewal. A
+        // failed one-shot acquisition then leaves the existing address and
+        // route configuration in place instead of deliberately tearing it down.
+        return runNetworkCommand({"dhclient", "-1", interface});
     }
 
     Result<std::string> getDnsServers() {
