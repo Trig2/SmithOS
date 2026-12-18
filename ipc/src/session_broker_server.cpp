@@ -73,11 +73,11 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
 
 Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int shutdownFd) {
     if (listenerSocket < 0 || shutdownFd < 0)
-        return SmithError(ErrorCategory::InvalidArgument, EBADF,
-                          "session broker requires valid listener and shutdown descriptors");
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EBADF,
+                          "session broker requires valid listener and shutdown descriptors"));
     if (geteuid() == 0 || trustedBackendUid == 0 || geteuid() != trustedBackendUid)
-        return SmithError(ErrorCategory::Permission, EPERM,
-                          "session broker loop must run as the trusted non-root user");
+        return Result<void>(SmithError(ErrorCategory::Permission, EPERM,
+                          "session broker loop must run as the trusted non-root user"));
 
     int socketType = 0;
     socklen_t socketTypeSize = sizeof(socketType);
@@ -87,8 +87,8 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
         socketType != SOCK_SEQPACKET ||
         getsockopt(listenerSocket, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingSize) != 0 ||
         accepting == 0)
-        return SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                          "session broker requires a listening SOCK_SEQPACKET socket");
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                          "session broker requires a listening SOCK_SEQPACKET socket"));
 
     constexpr std::size_t kMaximumConnectionsPerMinute = 64;
     constexpr auto kRateWindow = std::chrono::minutes(1);
@@ -101,19 +101,19 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
         const int ready = poll(descriptors, 2, -1);
         if (ready < 0) {
             if (errno == EINTR) continue;
-            return SmithError(ErrorCategory::Ipc, errno, "session broker poll failed");
+            return Result<void>(SmithError(ErrorCategory::Ipc, errno, "session broker poll failed"));
         }
         if (descriptors[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
             return Result<void>();
         if (descriptors[0].revents & (POLLERR | POLLHUP | POLLNVAL))
-            return SmithError(ErrorCategory::Ipc, EIO, "session broker listener became unavailable");
+            return Result<void>(SmithError(ErrorCategory::Ipc, EIO, "session broker listener became unavailable"));
         if (!(descriptors[0].revents & POLLIN)) continue;
 
         const int client = accept4(listenerSocket, nullptr, nullptr, SOCK_CLOEXEC);
         if (client < 0) {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED)
                 continue;
-            return SmithError(ErrorCategory::Ipc, errno, "session broker accept failed");
+            return Result<void>(SmithError(ErrorCategory::Ipc, errno, "session broker accept failed"));
         }
 
         const auto now = std::chrono::steady_clock::now();
