@@ -9,6 +9,8 @@
 #include "smithos/security/permission_manager.hpp"
 #include "smithos/security/audit_logger.hpp"
 
+namespace smithos::security { class SecurityRuntime; }
+
 namespace smithos::managers {
 
 using smithos::core::Result;
@@ -39,8 +41,12 @@ public:
 
     const std::string& dbusInterface() const { return dbusInterface_; }
     const std::string& dbusPath() const { return dbusPath_; }
+    void setSecurityRuntime(smithos::security::SecurityRuntime* runtime) { securityRuntime_ = runtime; }
 
 protected:
+    virtual Result<void> registerSecurityOperations() { return {}; }
+    smithos::security::SecurityRuntime* securityRuntime() const { return securityRuntime_; }
+
     virtual Result<void> registerMethods() = 0;
     virtual Result<void> unregisterMethods() = 0;
 
@@ -54,6 +60,7 @@ private:
     smithos::security::PermissionManager permissionManager_;
     smithos::security::AuditLogger auditLogger_;
     bool useSystemBus_ = true;
+    smithos::security::SecurityRuntime* securityRuntime_ = nullptr;
 };
 
 }
