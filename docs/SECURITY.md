@@ -64,7 +64,7 @@ The `PolkitAuthority` is a low-level wrapper around PolicyKit; it is not yet a c
 - **Synchronous checks**: `checkAuthorization(actionId, subject)`
 - **User interaction**: `obtainAuthorization()` requests authorization with user interaction enabled
 - **Subjects**: Unix user and Unix process; numeric subject IDs are strictly parsed
-- **Temporary authorizations**: The wrapper returns a temporary authorization ID when PolicyKit provides one; SmithOS does not yet manage or bind these IDs to manager operations
+- **Temporary authorizations**: The wrapper returns a temporary authorization ID when PolicyKit provides one; the approval authenticator intentionally discards it and uses only the successful authentication result
 - **Actions**: Custom action IDs per privileged operation (e.g., `org.smithos.service.start`)
 - **Identity requirement**: Subject IDs must be derived from trusted D-Bus/system credentials, never accepted from AI-supplied arguments or an untrusted frontend
 
