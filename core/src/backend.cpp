@@ -11,6 +11,13 @@ SmithError lifecycleError(const std::string& message) {
     return SmithError(ErrorCategory::Service, 0, message);
 }
 
+void orderServicesForStartup(std::vector<std::shared_ptr<Service>>& services) {
+    std::stable_sort(services.begin(), services.end(),
+        [](const auto& left, const auto& right) {
+            return left->startupOrder() < right->startupOrder();
+        });
+}
+
 }
 
 Backend& Backend::instance() {
@@ -34,6 +41,7 @@ Result<void> Backend::initialize() {
             services.push_back(service);
         }
     }
+    orderServicesForStartup(services);
 
     std::vector<std::shared_ptr<Service>> initializedServices;
     for (const auto& service : services) {
@@ -89,6 +97,7 @@ Result<void> Backend::start() {
             services.push_back(service);
         }
     }
+    orderServicesForStartup(services);
 
     std::vector<std::shared_ptr<Service>> startedServices;
     for (const auto& service : services) {
@@ -142,6 +151,7 @@ Result<void> Backend::stop() {
             services.push_back(service);
         }
     }
+    orderServicesForStartup(services);
 
     SmithError firstError;
     bool hasError = false;
@@ -186,6 +196,7 @@ Result<void> Backend::shutdown() {
             services.push_back(service);
         }
     }
+    orderServicesForStartup(services);
 
     SmithError firstError;
     bool hasError = false;
