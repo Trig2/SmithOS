@@ -55,11 +55,16 @@ static bool parseUptime(const std::string& raw, double& value) {
 }
 
 static std::string readFile(const std::string& path) {
-    std::ifstream file(path);
+    constexpr std::size_t maximumProcRead = 2 * 1024 * 1024;
+    std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+    std::string content(maximumProcRead + 1, '\0');
+    file.read(content.data(), static_cast<std::streamsize>(content.size()));
+    const std::streamsize bytesRead = file.gcount();
+    if (file.bad() || bytesRead < 0 ||
+        static_cast<std::size_t>(bytesRead) > maximumProcRead) return "";
+    content.resize(static_cast<std::size_t>(bytesRead));
+    return content;
 }
 
 static std::vector<std::string> split(const std::string& s, char delim) {
