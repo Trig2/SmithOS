@@ -213,7 +213,8 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     std::vector<DBusValue> typedReply;
     auto intResult = client.callMethod(destination, path, interface, "EchoInt",
                                        std::vector<DBusValue>{int32_t{123}}, typedReply);
-    EXPECT_TRUE(intResult.ok());
+    ASSERT_TRUE(intResult.ok()) << "EchoInt D-Bus call failed: "
+                                << intResult.error().message();
     EXPECT_EQ(typedReply.size(), 1u);
     if (typedReply.size() == 1) {
         EXPECT_EQ(std::get<int32_t>(typedReply[0]), 123);
