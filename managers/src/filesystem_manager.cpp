@@ -730,7 +730,7 @@ public:
         if (targetExists) {
             if (geteuid() == 0 && fchown(temporaryFd, existing.st_uid, existing.st_gid) != 0)
                 return failAndCleanup(errno);
-            if (fchmod(temporaryFd, existing.st_mode & 07777) != 0)
+            if (fchmod(temporaryFd, existing.st_mode & 0777) != 0)
                 return failAndCleanup(errno);
         }
 
