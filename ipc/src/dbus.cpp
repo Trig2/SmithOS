@@ -114,6 +114,10 @@ static std::string legacyString(const DBusValue& value) {
 static bool legacyValues(const std::vector<std::string>& strings, const std::string& signature,
                         std::vector<DBusValue>& values) {
     if (!dbus_signature_validate(signature.c_str(), nullptr)) return false;
+    if (signature == "as") {
+        values.emplace_back(strings);
+        return true;
+    }
     DBusSignatureIter it; dbus_signature_iter_init(&it, signature.c_str());
     size_t index = 0;
     while (dbus_signature_iter_get_current_type(&it) != DBUS_TYPE_INVALID) {
@@ -442,6 +446,59 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
     }
 
     dbus_message_unref(replyMsg);
+    return Result<void>(SmithError::Ok());
+}
+
+Result<void> DbusConnection::callMethod(const std::string& destination,
+                                        const std::string& path,
+                                        const std::string& interface,
+                                        const std::string& member,
+                                        const std::vector<DBusValue>& args,
+                                        std::vector<DBusValue>& reply) {
+    if (!connection_)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "dbus connection is not open"));
+    DBusMessage* msg = dbus_message_new_method_call(destination.c_str(), path.c_str(),
+                                                     interface.c_str(), member.c_str());
+    if (!msg)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "failed to allocate method call message"));
+    DBusMessageIter iter; dbus_message_iter_init_append(msg, &iter);
+    for (const auto& value : args) {
+        if (!appendValue(&iter, value)) {
+            dbus_message_unref(msg);
+            return Result<void>(SmithError(ErrorCategory::Ipc, 0, "failed to encode method arguments"));
+        }
+    }
+    DBusPendingCall* pending = nullptr;
+    if (!dbus_connection_send_with_reply(static_cast<DBusConnection*>(connection_.get()),
+                                          msg, &pending, -1)) {
+        dbus_message_unref(msg);
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "failed to send method call"));
+    }
+    dbus_message_unref(msg);
+    if (!pending)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "failed to allocate pending D-Bus call"));
+    dbus_pending_call_block(pending);
+    DBusMessage* response = dbus_pending_call_steal_reply(pending);
+    dbus_pending_call_unref(pending);
+    if (!response)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "no reply received"));
+    if (dbus_message_get_type(response) == DBUS_MESSAGE_TYPE_ERROR) {
+        const char* name = dbus_message_get_error_name(response);
+        std::string error = name ? name : "unknown D-Bus error";
+        DBusMessageIter errorIter;
+        if (dbus_message_iter_init(response, &errorIter) &&
+            dbus_message_iter_get_arg_type(&errorIter) == DBUS_TYPE_STRING) {
+            const char* detail = nullptr; dbus_message_iter_get_basic(&errorIter, &detail);
+            if (detail) error += ": " + std::string(detail);
+        }
+        dbus_message_unref(response);
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, error));
+    }
+    if (!decodeValues(response, reply)) {
+        dbus_message_unref(response);
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0, "unsupported type in D-Bus reply"));
+    }
+    dbus_message_unref(response);
     return Result<void>(SmithError::Ok());
 }
 
