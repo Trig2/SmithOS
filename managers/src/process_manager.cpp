@@ -238,36 +238,49 @@ public:
 
     Result<std::vector<ProcessInfo>> listProcesses() {
         std::vector<ProcessInfo> result;
-        try {
-            for (const auto& entry : fs::directory_iterator("/proc")) {
-                if (!entry.is_directory()) continue;
-                std::string name = entry.path().filename().string();
-                bool isDigit = true;
-                for (char c : name) {
-                    if (!std::isdigit(c)) { isDigit = false; break; }
-                }
-                if (!isDigit) continue;
-
-                int pid = std::stoi(name);
-                try {
-                    ProcessInfo info;
-                    info.pid = pid;
-                    info.name = getProcessName(pid);
-                    info.user = getProcessUser(pid);
-                    info.cpuPercent = getCpuPercent(pid);
-                    info.memoryBytes = getMemoryBytes(pid);
-                    info.state = getProcessState(pid);
-                    info.startTime = getStartTime(pid);
-                    info.cmdline = getCmdline(pid);
-                    result.push_back(std::move(info));
-                } catch (const std::exception&) {
-                    continue;
-                }
-            }
-            return Result<std::vector<ProcessInfo>>(std::move(result));
-        } catch (const std::exception& ex) {
-            return Result<std::vector<ProcessInfo>>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        std::error_code iterationError;
+        fs::directory_iterator entry("/proc", iterationError);
+        const fs::directory_iterator end;
+        if (iterationError) {
+            return Result<std::vector<ProcessInfo>>(SmithError(
+                ErrorCategory::Io, iterationError.value(),
+                "failed to enumerate /proc: " + iterationError.message()));
         }
+
+        for (; entry != end; entry.increment(iterationError)) {
+            if (iterationError) {
+                return Result<std::vector<ProcessInfo>>(SmithError(
+                    ErrorCategory::Io, iterationError.value(),
+                    "failed while enumerating /proc: " + iterationError.message()));
+            }
+            std::error_code typeError;
+            if (!entry->is_directory(typeError) || typeError) continue;
+
+            const std::string name = entry->path().filename().string();
+            int pid = 0;
+            if (name.empty()) continue;
+            const auto parsed = std::from_chars(
+                name.data(), name.data() + name.size(), pid, 10);
+            if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() ||
+                pid <= 0) continue;
+
+            try {
+                ProcessInfo info;
+                info.pid = pid;
+                info.name = getProcessName(pid);
+                info.user = getProcessUser(pid);
+                info.cpuPercent = getCpuPercent(pid);
+                info.memoryBytes = getMemoryBytes(pid);
+                info.state = getProcessState(pid);
+                info.startTime = getStartTime(pid);
+                info.cmdline = getCmdline(pid);
+                result.push_back(std::move(info));
+            } catch (const std::exception&) {
+                // Processes can exit or become inaccessible during /proc scans.
+                continue;
+            }
+        }
+        return Result<std::vector<ProcessInfo>>(std::move(result));
     }
 
     Result<ProcessInfo> getProcessInfo(int pid) {
