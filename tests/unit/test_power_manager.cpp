@@ -22,10 +22,10 @@ TEST(PowerManagerTest, ShutdownRequiresAuthorization) {
     PowerManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
-    auto res = mgr.shutdown();
+    auto res = mgr.requestShutdown();
     EXPECT_FALSE(res.ok());
     EXPECT_EQ(res.error().category(), smithos::core::ErrorCategory::Permission);
-    ASSERT_TRUE(mgr.stop().ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
 
 TEST(PowerManagerTest, GetBatteryInfo) {
