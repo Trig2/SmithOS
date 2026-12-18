@@ -14,74 +14,204 @@ using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
 
+#include <type_traits>
+#include <string>
+
+static bool decodeValues(DBusMessage* msg, std::vector<DBusValue>& values) {
+    DBusMessageIter it;
+    if (!dbus_message_iter_init(msg, &it)) return true;
+    do {
+        const int type = dbus_message_iter_get_arg_type(&it);
+        switch (type) {
+        case DBUS_TYPE_STRING: {
+            const char* v = nullptr; dbus_message_iter_get_basic(&it, &v);
+            values.emplace_back(std::string(v ? v : "")); break;
+        }
+        case DBUS_TYPE_BOOLEAN: {
+            dbus_bool_t v = FALSE; dbus_message_iter_get_basic(&it, &v);
+            values.emplace_back(v != FALSE); break;
+        }
+        case DBUS_TYPE_INT32: { dbus_int32_t v{}; dbus_message_iter_get_basic(&it, &v); values.emplace_back(static_cast<int32_t>(v)); break; }
+        case DBUS_TYPE_UINT32: { dbus_uint32_t v{}; dbus_message_iter_get_basic(&it, &v); values.emplace_back(static_cast<uint32_t>(v)); break; }
+        case DBUS_TYPE_INT64: { dbus_int64_t v{}; dbus_message_iter_get_basic(&it, &v); values.emplace_back(static_cast<int64_t>(v)); break; }
+        case DBUS_TYPE_UINT64: { dbus_uint64_t v{}; dbus_message_iter_get_basic(&it, &v); values.emplace_back(static_cast<uint64_t>(v)); break; }
+        case DBUS_TYPE_DOUBLE: { double v{}; dbus_message_iter_get_basic(&it, &v); values.emplace_back(v); break; }
+        case DBUS_TYPE_ARRAY: {
+            DBusMessageIter sub; dbus_message_iter_recurse(&it, &sub);
+            if (dbus_message_iter_get_element_type(&it) != DBUS_TYPE_STRING) return false;
+            std::vector<std::string> items;
+            while (dbus_message_iter_get_arg_type(&sub) != DBUS_TYPE_INVALID) {
+                const char* v = nullptr; dbus_message_iter_get_basic(&sub, &v);
+                items.emplace_back(v ? v : ""); dbus_message_iter_next(&sub);
+            }
+            values.emplace_back(std::move(items)); break;
+        }
+        default: return false;
+        }
+    } while (dbus_message_iter_next(&it));
+    return true;
+}
+
+static bool appendValue(DBusMessageIter* it, const DBusValue& value) {
+    return std::visit([it](const auto& v) -> bool {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::string>) {
+            const char* p = v.c_str(); return dbus_message_iter_append_basic(it, DBUS_TYPE_STRING, &p);
+        } else if constexpr (std::is_same_v<T, bool>) {
+            dbus_bool_t p = v ? TRUE : FALSE; return dbus_message_iter_append_basic(it, DBUS_TYPE_BOOLEAN, &p);
+        } else if constexpr (std::is_same_v<T, int32_t>) {
+            dbus_int32_t p = v; return dbus_message_iter_append_basic(it, DBUS_TYPE_INT32, &p);
+        } else if constexpr (std::is_same_v<T, uint32_t>) {
+            dbus_uint32_t p = v; return dbus_message_iter_append_basic(it, DBUS_TYPE_UINT32, &p);
+        } else if constexpr (std::is_same_v<T, int64_t>) {
+            dbus_int64_t p = v; return dbus_message_iter_append_basic(it, DBUS_TYPE_INT64, &p);
+        } else if constexpr (std::is_same_v<T, uint64_t>) {
+            dbus_uint64_t p = v; return dbus_message_iter_append_basic(it, DBUS_TYPE_UINT64, &p);
+        } else if constexpr (std::is_same_v<T, double>) {
+            double p = v; return dbus_message_iter_append_basic(it, DBUS_TYPE_DOUBLE, &p);
+        } else {
+            DBusMessageIter sub;
+            if (!dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING_AS_STRING, &sub)) return false;
+            for (const auto& item : v) {
+                const char* p = item.c_str();
+                if (!dbus_message_iter_append_basic(&sub, DBUS_TYPE_STRING, &p)) return false;
+            }
+            return dbus_message_iter_close_container(it, &sub);
+        }
+    }, value);
+}
+
+static std::string valueSignature(const DBusValue& value) {
+    return std::visit([](const auto& v) -> std::string {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::string>) return "s";
+        else if constexpr (std::is_same_v<T, bool>) return "b";
+        else if constexpr (std::is_same_v<T, int32_t>) return "i";
+        else if constexpr (std::is_same_v<T, uint32_t>) return "u";
+        else if constexpr (std::is_same_v<T, int64_t>) return "x";
+        else if constexpr (std::is_same_v<T, uint64_t>) return "t";
+        else if constexpr (std::is_same_v<T, double>) return "d";
+        else return "as";
+    }, value);
+}
+
+static std::string valuesSignature(const std::vector<DBusValue>& values) {
+    std::string result;
+    for (const auto& value : values) result += valueSignature(value);
+    return result;
+}
+
+static std::string legacyString(const DBusValue& value) {
+    return std::visit([](const auto& v) -> std::string {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::string>) return v;
+        else if constexpr (std::is_same_v<T, bool>) return v ? "true" : "false";
+        else if constexpr (std::is_same_v<T, std::vector<std::string>>) return {};
+        else return std::to_string(v);
+    }, value);
+}
+
+static bool legacyValues(const std::vector<std::string>& strings, const std::string& signature,
+                        std::vector<DBusValue>& values) {
+    if (!dbus_signature_validate(signature.c_str(), nullptr)) return false;
+    DBusSignatureIter it; dbus_signature_iter_init(&it, signature.c_str());
+    size_t index = 0;
+    while (dbus_signature_iter_get_current_type(&it) != DBUS_TYPE_INVALID) {
+        if (index >= strings.size()) return false;
+        const char* sig = dbus_signature_iter_get_signature(&it);
+        const char code = sig && *sig ? *sig : '\0';
+        std::string s = strings[index++];
+        try {
+            switch (code) {
+            case DBUS_TYPE_STRING: values.emplace_back(std::move(s)); break;
+            case DBUS_TYPE_BOOLEAN:
+                if (s != "true" && s != "false" && s != "1" && s != "0") return false;
+                values.emplace_back(s == "true" || s == "1"); break;
+            case DBUS_TYPE_INT32: values.emplace_back(static_cast<int32_t>(std::stol(s))); break;
+            case DBUS_TYPE_UINT32: values.emplace_back(static_cast<uint32_t>(std::stoul(s))); break;
+            case DBUS_TYPE_INT64: values.emplace_back(static_cast<int64_t>(std::stoll(s))); break;
+            case DBUS_TYPE_UINT64: values.emplace_back(static_cast<uint64_t>(std::stoull(s))); break;
+            case DBUS_TYPE_DOUBLE: values.emplace_back(std::stod(s)); break;
+            case DBUS_TYPE_ARRAY:
+                if (std::string(sig) != "as") return false;
+                values.emplace_back(std::vector<std::string>{}); break;
+            default: return false;
+            }
+        } catch (...) { return false; }
+        dbus_free(const_cast<char*>(sig));
+        if (!dbus_signature_iter_next(&it)) break;
+    }
+    return index == strings.size();
+}
+
+
 DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* userData) {
     const char* path = dbus_message_get_path(msg);
     const char* interface = dbus_message_get_interface(msg);
     const char* member = dbus_message_get_member(msg);
+    if (!path || !interface || !member) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    auto* self = static_cast<DbusConnection*>(userData);
+    if (!self) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 
-    if (!path || !interface || !member) {
-        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-    }
-
-    DbusConnection* self = static_cast<DbusConnection*>(userData);
-    if (!self) {
-        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-    }
-
-    DBusMethodInfo selectedMethod;
+    DBusMethodInfo method;
     {
         std::lock_guard<std::mutex> lock(self->registryMutex_);
-        auto it = self->objectRegistry_.find(path);
-        if (it == self->objectRegistry_.end() || it->second.interface != interface) {
+        auto object = self->objectRegistry_.find(path);
+        if (object == self->objectRegistry_.end() || object->second.interface != interface)
             return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-        }
-
-        auto methodIt = std::find_if(it->second.methods.begin(), it->second.methods.end(),
-            [member](const DBusMethodInfo& method) { return method.name == member; });
-        if (methodIt == it->second.methods.end()) {
-            return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-        }
-        selectedMethod = *methodIt;
+        auto found = std::find_if(object->second.methods.begin(), object->second.methods.end(),
+            [member](const DBusMethodInfo& item) { return item.name == member; });
+        if (found == object->second.methods.end()) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+        method = *found;
     }
 
-    const auto& method = selectedMethod;
-            DBusMessageIter iter;
-            dbus_message_iter_init(msg, &iter);
-
-            std::vector<std::string> args;
-            int type;
-            while ((type = dbus_message_iter_get_arg_type(&iter)) != DBUS_TYPE_INVALID) {
-                if (type == DBUS_TYPE_STRING) {
-                    const char* str;
-                    dbus_message_iter_get_basic(&iter, &str);
-                    args.push_back(str ? str : "");
-                }
-                dbus_message_iter_next(&iter);
-            }
-
-            auto result = method.handler(args);
-
-            DBusMessage* reply;
-            if (result.ok()) {
+    DBusMessage* reply = nullptr;
+    std::vector<DBusValue> decoded;
+    const char* actualSignature = dbus_message_get_signature(msg);
+    const std::string expected = method.inArgs;
+    if (!actualSignature || expected != actualSignature || !decodeValues(msg, decoded)) {
+        reply = dbus_message_new_error(msg, "org.smithos.Error.InvalidArgs",
+                                       "D-Bus input signature or argument types do not match method declaration");
+    } else {
+        std::vector<DBusValue> output;
+        bool ok = false;
+        if (method.typedHandler) {
+            auto result = method.typedHandler(decoded);
+            if (result.ok()) { output = std::move(result.value()); ok = true; }
+            else reply = dbus_message_new_error(msg, "org.smithos.Error", result.error().message().c_str());
+        } else if (method.handler) {
+            std::vector<std::string> legacyArgs;
+            for (const auto& value : decoded) legacyArgs.push_back(legacyString(value));
+            auto result = method.handler(legacyArgs);
+            if (result.ok()) ok = legacyValues(result.value(), method.outArgs, output);
+            else reply = dbus_message_new_error(msg, "org.smithos.Error", result.error().message().c_str());
+            if (result.ok() && !ok)
+                reply = dbus_message_new_error(msg, "org.smithos.Error.InvalidReturn",
+                                               "legacy handler result does not match declared output signature");
+        }
+        if (ok) {
+            if (valuesSignature(output) != method.outArgs) {
+                reply = dbus_message_new_error(msg, "org.smithos.Error.InvalidReturn",
+                                               "handler output does not match declared D-Bus signature");
+            } else {
                 reply = dbus_message_new_method_return(msg);
                 if (reply) {
-                    DBusMessageIter replyIter;
-                    dbus_message_iter_init_append(reply, &replyIter);
-                    for (const auto& arg : result.value()) {
-                        dbus_message_iter_append_basic(&replyIter, DBUS_TYPE_STRING, &arg);
+                    DBusMessageIter out; dbus_message_iter_init_append(reply, &out);
+                    for (const auto& value : output) {
+                        if (!appendValue(&out, value)) {
+                            dbus_message_unref(reply);
+                            reply = dbus_message_new_error(msg, "org.smithos.Error.NoMemory",
+                                                           "failed to encode D-Bus method reply");
+                            break;
+                        }
                     }
                 }
-            } else {
-                reply = dbus_message_new_error(msg, "org.smithos.Error", result.error().message().c_str());
             }
-
-            if (reply) {
-                dbus_connection_send(conn, reply, nullptr);
-                dbus_message_unref(reply);
-            }
+        }
+    }
+    if (reply) { dbus_connection_send(conn, reply, nullptr); dbus_message_unref(reply); }
     return DBUS_HANDLER_RESULT_HANDLED;
 }
-
 static void unregisterHandler(DBusConnection* conn, void* userData) {
     (void)conn;
     (void)userData;
