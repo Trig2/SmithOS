@@ -1,0 +1,60 @@
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "smithos/core/error.hpp"
+#include "smithos/ipc/dbus.hpp"
+#include "smithos/security/approval_execution_gate.hpp"
+#include "smithos/security/approval_manager.hpp"
+
+namespace smithos::security {
+
+// Trusted bridge between an approval request and its original backend executor.
+// Only backend code may register operations or invoke this dispatcher. UI/AI
+// callers may provide typed arguments, but never an executor or replacement
+// operation implementation.
+class ApprovalDispatcher {
+public:
+    using Executor = std::function<smithos::core::Result<void>(
+        const std::vector<smithos::ipc::DBusValue>&)>;
+
+    ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate);
+    ApprovalDispatcher(const ApprovalDispatcher&) = delete;
+    ApprovalDispatcher& operator=(const ApprovalDispatcher&) = delete;
+
+    smithos::core::Result<void> registerOperation(
+        const std::string& operation, Executor executor);
+
+    smithos::core::Result<std::string> request(
+        const std::string& trustedRequesterPrincipal,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& arguments,
+        std::chrono::seconds lifetime = std::chrono::seconds{60});
+
+    smithos::core::Result<void> execute(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& exactArguments,
+        const std::string& auditUserId);
+
+private:
+    struct PendingExecution {
+        ApprovalRequest request;
+        std::vector<smithos::ipc::DBusValue> arguments;
+    };
+
+    ApprovalManager& manager_;
+    ApprovalExecutionGate& gate_;
+    std::mutex mutex_;
+    std::unordered_map<std::string, Executor> executors_;
+    std::unordered_map<std::string, PendingExecution> requests_;
+};
+
+} // namespace smithos::security
