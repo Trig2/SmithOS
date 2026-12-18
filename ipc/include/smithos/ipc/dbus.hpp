@@ -30,6 +30,7 @@ struct DBusSignalInfo {
 };
 
 struct ObjectVTable {
+    std::string interface;
     std::vector<DBusMethodInfo> methods;
     std::vector<DBusSignalInfo> signals;
 };
