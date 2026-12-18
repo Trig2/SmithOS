@@ -183,9 +183,10 @@ Result<void> SecurityRuntime::executeApproved(
 Result<void> SecurityRuntime::executeApprovalForCaller(
     const smithos::ipc::DBusCallContext& caller,
     const std::string& requestId) {
-    if (caller.sender.empty() || !caller.hasUnixUser) {
+    if (caller.sender.empty() || !caller.hasUnixUser ||
+        !caller.hasUnixProcess || caller.processId == 0) {
         return Result<void>(runtimeError(ErrorCategory::Permission,
-            "approved execution requires daemon-verified D-Bus sender and UID"));
+            "approved execution requires daemon-verified D-Bus sender, UID, and PID"));
     }
     if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
         return Result<void>(runtimeError(ErrorCategory::Service,
@@ -193,8 +194,12 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
     }
 
     const std::string userId = std::to_string(caller.userId);
+    // Reconstruct the exact principal captured when the approval was created.
+    // The UID remains the final component for authenticated same-user checks.
     const std::string requesterPrincipal =
-        "dbus-sender:" + caller.sender + "|unix-user:" + userId;
+        "dbus-sender:" + caller.sender +
+        "|unix-process:" + std::to_string(caller.processId) +
+        "|unix-user:" + userId;
     return approvalDispatcher_.executeStored(
         requestId, requesterPrincipal, userId);
 }
