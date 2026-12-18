@@ -228,6 +228,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
     if (!self) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 
     DBusMethodInfo method;
+    DbusConnection::AuthorizationHandler authorizationHandler;
     {
         std::lock_guard<std::mutex> lock(self->registryMutex_);
         auto object = self->objectRegistry_.find(path);
@@ -237,6 +238,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
             [member](const DBusMethodInfo& item) { return item.name == member; });
         if (found == object->second.methods.end()) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
         method = *found;
+        authorizationHandler = self->authorizationHandler_;
     }
 
     DBusMessage* reply = nullptr;
@@ -249,7 +251,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
     } else {
         DBusCallContext callContext;
         bool contextResolved = true;
-        if (method.contextHandler) {
+        if (method.contextHandler || authorizationHandler) {
             const char* sender = dbus_message_get_sender(msg);
             if (!sender || !*sender) {
                 contextResolved = false;
@@ -276,7 +278,14 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
         if (!contextResolved) {
             reply = dbus_message_new_error(msg, "org.smithos.Error.IdentityUnavailable",
                                            "D-Bus daemon could not authenticate the caller identity");
-        } else {
+        } else if (authorizationHandler) {
+            auto authorization = authorizationHandler(callContext, interface, member);
+            if (!authorization.ok()) {
+                reply = dbus_message_new_error(msg, "org.smithos.Error.AccessDenied",
+                                               authorization.error().message().c_str());
+            }
+        }
+        if (!reply) {
         std::vector<DBusValue> output;
         bool ok = false;
         if (method.contextHandler) {
@@ -336,6 +345,10 @@ static const DBusObjectPathVTable g_vtable = {
 };
 
 DbusConnection::DbusConnection() = default;
+
+void DbusConnection::setAuthorizationHandler(AuthorizationHandler handler) {
+    authorizationHandler_ = std::move(handler);
+}
 
 DbusConnection::~DbusConnection() {
     disconnect();
