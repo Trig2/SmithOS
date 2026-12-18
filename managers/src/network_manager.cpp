@@ -191,7 +191,7 @@ NetworkManager::NetworkManager()
 Result<void> NetworkManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"ListInterfaces", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              return listInterfaces();
          }},
         {"GetInterfaceInfo", "s", "s",
@@ -225,7 +225,7 @@ Result<void> NetworkManager::registerMethods() {
               return Result<std::vector<std::string>>(std::vector<std::string>{});
           }},
          {"GetDnsServers", "", "s",
-          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+          [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
               auto res = getDnsServers();
               if (!res.ok()) return Result<std::vector<std::string>>(res.error());
               return Result<std::vector<std::string>>({res.value()});
