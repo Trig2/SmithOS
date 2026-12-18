@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -235,6 +236,65 @@ public:
 NetworkManager::NetworkManager()
     : ManagerService("network", "org.smithos.NetworkManager", "/org/smithos/NetworkManager"),
       impl_(std::make_unique<NetworkCapabilityImpl>()) {}
+
+Result<void> NetworkManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "network manager has no shared security runtime"));
+    }
+
+    auto registerStringOperation = [this](
+        const std::string& operation,
+        std::function<Result<void>(const std::string&)> action) {
+        return securityRuntime()->registerApprovedOperation(operation,
+            [action = std::move(action)](
+                const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+                if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                    return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                        "network operation expects one string argument"));
+                }
+                return action(std::get<std::string>(args[0]));
+            });
+    };
+
+    auto registered = registerStringOperation("network.interface.up",
+        [this](const std::string& name) { return setInterfaceUp(name); });
+    if (!registered.ok()) return registered;
+    registered = registerStringOperation("network.interface.down",
+        [this](const std::string& name) { return setInterfaceDown(name); });
+    if (!registered.ok()) return registered;
+    registered = registerStringOperation("network.dhcp",
+        [this](const std::string& name) { return setDHCP(name); });
+    if (!registered.ok()) return registered;
+
+    registered = securityRuntime()->registerApprovedOperation(
+        "network.static_ip",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 4 ||
+                !std::holds_alternative<std::string>(args[0]) ||
+                !std::holds_alternative<std::string>(args[1]) ||
+                !std::holds_alternative<std::string>(args[2]) ||
+                !std::holds_alternative<std::string>(args[3])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "network.static_ip expects interface, address, netmask and gateway"));
+            }
+            return setStaticIP(std::get<std::string>(args[0]),
+                std::get<std::string>(args[1]), std::get<std::string>(args[2]),
+                std::get<std::string>(args[3]));
+        });
+    if (!registered.ok()) return registered;
+
+    return securityRuntime()->registerApprovedOperation(
+        "network.dns",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 ||
+                !std::holds_alternative<std::vector<std::string>>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "network.dns expects one string-array argument"));
+            }
+            return setDnsServers(std::get<std::vector<std::string>>(args[0]));
+        });
+}
 
 Result<void> NetworkManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
