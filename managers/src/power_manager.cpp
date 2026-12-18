@@ -248,11 +248,11 @@ Result<void> PowerManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
-        {"GetBatteryPercent", "", "i",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+        {"GetBatteryPercent", "", "i", {},
+         [this](const std::vector<smithos::ipc::DBusValue>&) -> Result<std::vector<smithos::ipc::DBusValue>> {
              auto res = getBatteryPercent();
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>({std::to_string(res.value())});
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>({smithos::ipc::DBusValue{static_cast<int32_t>(res.value())}});
          }},
         {"GetBatteryState", "", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
@@ -266,11 +266,11 @@ Result<void> PowerManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value())});
          }},
-        {"IsOnBattery", "", "b",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+        {"IsOnBattery", "", "b", {},
+         [this](const std::vector<smithos::ipc::DBusValue>&) -> Result<std::vector<smithos::ipc::DBusValue>> {
              auto res = isOnBattery();
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>({res.value() ? "true" : "false"});
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>({smithos::ipc::DBusValue{res.value()}});
          }},
         {"Suspend", "", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
@@ -296,11 +296,13 @@ Result<void> PowerManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
-        {"SetBrightness", "i", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = setBrightness(std::stoi(args[0]));
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"SetBrightness", "i", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::InvalidArgument, 0, "SetBrightness expects one int32"));
+             auto res = setBrightness(std::get<int32_t>(args[0]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
         {"GetBrightness", "", "i",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
@@ -308,9 +310,11 @@ Result<void> PowerManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value())});
          }},
-        {"GetPowerProfiles", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             return getPowerProfiles();
+        {"GetPowerProfiles", "", "as", {},
+         [this](const std::vector<smithos::ipc::DBusValue>&) -> Result<std::vector<smithos::ipc::DBusValue>> {
+             auto res = getPowerProfiles();
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>({smithos::ipc::DBusValue{res.value()}});
          }},
         {"SetPowerProfile", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
