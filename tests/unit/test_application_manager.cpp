@@ -100,6 +100,8 @@ TEST(ApplicationManagerTest, RegistersApprovalExecutorsForLaunchAndTermination) 
 
     EXPECT_FALSE(security.registerApprovedOperation("application.launch", duplicateExecutor).ok());
     EXPECT_FALSE(security.registerApprovedOperation("application.terminate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.install", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.remove", duplicateExecutor).ok());
 
     ASSERT_TRUE(mgr.shutdown().ok());
 }
