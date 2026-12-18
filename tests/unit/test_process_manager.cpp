@@ -1,5 +1,6 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
+#include <csignal>
 #include <smithos/managers/process_manager.hpp>
 
 using namespace smithos::managers;
