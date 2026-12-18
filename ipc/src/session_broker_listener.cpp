@@ -123,7 +123,7 @@ Result<void> closeUserSessionListener(ListenerSocket& listener) {
     }
     listener.path.clear();
     if (closeError != 0)
-        return SmithError(ErrorCategory::Ipc, closeError, "failed to close session broker listener cleanly");
+        return Result<void>(SmithError(ErrorCategory::Ipc, closeError, "failed to close session broker listener cleanly"));
     return Result<void>();
 }
 
