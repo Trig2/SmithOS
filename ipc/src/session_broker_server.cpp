@@ -1,6 +1,10 @@
 #include "smithos/ipc/session_broker_server.hpp"
 
 #include <cerrno>
+#include <chrono>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <spawn.h>
 #include <string>
 #include <vector>
@@ -64,6 +68,76 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     auto encoded = encodeLaunchResponse(response);
     if (!encoded.ok()) return Result<void>(encoded.error());
     return sendPacket(clientSocket, encoded.value());
+}
+
+
+Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int shutdownFd) {
+    if (listenerSocket < 0 || shutdownFd < 0)
+        return SmithError(ErrorCategory::InvalidArgument, EBADF,
+                          "session broker requires valid listener and shutdown descriptors");
+    if (geteuid() == 0 || trustedBackendUid == 0 || geteuid() != trustedBackendUid)
+        return SmithError(ErrorCategory::Permission, EPERM,
+                          "session broker loop must run as the trusted non-root user");
+
+    int socketType = 0;
+    socklen_t socketTypeSize = sizeof(socketType);
+    int accepting = 0;
+    socklen_t acceptingSize = sizeof(accepting);
+    if (getsockopt(listenerSocket, SOL_SOCKET, SO_TYPE, &socketType, &socketTypeSize) != 0 ||
+        socketType != SOCK_SEQPACKET ||
+        getsockopt(listenerSocket, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingSize) != 0 ||
+        accepting == 0)
+        return SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                          "session broker requires a listening SOCK_SEQPACKET socket");
+
+    constexpr std::size_t kMaximumConnectionsPerMinute = 64;
+    constexpr auto kRateWindow = std::chrono::minutes(1);
+    constexpr auto kClientIoTimeout = timeval{5, 0};
+    auto windowStart = std::chrono::steady_clock::now();
+    std::size_t acceptedInWindow = 0;
+
+    for (;;) {
+        pollfd descriptors[2]{{listenerSocket, POLLIN, 0}, {shutdownFd, POLLIN, 0}};
+        const int ready = poll(descriptors, 2, -1);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            return SmithError(ErrorCategory::Ipc, errno, "session broker poll failed");
+        }
+        if (descriptors[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
+            return Result<void>();
+        if (descriptors[0].revents & (POLLERR | POLLHUP | POLLNVAL))
+            return SmithError(ErrorCategory::Ipc, EIO, "session broker listener became unavailable");
+        if (!(descriptors[0].revents & POLLIN)) continue;
+
+        const int client = accept4(listenerSocket, nullptr, nullptr, SOCK_CLOEXEC);
+        if (client < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED)
+                continue;
+            return SmithError(ErrorCategory::Ipc, errno, "session broker accept failed");
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now - windowStart >= kRateWindow) {
+            windowStart = now;
+            acceptedInWindow = 0;
+        }
+        if (++acceptedInWindow > kMaximumConnectionsPerMinute) {
+            close(client);
+            continue;
+        }
+
+        // A trusted peer that connects but never completes a packet must not
+        // pin the sequential broker loop indefinitely.
+        if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &kClientIoTimeout,
+                       sizeof(kClientIoTimeout)) != 0 ||
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &kClientIoTimeout,
+                       sizeof(kClientIoTimeout)) != 0) {
+            close(client);
+            continue;
+        }
+        (void)handleLaunchConnection(client, trustedBackendUid);
+        close(client);
+    }
 }
 
 } // namespace smithos::ipc::session_broker
