@@ -229,7 +229,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "application.launch expects one application ID"));
             }
-            auto result = launchApplication(std::get<std::string>(args[0]));
+            auto result = executeApprovedMutation("application.launch", [&] { return launchApplication(std::get<std::string>(args[0])); });
             if (!result.ok()) return Result<void>(result.error());
             return Result<void>(SmithError::Ok());
         });
@@ -242,7 +242,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "application.terminate expects one PID integer"));
             }
-            return terminateApplication(std::get<int32_t>(args[0]));
+            return executeApprovedMutation("application.terminate", [&] { return terminateApplication(std::get<int32_t>(args[0])); });
         });
 }
 
@@ -316,10 +316,12 @@ Result<ApplicationInfo> ApplicationManager::getApplicationInfo(const std::string
 }
 
 Result<int> ApplicationManager::launchApplication(const std::string& id) {
+    if (!isApprovedMutation("application.launch")) return Result<int>(directMutationDenied("application.launch"));
     return impl_->launchApplication(id);
 }
 
 Result<void> ApplicationManager::terminateApplication(int pid) {
+    if (!isApprovedMutation("application.terminate")) return Result<void>(directMutationDenied("application.terminate"));
     return impl_->terminateApplication(pid);
 }
 
