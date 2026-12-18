@@ -6,6 +6,9 @@
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <cstdlib>
+#include <filesystem>
+#include <cctype>
 
 namespace smithos::managers {
 
@@ -89,38 +92,122 @@ Result<void> ManagerService::initialize() {
     SMITHOS_INFO("managers", "Initializing manager service: " + id());
     auto permissionInit = permissionManager_.initialize(nullptr);
     if (!permissionInit.ok()) return permissionInit;
+
+    namespace fs = std::filesystem;
+    const char* stateHome = std::getenv("XDG_STATE_HOME");
+    const char* home = std::getenv("HOME");
+    fs::path stateDirectory;
+    if (stateHome && *stateHome) {
+        stateDirectory = stateHome;
+    } else if (home && *home) {
+        stateDirectory = fs::path(home) / ".local" / "state";
+    } else {
+        return Result<void>(SmithError(ErrorCategory::Database, 0,
+            "cannot determine a state directory for the security audit log"));
+    }
+
+    std::string safeServiceId = id();
+    for (char& ch : safeServiceId) {
+        const unsigned char value = static_cast<unsigned char>(ch);
+        if (!std::isalnum(value) && ch != '-' && ch != '_') ch = '_';
+    }
+
+    const fs::path auditDirectory = stateDirectory / "smithos" / "audit";
+    std::error_code fsError;
+    fs::create_directories(auditDirectory, fsError);
+    if (fsError) {
+        return Result<void>(SmithError(ErrorCategory::Database, fsError.value(),
+            "cannot create audit directory: " + fsError.message()));
+    }
+    fs::permissions(auditDirectory, fs::perms::owner_all,
+                    fs::perm_options::replace, fsError);
+    if (fsError) {
+        return Result<void>(SmithError(ErrorCategory::Database, fsError.value(),
+            "cannot secure audit directory permissions: " + fsError.message()));
+    }
+
+    const fs::path auditPath = auditDirectory / (safeServiceId + ".sqlite");
+    auto auditInit = auditLogger_.initialize(auditPath.string());
+    if (!auditInit.ok()) {
+        return Result<void>(SmithError(ErrorCategory::Database, 0,
+            "failed to initialize mandatory audit log: " + auditInit.error().message()));
+    }
+    fs::permissions(auditPath, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace, fsError);
+    if (fsError) {
+        auditLogger_.shutdown();
+        return Result<void>(SmithError(ErrorCategory::Database, fsError.value(),
+            "cannot secure audit database permissions: " + fsError.message()));
+    }
     return Result<void>(SmithError::Ok());
 }
 
 Result<void> ManagerService::start() {
     dbus_.setAuthorizationHandler([this](const smithos::ipc::DBusCallContext& context,
                                          const std::string&, const std::string& member) -> Result<void> {
+        static std::atomic<uint64_t> requestCounter{0};
+        const std::string userId = context.hasUnixUser
+            ? std::to_string(context.userId) : "unknown";
+        const std::string policyName = permissionToolFor(id(), member);
+        const std::string auditTool = policyName.empty() ? id() : policyName;
+        const auto auditDecision = [this, &userId, &auditTool, &member](
+            const std::string& requestId, const std::string& reason, bool granted) -> Result<void> {
+            auto logged = auditLogger_.logAuthorizationRequest(
+                requestId, userId, auditTool, member, reason, granted);
+            if (!logged.ok()) {
+                return Result<void>(SmithError(ErrorCategory::Database, 0,
+                    "audit log write failed; refusing D-Bus operation: " + logged.error().message()));
+            }
+            return Result<void>(SmithError::Ok());
+        };
+
+        const auto uniqueRequestId = [&]() {
+            const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            return id() + "-" + std::to_string(now) + "-" +
+                std::to_string(++requestCounter);
+        };
+        const std::string requestId = uniqueRequestId();
+
         if (!context.hasUnixUser) {
+            auto audited = auditDecision(requestId, "denied: caller UID is unavailable", false);
+            if (!audited.ok()) return audited;
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
                 "caller UID is unavailable; refusing D-Bus operation"));
         }
 
-        const std::string policyName = permissionToolFor(id(), member);
         if (policyName.empty()) {
-            return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                "no authorization policy is defined for " + id() + "." + member));
+            const std::string reason = "denied: no authorization policy is defined for " +
+                id() + "." + member;
+            auto audited = auditDecision(requestId, reason, false);
+            if (!audited.ok()) return audited;
+            return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
         }
 
-        static std::atomic<uint64_t> requestCounter{0};
         AuthorizationRequest request;
-        request.requestId = std::to_string(context.userId) + "-" +
-            std::to_string(++requestCounter);
+        request.requestId = requestId;
         request.toolName = policyName;
-        request.userId = std::to_string(context.userId);
+        request.userId = userId;
         request.operation = member;
         request.classification = permissionManager_.classifyOperation(policyName, member);
         request.timestamp = std::chrono::system_clock::now();
 
         auto decision = permissionManager_.authorize(request);
         if (!decision.ok()) {
+            const std::string reason = "denied: authorization evaluation failed: " +
+                decision.error().message();
+            auto audited = auditDecision(requestId, reason, false);
+            if (!audited.ok()) return audited;
             return Result<void>(decision.error());
         }
-        if (decision.value().decision != PermissionDecision::Allow) {
+
+        const bool granted = decision.value().decision == PermissionDecision::Allow;
+        const std::string reason = (granted ? "granted: " : "denied: ") +
+            decision.value().reason;
+        auto audited = auditDecision(requestId, reason, granted);
+        if (!audited.ok()) return audited;
+
+        if (!granted) {
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
                 "operation denied by policy " + policyName + ": " + decision.value().reason));
         }
@@ -166,7 +253,9 @@ Result<void> ManagerService::stop() {
 }
 
 Result<void> ManagerService::shutdown() {
-    return stop();
+    auto stopped = stop();
+    auditLogger_.shutdown();
+    return stopped;
 }
 
 bool ManagerService::isHealthy() const {
