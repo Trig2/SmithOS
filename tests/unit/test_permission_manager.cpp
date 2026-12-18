@@ -279,3 +279,16 @@ TEST(PermissionManagerTest, PowerStateChangesRequireElevationAndExplicitApproval
         EXPECT_TRUE(policy.value().requireExplicitApproval);
     }
 }
+
+
+TEST(PermissionManagerTest, ProcessAndApplicationTerminationRequireElevation) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+    for (const auto* operation : {"process.terminate", "process.kill", "application.terminate"}) {
+        auto policy = pm.getPolicy(operation);
+        ASSERT_TRUE(policy.ok()) << operation;
+        EXPECT_EQ(policy.value().classification, OperationClass::Privileged);
+        EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
+        EXPECT_TRUE(policy.value().requireExplicitApproval);
+    }
+}
