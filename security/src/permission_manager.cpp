@@ -126,6 +126,10 @@ Result<AuthorizationResult> PermissionManager::authorize(const AuthorizationRequ
     }
 
     result.decision = evaluatePolicy(policy, request);
+    if (policy.requireExplicitApproval &&
+        result.decision == PermissionDecision::Allow) {
+        result.decision = PermissionDecision::RequireConfirmation;
+    }
 
     if (result.decision == PermissionDecision::RequireConfirmation) {
         result.requiresConfirmation = true;
