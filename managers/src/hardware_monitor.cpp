@@ -16,6 +16,7 @@
 #include <net/if.h>
 #include <arpa/inet.h>
 #include <charconv>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -56,6 +57,7 @@ static bool parseUptimeSeconds(const std::string& raw, double& value) {
 
 static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntries(
     const std::string& path) {
+    constexpr std::size_t maximumEntries = 4096;
     std::vector<std::filesystem::directory_entry> entries;
     std::error_code error;
     std::filesystem::directory_iterator it(path, error);
@@ -66,6 +68,11 @@ static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntrie
             "failed to enumerate " + path + ": " + error.message()));
     }
     while (it != end) {
+        if (entries.size() >= maximumEntries) {
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::InvalidArgument, E2BIG,
+                "hardware sysfs directory exceeds the 4096-entry limit: " + path));
+        }
         entries.push_back(*it);
         it.increment(error);
         if (error) {
