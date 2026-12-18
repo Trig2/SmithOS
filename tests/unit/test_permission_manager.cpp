@@ -81,6 +81,8 @@ TEST(PermissionManagerTest, AuthorizeRequireElevation) {
     ASSERT_TRUE(result.ok());
     EXPECT_EQ(result.value().decision, PermissionDecision::RequireElevation);
     EXPECT_TRUE(result.value().requiresElevation);
+    EXPECT_TRUE(result.value().requiresConfirmation);
+    EXPECT_EQ(result.value().confirmationId, req.requestId);
 }
 
 TEST(PermissionManagerTest, DenyUserExplicitly) {
