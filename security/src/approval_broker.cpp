@@ -22,11 +22,11 @@ smithos::core::Result<void> ApprovalBroker::decide(
     // These fields are populated from the bus daemon's credential query.
     // Do not accept a UID/PID or approver principal from the method payload.
     if (caller.sender.empty() || !caller.hasUnixUser) {
-        return brokerError("approval caller has no daemon-verified D-Bus identity");
+        return smithos::core::Result<void>(brokerError("approval caller has no daemon-verified D-Bus identity"));
     }
 
     auto pending = manager_.getPending(requestId);
-    if (!pending.ok()) return pending.error();
+    if (!pending.ok()) return smithos::core::Result<void>(pending.error());
 
     auto authenticated = authenticator_.authenticate(caller, pending.value(), approved);
     if (!authenticated.ok()) {
@@ -36,14 +36,14 @@ smithos::core::Result<void> ApprovalBroker::decide(
                      : "human denial authentication failed",
             "approval_request_id=" + requestId + "; " + authenticated.error().message(), false);
         if (!audit.ok()) {
-            return brokerError("audit log write failed; approval decision refused");
+            return smithos::core::Result<void>(brokerError("audit log write failed; approval decision refused"));
         }
-        return authenticated.error();
+        return smithos::core::Result<void>(authenticated.error());
     }
 
     const std::string approverPrincipal = authenticated.value();
     if (approverPrincipal.empty()) {
-        return brokerError("authenticator returned an empty verified principal");
+        return smithos::core::Result<void>(brokerError("authenticator returned an empty verified principal"));
     }
 
     // The audit write runs inside ApprovalManager's decision lock and before
