@@ -10,6 +10,7 @@ target_include_directories(smithos_security PUBLIC
     ${CMAKE_SOURCE_DIR}/security/include
     ${CMAKE_SOURCE_DIR}/core/include
     ${CMAKE_SOURCE_DIR}/storage/include
+    ${CMAKE_SOURCE_DIR}/ipc/include
 )
 
 target_link_libraries(smithos_security PUBLIC
