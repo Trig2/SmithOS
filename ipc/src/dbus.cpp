@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <mutex>
 #include <algorithm>
+#include <type_traits>
+#include <string>
 
 namespace smithos::ipc {
 
@@ -14,8 +16,6 @@ using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
 
-#include <type_traits>
-#include <string>
 
 static bool decodeValues(DBusMessage* msg, std::vector<DBusValue>& values) {
     DBusMessageIter it;
