@@ -58,6 +58,24 @@ int openParentDirectoryNoSymlinks(const std::string& requestedPath, std::string&
                          O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return -1;
 
+#if defined(SYS_openat2)
+    struct open_how how{};
+    how.flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+    how.resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
+                  (absolute ? RESOLVE_IN_ROOT : RESOLVE_BENEATH);
+    const int directory = static_cast<int>(syscall(
+        SYS_openat2, root, relativeParent.c_str(), &how, sizeof(how)));
+    const int error = errno;
+    close(root);
+    errno = error;
+    return directory;
+#else
+    close(root);
+    errno = ENOTSUP;
+    return -1;
+#endif
+}
+
 int removeEntryAt(int parentFd, const char* name) {
     struct stat initial{};
     if (fstatat(parentFd, name, &initial, AT_SYMLINK_NOFOLLOW) != 0)
@@ -138,23 +156,6 @@ int removeEntryAt(int parentFd, const char* name) {
     return unlinkat(parentFd, name, AT_REMOVEDIR);
 }
 
-#if defined(SYS_openat2)
-    struct open_how how{};
-    how.flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
-    how.resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
-                  (absolute ? RESOLVE_IN_ROOT : RESOLVE_BENEATH);
-    const int directory = static_cast<int>(syscall(
-        SYS_openat2, root, relativeParent.c_str(), &how, sizeof(how)));
-    const int error = errno;
-    close(root);
-    errno = error;
-    return directory;
-#else
-    close(root);
-    errno = ENOTSUP;
-    return -1;
-#endif
-}
 }
 
 namespace {
