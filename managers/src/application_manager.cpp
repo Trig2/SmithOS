@@ -24,6 +24,57 @@ using smithos::ipc::DBusSignalInfo;
 
 namespace fs = std::filesystem;
 
+namespace {
+bool validPackageName(const std::string& packageName) {
+    if (packageName.empty() || packageName.size() > 128 || packageName.front() < 'a' ||
+        packageName.front() > 'z') return false;
+    bool architecture = false;
+    for (unsigned char ch : packageName) {
+        if (ch == ':') {
+            if (architecture) return false;
+            architecture = true;
+            continue;
+        }
+        const bool lower = ch >= 'a' && ch <= 'z';
+        const bool digit = ch >= '0' && ch <= '9';
+        if (architecture) {
+            if (!lower && !digit && ch != '-') return false;
+        } else if (!lower && !digit && ch != '+' && ch != '.' && ch != '-') {
+            return false;
+        }
+    }
+    return packageName.back() != ':' && packageName.back() != '-' &&
+           packageName.back() != '.' && packageName.back() != '+';
+}
+
+Result<void> runAptPackageAction(const std::string& action, const std::string& packageName) {
+    if (!validPackageName(packageName)) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "invalid Debian package name"));
+    }
+    const pid_t pid = fork();
+    if (pid < 0) return Result<void>(SmithError::fromErrno(errno));
+    if (pid == 0) {
+        execl("/usr/bin/apt-get", "apt-get", action.c_str(), "-y", "--",
+              packageName.c_str(), static_cast<char*>(nullptr));
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return Result<void>(SmithError::fromErrno(errno));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        const int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+        return Result<void>(SmithError(ErrorCategory::Service, exitCode,
+            "apt-get " + action + " failed for package: " + packageName));
+    }
+    return Result<void>(SmithError::Ok());
+}
+} // namespace
+
 class ApplicationManager::ApplicationCapabilityImpl {
 public:
     static std::vector<std::string> getDesktopDirs() {
@@ -160,39 +211,11 @@ public:
     }
 
     Result<void> installPackage(const std::string& packageName) {
-        pid_t pid = fork();
-        if (pid < 0) {
-            return Result<void>(SmithError::fromErrno(errno));
-        }
-        if (pid == 0) {
-            execl("/usr/bin/apt", "apt", "install", "-y", packageName.c_str(), (char*)nullptr);
-            _exit(127);
-        }
-        int status;
-        waitpid(pid, &status, 0);
-        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            return Result<void>(SmithError(ErrorCategory::Service, WEXITSTATUS(status),
-                "package install failed: " + packageName));
-        }
-        return Result<void>(SmithError::Ok());
+        return runAptPackageAction("install", packageName);
     }
 
     Result<void> removePackage(const std::string& packageName) {
-        pid_t pid = fork();
-        if (pid < 0) {
-            return Result<void>(SmithError::fromErrno(errno));
-        }
-        if (pid == 0) {
-            execl("/usr/bin/apt", "apt", "remove", "-y", packageName.c_str(), (char*)nullptr);
-            _exit(127);
-        }
-        int status;
-        waitpid(pid, &status, 0);
-        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            return Result<void>(SmithError(ErrorCategory::Service, WEXITSTATUS(status),
-                "package remove failed: " + packageName));
-        }
-        return Result<void>(SmithError::Ok());
+        return runAptPackageAction("remove", packageName);
     }
 
     Result<std::vector<std::string>> getInstalledPackages() {
@@ -235,7 +258,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
         });
     if (!registered.ok()) return registered;
 
-    return securityRuntime()->registerApprovedOperation(
+    registered = securityRuntime()->registerApprovedOperation(
         "application.terminate",
         [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
             if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0])) {
@@ -243,6 +266,32 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                     "application.terminate expects one PID integer"));
             }
             return executeApprovedMutation("application.terminate", [&] { return terminateApplication(std::get<int32_t>(args[0])); });
+        });
+    if (!registered.ok()) return registered;
+
+    registered = securityRuntime()->registerApprovedOperation(
+        "application.install",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "application.install expects one package name"));
+            }
+            return executeApprovedMutation("application.install", [&] {
+                return installPackage(std::get<std::string>(args[0]));
+            });
+        });
+    if (!registered.ok()) return registered;
+
+    return securityRuntime()->registerApprovedOperation(
+        "application.remove",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "application.remove expects one package name"));
+            }
+            return executeApprovedMutation("application.remove", [&] {
+                return removePackage(std::get<std::string>(args[0]));
+            });
         });
 }
 
