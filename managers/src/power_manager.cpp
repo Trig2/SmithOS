@@ -14,6 +14,8 @@
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <cerrno>
+#include <cstdint>
+#include <limits>
 
 namespace smithos::managers {
 
@@ -53,7 +55,12 @@ public:
                 info.name = name;
                 std::string capacityStr = readFile(entry.path() / "capacity");
                 if (!capacityStr.empty()) {
-                    info.percent = std::stoi(capacityStr);
+                    try {
+                        const int capacity = std::stoi(capacityStr);
+                        if (capacity >= 0 && capacity <= 100) info.percent = capacity;
+                    } catch (const std::exception&) {
+                        info.percent = 0;
+                    }
                 }
                 std::string status = readFile(entry.path() / "status");
                 if (!status.empty() && status.back() == '\n') status.pop_back();
@@ -62,10 +69,20 @@ public:
                 std::string energyNow = readFile(entry.path() / "energy_now");
                 std::string powerNow = readFile(entry.path() / "power_now");
                 if (!energyNow.empty() && !powerNow.empty()) {
-                    uint64_t energy = std::stoull(energyNow);
-                    uint64_t power = std::stoull(powerNow);
-                    if (power > 0) {
-                        info.timeRemaining = (int)(energy * 60 / power);
+                    try {
+                        const uint64_t energy = std::stoull(energyNow);
+                        const uint64_t power = std::stoull(powerNow);
+                        if (power > 0) {
+                            const long double minutes =
+                                (static_cast<long double>(energy) * 60.0L) /
+                                static_cast<long double>(power);
+                            if (minutes >= 0.0L &&
+                                minutes <= static_cast<long double>(std::numeric_limits<int>::max())) {
+                                info.timeRemaining = static_cast<int>(minutes);
+                            }
+                        }
+                    } catch (const std::exception&) {
+                        info.timeRemaining = -1;
                     }
                 }
                 break;
@@ -152,9 +169,15 @@ public:
         for (const auto& entry : std::filesystem::directory_iterator("/sys/class/backlight")) {
             std::string maxStr = readFile(entry.path() / "max_brightness");
             if (!maxStr.empty()) {
-                int maxBrightness = std::stoi(maxStr);
+                int maxBrightness = 0;
+                try {
+                    maxBrightness = std::stoi(maxStr);
+                } catch (const std::exception&) {
+                    continue;
+                }
                 if (maxBrightness <= 0) continue;
-                int brightness = (maxBrightness * percent) / 100;
+                const int brightness = static_cast<int>(
+                    (static_cast<int64_t>(maxBrightness) * percent) / 100);
                 std::ofstream file(entry.path() / "brightness");
                 if (file.is_open()) {
                     file << brightness;
@@ -170,11 +193,16 @@ public:
             std::string maxStr = readFile(entry.path() / "max_brightness");
             std::string curStr = readFile(entry.path() / "brightness");
             if (!maxStr.empty() && !curStr.empty()) {
-                int maxBrightness = std::stoi(maxStr);
-                int curBrightness = std::stoi(curStr);
-                if (maxBrightness <= 0 || curBrightness < 0 || curBrightness > maxBrightness)
+                try {
+                    const int maxBrightness = std::stoi(maxStr);
+                    const int curBrightness = std::stoi(curStr);
+                    if (maxBrightness <= 0 || curBrightness < 0 || curBrightness > maxBrightness)
+                        continue;
+                    return Result<int>(static_cast<int>(
+                        (static_cast<int64_t>(curBrightness) * 100) / maxBrightness));
+                } catch (const std::exception&) {
                     continue;
-                return Result<int>((curBrightness * 100) / maxBrightness);
+                }
             }
         }
         return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no backlight device"));
