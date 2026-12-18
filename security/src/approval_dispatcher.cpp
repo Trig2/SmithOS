@@ -25,7 +25,7 @@ smithos::core::Result<void> ApprovalDispatcher::registerOperation(
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (executors_.find(operation) != executors_.end()) {
-        return Result<void>(dispatcherError(ErrorCategory::Conflict,
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
             "trusted operation is already registered: " + operation));
     }
     executors_.emplace(operation, std::move(executor));
@@ -89,7 +89,7 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
         if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal ||
             pending->second.request.operation != operation ||
             pending->second.arguments != exactArguments) {
-            return Result<void>(dispatcherError(ErrorCategory::AccessDenied,
+            return Result<void>(dispatcherError(ErrorCategory::Permission,
                 "approved dispatch does not match the original requester, operation, or arguments"));
         }
         const auto registered = executors_.find(operation);
