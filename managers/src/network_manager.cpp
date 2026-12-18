@@ -283,7 +283,7 @@ public:
                 "DNS configuration requires between one and six servers"));
         }
 
-        std::string contents;
+        std::vector<std::string> validatedServers;
         for (const auto& dns : dnsServers) {
             in_addr ipv4{};
             in6_addr ipv6{};
@@ -292,9 +292,10 @@ public:
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "invalid DNS server address: " + dns));
             }
-            contents += "nameserver " + dns + "\n";
+            validatedServers.push_back(dns);
         }
 
+        std::string contents;
         // Replace atomically in /etc. Never follow a managed symlink, and
         // never truncate the live resolver file before the replacement is ready.
         const int directoryFd = open("/etc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -311,6 +312,68 @@ public:
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
                 "/etc/resolv.conf is managed, linked, or not a regular file; refusing replacement"));
         }
+        constexpr std::size_t maximumResolverConfigSize = 64 * 1024;
+        if (original.st_size < 0 ||
+            static_cast<uint64_t>(original.st_size) > maximumResolverConfigSize) {
+            close(directoryFd);
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "resolver configuration exceeds the 64 KiB safety limit"));
+        }
+
+        const int sourceFd = openat(directoryFd, "resolv.conf",
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (sourceFd < 0) {
+            const int error = errno;
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        struct stat opened{};
+        if (fstat(sourceFd, &opened) != 0 || opened.st_dev != original.st_dev ||
+            opened.st_ino != original.st_ino || !S_ISREG(opened.st_mode)) {
+            const int error = errno ? errno : ESTALE;
+            close(sourceFd);
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        std::string previous;
+        char resolverBuffer[4096];
+        while (true) {
+            const ssize_t count = read(sourceFd, resolverBuffer, sizeof(resolverBuffer));
+            if (count == 0) break;
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                const int error = errno;
+                close(sourceFd);
+                close(directoryFd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+            if (previous.size() + static_cast<std::size_t>(count) >
+                maximumResolverConfigSize) {
+                close(sourceFd);
+                close(directoryFd);
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                    "resolver configuration grew beyond the 64 KiB safety limit"));
+            }
+            previous.append(resolverBuffer, static_cast<std::size_t>(count));
+        }
+        close(sourceFd);
+
+        // Keep search domains, options and comments intact; replace only
+        // nameserver directives so a DNS change does not break split DNS.
+        std::istringstream previousLines(previous);
+        std::string resolverLine;
+        while (std::getline(previousLines, resolverLine)) {
+            const auto first = resolverLine.find_first_not_of(" \\t");
+            if (first != std::string::npos &&
+                resolverLine.compare(first, 10, "nameserver") == 0 &&
+                (first + 10 == resolverLine.size() ||
+                 resolverLine[first + 10] == ' ' || resolverLine[first + 10] == '\\t')) {
+                continue;
+            }
+            contents += resolverLine + "\\n";
+        }
+        for (const auto& dns : validatedServers)
+            contents += "nameserver " + dns + "\\n";
 
         static std::atomic<uint64_t> temporaryCounter{0};
         const std::string temporaryName = ".smithos-resolv-" +
