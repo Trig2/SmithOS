@@ -290,6 +290,7 @@ public:
         close(pipefd[1]);
         std::string output;
         constexpr size_t maximumPackageOutput = 8 * 1024 * 1024;
+        bool outputTruncated = false;
         char buffer[4096];
         ssize_t count;
         while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
@@ -299,6 +300,7 @@ public:
                 ? maximumPackageOutput - output.size() : 0;
             const size_t captured = std::min(available, static_cast<size_t>(count));
             if (captured > 0) output.append(buffer, captured);
+            if (captured < static_cast<size_t>(count)) outputTruncated = true;
         }
         const int readError = count < 0 ? errno : 0;
         close(pipefd[0]);
@@ -310,6 +312,9 @@ public:
         } while (waited < 0 && errno == EINTR);
         if (waited < 0) return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
         if (readError != 0) return Result<std::vector<std::string>>(SmithError::fromErrno(readError));
+        if (outputTruncated) return Result<std::vector<std::string>>(SmithError(
+            ErrorCategory::InvalidArgument, EFBIG,
+            "installed package listing exceeds the 8 MiB output limit"));
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
             return Result<std::vector<std::string>>(SmithError(ErrorCategory::Service,
                 WIFEXITED(status) ? WEXITSTATUS(status) : 128,
