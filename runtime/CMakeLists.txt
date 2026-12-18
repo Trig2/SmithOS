@@ -15,6 +15,21 @@ target_link_libraries(smithos_runtime PUBLIC
     smithos_security
 )
 
+add_executable(smithos-daemon
+    src/main.cpp
+)
+
+target_link_libraries(smithos-daemon PRIVATE
+    smithos_runtime
+)
+
+set_target_properties(smithos-daemon PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME smithos-daemon
+)
+
 set_target_properties(smithos_runtime PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
