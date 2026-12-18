@@ -153,6 +153,7 @@ public:
             std::string maxStr = readFile(entry.path() / "max_brightness");
             if (!maxStr.empty()) {
                 int maxBrightness = std::stoi(maxStr);
+                if (maxBrightness <= 0) continue;
                 int brightness = (maxBrightness * percent) / 100;
                 std::ofstream file(entry.path() / "brightness");
                 if (file.is_open()) {
@@ -171,6 +172,8 @@ public:
             if (!maxStr.empty() && !curStr.empty()) {
                 int maxBrightness = std::stoi(maxStr);
                 int curBrightness = std::stoi(curStr);
+                if (maxBrightness <= 0 || curBrightness < 0 || curBrightness > maxBrightness)
+                    continue;
                 return Result<int>((curBrightness * 100) / maxBrightness);
             }
         }
@@ -200,10 +203,16 @@ public:
 
         close(pipefd[1]);
         std::string output;
+        constexpr size_t maximumProfileOutput = 64 * 1024;
+        bool outputTruncated = false;
         char buffer[512];
         ssize_t count;
         while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
-            output.append(buffer, static_cast<size_t>(count));
+            const size_t available = maximumProfileOutput > output.size()
+                ? maximumProfileOutput - output.size() : 0;
+            const size_t captured = std::min(available, static_cast<size_t>(count));
+            if (captured > 0) output.append(buffer, captured);
+            if (captured < static_cast<size_t>(count)) outputTruncated = true;
         }
         close(pipefd[0]);
         int status = 0;
@@ -212,7 +221,7 @@ public:
             waited = waitpid(pid, &status, 0);
         } while (waited < 0 && errno == EINTR);
 
-        if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        if (waited < 0 || outputTruncated || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
             return Result<std::vector<std::string>>(std::move(profiles));
         }
 
