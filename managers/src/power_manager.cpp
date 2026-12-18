@@ -233,7 +233,7 @@ PowerManager::PowerManager()
 Result<void> PowerManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"GetBatteryInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getBatteryInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
@@ -245,13 +245,13 @@ Result<void> PowerManager::registerMethods() {
              return Result<std::vector<smithos::ipc::DBusValue>>({smithos::ipc::DBusValue{static_cast<int32_t>(res.value())}});
          }},
         {"GetBatteryState", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getBatteryState();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetTimeRemaining", "", "i",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getTimeRemaining();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value())});
@@ -263,25 +263,25 @@ Result<void> PowerManager::registerMethods() {
              return Result<std::vector<smithos::ipc::DBusValue>>({smithos::ipc::DBusValue{res.value()}});
          }},
         {"Suspend", "", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = suspend();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"Hibernate", "", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = hibernate();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"Shutdown", "", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = shutdown();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"Reboot", "", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = reboot();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
@@ -295,7 +295,7 @@ Result<void> PowerManager::registerMethods() {
              return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
         {"GetBrightness", "", "i",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getBrightness();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value())});
