@@ -38,11 +38,11 @@ smithos::core::Result<std::string> ApprovalManager::requestApproval(const Approv
     if (request.requesterPrincipal.empty() || request.operation.empty() ||
         request.lifetime <= std::chrono::seconds::zero() ||
         request.lifetime > std::chrono::minutes(5)) {
-        return smithos::core::Result<void>(approvalError("invalid approval request or lifetime (maximum 5 minutes)"));
+        return approvalError("invalid approval request or lifetime (maximum 5 minutes)");
     }
 
     const auto id = generateRequestId();
-    if (id.empty()) return smithos::core::Result<void>(approvalError("operating-system random source unavailable"));
+    if (id.empty()) return approvalError("operating-system random source unavailable");
 
     const auto expiresAt = std::chrono::system_clock::now() + request.lifetime;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -100,7 +100,7 @@ smithos::core::Result<ApprovalSummary> ApprovalManager::getPending(const std::st
     const auto it = entries_.find(requestId);
     if (it == entries_.end() || std::chrono::system_clock::now() >= it->second.expiresAt ||
         it->second.state != State::Pending) {
-        return smithos::core::Result<void>(approvalError("pending approval not found"));
+        return approvalError("pending approval not found");
     }
 
     const auto& entry = it->second;
