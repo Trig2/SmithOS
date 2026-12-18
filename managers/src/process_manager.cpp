@@ -442,7 +442,12 @@ Result<void> ProcessManager::registerMethods() {
          }},
         {"GetProcessInfo", "i", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = getProcessInfo(std::stoi(args[0]));
+             int pid = 0;
+             if (args.size() != 1 || !parseInteger(args[0], pid) || pid <= 0) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0, "GetProcessInfo requires a valid positive PID"));
+             }
+             auto res = getProcessInfo(pid);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().name});
          }},
@@ -476,15 +481,24 @@ Result<void> ProcessManager::registerMethods() {
          }},
         {"TerminateProcess", "ii", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             int pid = std::stoi(args[0]);
-             int signal = args.size() > 1 ? std::stoi(args[1]) : 15;
+             int pid = 0;
+             int signal = 15;
+             if (args.size() != 2 || !parseInteger(args[0], pid) ||
+                 !parseInteger(args[1], signal)) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0, "TerminateProcess requires a valid PID and signal"));
+             }
              auto res = terminateProcess(pid, signal);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"KillProcess", "i", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             int pid = std::stoi(args[0]);
+             int pid = 0;
+             if (args.size() != 1 || !parseInteger(args[0], pid) || pid <= 0) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0, "KillProcess requires a valid positive PID"));
+             }
              auto res = killProcess(pid);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
