@@ -102,3 +102,16 @@ TEST(NetworkManagerTest, RegistersApprovalExecutorsForEveryMutation) {
     EXPECT_FALSE(security.registerApprovedOperation("network.dns", duplicateExecutor).ok());
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(NetworkManagerTest, DirectNetworkMutationsRequireApproval) {
+    setupTest();
+    NetworkManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    EXPECT_EQ(mgr.setInterfaceUp("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setInterfaceDown("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setDHCP("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setStaticIP("lo", "127.0.0.1", "255.0.0.0", "127.0.0.1").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setDnsServers({"1.1.1.1"}).error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
