@@ -54,6 +54,28 @@ static bool parseUptimeSeconds(const std::string& raw, double& value) {
            *end == '\\n' || *end == '\\r' || *end == '\\0');
 }
 
+static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntries(
+    const std::string& path) {
+    std::vector<std::filesystem::directory_entry> entries;
+    std::error_code error;
+    std::filesystem::directory_iterator it(path, error);
+    const std::filesystem::directory_iterator end;
+    if (error) {
+        return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+            ErrorCategory::Io, error.value(),
+            "failed to enumerate " + path + ": " + error.message()));
+    }
+    for (; it != end; it.increment(error)) {
+        if (error) {
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::Io, error.value(),
+                "failed while enumerating " + path + ": " + error.message()));
+        }
+        entries.push_back(*it);
+    }
+    return Result<std::vector<std::filesystem::directory_entry>>(std::move(entries));
+}
+
 static std::string readFile(const std::string& path) {
     std::ifstream file(path);
     if (!file) return "";
@@ -94,11 +116,20 @@ public:
 
         struct sysinfo si;
         if (sysinfo(&si) == 0) {
-            info.totalMemory = si.totalram * si.mem_unit;
-            info.availableMemory = si.freeram * si.mem_unit;
+            const uint64_t unit = static_cast<uint64_t>(si.mem_unit);
+            const uint64_t total = static_cast<uint64_t>(si.totalram);
+            const uint64_t free = static_cast<uint64_t>(si.freeram);
+            if (unit != 0 &&
+                total <= std::numeric_limits<uint64_t>::max() / unit &&
+                free <= std::numeric_limits<uint64_t>::max() / unit) {
+                info.totalMemory = total * unit;
+                info.availableMemory = free * unit;
+            }
         }
 
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/block")) {
+        auto blockEntries = listDirectoryEntries("/sys/block");
+        if (!blockEntries.ok()) return Result<HardwareInfo>(blockEntries.error());
+        for (const auto& entry : blockEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("loop", 0) == 0 || name.rfind("ram", 0) == 0) continue;
 
@@ -114,7 +145,9 @@ public:
 
         std::string gpuInfo = readFile("/proc/driver/nvidia/version");
         if (gpuInfo.empty()) {
-            for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm")) {
+            auto drmEntries = listDirectoryEntries("/sys/class/drm");
+            if (!drmEntries.ok()) return Result<HardwareInfo>(drmEntries.error());
+            for (const auto& entry : drmEntries.value()) {
                 std::string name = entry.path().filename().string();
                 if (name.rfind("card", 0) == 0) {
                     gpuInfo += name + " ";
@@ -181,7 +214,9 @@ public:
         info.batteryState = "unknown";
         info.timeRemainingMinutes = -1;
 
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply")) {
+        auto supplyEntries = listDirectoryEntries("/sys/class/power_supply");
+        if (!supplyEntries.ok()) return Result<PowerInfo>(supplyEntries.error());
+        for (const auto& entry : supplyEntries.value()) {
             std::string name = entry.path().filename().string();
             std::string type = readFile(entry.path() / "type");
             if (!type.empty() && type.back() == '\n') type.pop_back();
@@ -249,7 +284,10 @@ public:
 
     Result<std::vector<std::string>> getTemperatureSensors() {
         std::vector<std::string> sensors;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/thermal")) {
+        auto thermalEntries = listDirectoryEntries("/sys/class/thermal");
+        if (!thermalEntries.ok())
+            return Result<std::vector<std::string>>(thermalEntries.error());
+        for (const auto& entry : thermalEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("thermal_zone", 0) == 0) {
                 std::string tempStr = readFile(entry.path() / "temp");
@@ -288,7 +326,9 @@ public:
 
     Result<std::string> getDiskInfo() {
         std::string result;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/block")) {
+        auto blockEntries = listDirectoryEntries("/sys/block");
+        if (!blockEntries.ok()) return Result<std::string>(blockEntries.error());
+        for (const auto& entry : blockEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("loop", 0) == 0 || name.rfind("ram", 0) == 0) continue;
 
