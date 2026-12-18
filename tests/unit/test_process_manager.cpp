@@ -1,6 +1,8 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <csignal>
+#include <sys/prctl.h>
+#include <unistd.h>
 #include <smithos/managers/process_manager.hpp>
 #include <smithos/security/security_runtime.hpp>
 
@@ -166,5 +168,24 @@ TEST(ProcessManagerTest, RegistersApprovalExecutorsForEveryMutation) {
     EXPECT_FALSE(security.registerApprovedOperation("process.terminate", duplicateExecutor).ok());
     EXPECT_FALSE(security.registerApprovedOperation("process.kill", duplicateExecutor).ok());
 
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(ProcessManagerTest, ParsesProcStatWhenProcessNameContainsSpacesAndParentheses) {
+    setupTest();
+    char originalName[16]{};
+    ASSERT_EQ(prctl(PR_GET_NAME, originalName), 0);
+    ASSERT_EQ(prctl(PR_SET_NAME, "smith (worker)"), 0);
+
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto result = mgr.getProcessInfo(static_cast<int>(getpid()));
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().name, "smith (worker)");
+    EXPECT_FALSE(result.value().state.empty());
+    EXPECT_GT(result.value().startTime, 0);
+    EXPECT_GE(result.value().cpuPercent, 0.0);
+
+    ASSERT_EQ(prctl(PR_SET_NAME, originalName), 0);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
