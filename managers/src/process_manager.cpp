@@ -299,7 +299,7 @@ Result<void> ProcessManager::registerSecurityOperations() {
                     "process.start requires a non-empty executable"));
             }
             std::vector<std::string> processArgs(commandLine.begin() + 1, commandLine.end());
-            auto result = startProcess(commandLine.front(), processArgs);
+            auto result = executeApprovedMutation("process.start", [&] { return startProcess(commandLine.front(), processArgs); });
             if (!result.ok()) return Result<void>(result.error());
             return Result<void>(SmithError::Ok());
         });
@@ -314,8 +314,7 @@ Result<void> ProcessManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "process.terminate expects PID and signal integers"));
             }
-            return terminateProcess(std::get<int32_t>(args[0]),
-                                    std::get<int32_t>(args[1]));
+            return executeApprovedMutation("process.terminate", [&] { return terminateProcess(std::get<int32_t>(args[0]), std::get<int32_t>(args[1])); });
         });
     if (!registered.ok()) return registered;
 
@@ -326,7 +325,7 @@ Result<void> ProcessManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "process.kill expects one PID integer"));
             }
-            return killProcess(std::get<int32_t>(args[0]));
+            return executeApprovedMutation("process.kill", [&] { return killProcess(std::get<int32_t>(args[0])); });
         });
 }
 
@@ -430,14 +429,17 @@ Result<ProcessInfo> ProcessManager::getProcessInfo(int pid) {
 }
 
 Result<int> ProcessManager::startProcess(const std::string& command, const std::vector<std::string>& args) {
+    if (!isApprovedMutation("process.start")) return Result<int>(directMutationDenied("process.start"));
     return impl_->startProcess(command, args);
 }
 
 Result<void> ProcessManager::terminateProcess(int pid, int signal) {
+    if (!isApprovedMutation("process.terminate")) return Result<void>(directMutationDenied("process.terminate"));
     return impl_->terminateProcess(pid, signal);
 }
 
 Result<void> ProcessManager::killProcess(int pid) {
+    if (!isApprovedMutation("process.kill")) return Result<void>(directMutationDenied("process.kill"));
     return impl_->killProcess(pid);
 }
 
