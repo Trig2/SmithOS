@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
 #include <pwd.h>
 #include <limits.h>
 
@@ -43,6 +44,25 @@ static std::vector<std::string> split(const std::string& s, char delim) {
         result.push_back(item);
     }
     return result;
+}
+
+static Result<void> signalProcessWithPidFd(int pid, int signal) {
+    if (pid <= 1 || signal <= 0 || signal >= NSIG) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "process signaling requires pid > 1 and a valid signal"));
+    }
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    const int pidfd = static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
+    if (pidfd < 0) return Result<void>(SmithError::fromErrno(errno));
+    const int result = static_cast<int>(syscall(SYS_pidfd_send_signal, pidfd, signal, nullptr, 0));
+    const int savedErrno = errno;
+    close(pidfd);
+    if (result != 0) return Result<void>(SmithError::fromErrno(savedErrno));
+    return Result<void>(SmithError::Ok());
+#else
+    return Result<void>(SmithError(ErrorCategory::Service, 0,
+        "safe process signaling requires Linux pidfd support"));
+#endif
 }
 
 class ProcessManager::ProcessCapabilityImpl {
@@ -241,14 +261,7 @@ public:
     }
 
     Result<void> terminateProcess(int pid, int signal) {
-        if (pid <= 1 || signal <= 0 || signal >= NSIG) {
-            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "process termination requires pid > 1 and a valid signal"));
-        }
-        if (kill(pid, signal) != 0) {
-            return Result<void>(SmithError::fromErrno(errno));
-        }
-        return Result<void>(SmithError::Ok());
+        return signalProcessWithPidFd(pid, signal);
     }
 
     Result<void> killProcess(int pid) {
