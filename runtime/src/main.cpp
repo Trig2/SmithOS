@@ -1,6 +1,7 @@
 #include <csignal>
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 #include "smithos/core/backend.hpp"
 #include "smithos/core/logging.hpp"
