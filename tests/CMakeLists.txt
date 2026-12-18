@@ -1,5 +1,6 @@
 add_executable(smithos_tests
     unit/test_error.cpp
+    unit/test_backend.cpp
     unit/test_logging.cpp
     unit/test_config.cpp
     unit/test_database.cpp
