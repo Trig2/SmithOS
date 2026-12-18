@@ -231,6 +231,30 @@ TEST(FilesystemManagerTest, RejectsDirectoryListingsAboveEntryLimit) {
     ASSERT_TRUE(mgr.shutdown().ok());
 }
 
+
+TEST(FilesystemManagerTest, FileInfoDoesNotFollowSymlinksForTargetMetadata) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "smithos_fs_info_symlink_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path target = directory / "large_target.txt";
+    const fs::path link = directory / "target_link";
+    std::ofstream(target) << std::string(4096, 'x');
+    fs::create_symlink(target, link);
+
+    auto result = mgr.getFileInfo(link.string());
+    ASSERT_TRUE(result.ok());
+    EXPECT_FALSE(result.value().isDirectory);
+    EXPECT_EQ(result.value().size, 0u);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
 TEST(FilesystemManagerTest, RejectsOverlongSearchPatterns) {
     setupTest();
     FilesystemManager mgr;
