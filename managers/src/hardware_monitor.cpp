@@ -270,7 +270,7 @@ HardwareMonitor::HardwareMonitor()
 Result<void> HardwareMonitor::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"GetHardwareInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getHardwareInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().cpuModel});
