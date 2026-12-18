@@ -44,3 +44,6 @@ install(TARGETS smithos-daemon
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-backend.service
     DESTINATION lib/systemd/system
 )
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/dbus-1/system.d/org.smithos.conf
+    DESTINATION share/dbus-1/system.d
+)
