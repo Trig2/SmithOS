@@ -249,7 +249,10 @@ public:
     }
 
     Result<std::vector<ProcessInfo>> listProcesses() {
+        constexpr std::size_t maximumProcEntries = 65536;
+        constexpr std::size_t maximumProcessResults = 32768;
         std::vector<ProcessInfo> result;
+        std::size_t entriesVisited = 0;
         std::error_code iterationError;
         fs::directory_iterator entry("/proc", iterationError);
         const fs::directory_iterator end;
@@ -260,6 +263,11 @@ public:
         }
 
         while (entry != end) {
+            if (++entriesVisited > maximumProcEntries) {
+                return Result<std::vector<ProcessInfo>>(SmithError(
+                    ErrorCategory::InvalidArgument, E2BIG,
+                    "/proc enumeration exceeded the 65536-entry safety limit"));
+            }
             std::error_code typeError;
             if (entry->is_directory(typeError) && !typeError) {
                 const std::string name = entry->path().filename().string();
@@ -279,6 +287,11 @@ public:
                             info.state = getProcessState(pid);
                             info.startTime = getStartTime(pid);
                             info.cmdline = getCmdline(pid);
+                            if (result.size() >= maximumProcessResults) {
+                                return Result<std::vector<ProcessInfo>>(SmithError(
+                                    ErrorCategory::InvalidArgument, E2BIG,
+                                    "process listing exceeded the 32768-process safety limit"));
+                            }
                             result.push_back(std::move(info));
                         } catch (const std::exception&) {
                             // Processes can exit or become inaccessible during /proc scans.
