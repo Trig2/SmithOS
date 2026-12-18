@@ -8,6 +8,7 @@
 #include "smithos/core/service.hpp"
 #include "smithos/ipc/dbus.hpp"
 #include "smithos/security/approval_execution_gate.hpp"
+#include "smithos/security/approval_dispatcher.hpp"
 #include "smithos/security/approval_manager.hpp"
 #include "smithos/security/approval_request_factory.hpp"
 #include "smithos/security/approval_service.hpp"
@@ -41,6 +42,19 @@ public:
         const std::vector<smithos::ipc::DBusValue>& arguments,
         std::chrono::seconds lifetime = std::chrono::seconds{60});
 
+    // Register only backend-owned executors. Never expose this registration API
+    // to D-Bus clients or AI tool arguments.
+    smithos::core::Result<void> registerApprovedOperation(
+        const std::string& operation, ApprovalDispatcher::Executor executor);
+
+    smithos::core::Result<void> executeRegisteredApproval(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& exactArguments,
+        const std::string& auditUserId);
+
+    // Legacy internal executor hook retained for existing trusted tests/callers.
     smithos::core::Result<void> executeApproved(
         const std::string& requestId,
         const ApprovalRequest& exactRequest,
@@ -56,6 +70,7 @@ private:
     PolkitAuthority polkitAuthority_;
     ApprovalService approvalService_;
     ApprovalExecutionGate executionGate_;
+    ApprovalDispatcher approvalDispatcher_;
     bool auditInitialized_ = false;
 };
 
