@@ -1,0 +1,160 @@
+#include "smithos/security/security_runtime.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+
+namespace smithos::security {
+namespace {
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+
+SmithError runtimeError(ErrorCategory category, const std::string& message, int code = 0) {
+    return SmithError(category, code, message);
+}
+
+Result<std::filesystem::path> auditDatabasePath() {
+    namespace fs = std::filesystem;
+    const char* stateHome = std::getenv("XDG_STATE_HOME");
+    const char* home = std::getenv("HOME");
+
+    fs::path stateDirectory;
+    if (stateHome && *stateHome) {
+        stateDirectory = stateHome;
+    } else if (home && *home) {
+        stateDirectory = fs::path(home) / ".local" / "state";
+    } else {
+        return runtimeError(ErrorCategory::Database,
+            "cannot determine a state directory for the approval audit log");
+    }
+
+    const fs::path directory = stateDirectory / "smithos" / "audit";
+    std::error_code error;
+    fs::create_directories(directory, error);
+    if (error) {
+        return runtimeError(ErrorCategory::Database,
+            "cannot create approval audit directory: " + error.message(), error.value());
+    }
+
+    fs::permissions(directory, fs::perms::owner_all, fs::perm_options::replace, error);
+    if (error) {
+        return runtimeError(ErrorCategory::Database,
+            "cannot secure approval audit directory: " + error.message(), error.value());
+    }
+    return directory / "approvals.sqlite";
+}
+} // namespace
+
+SecurityRuntime::SecurityRuntime()
+    : Service("security"),
+      approvalService_(approvalManager_, auditLogger_, polkitAuthority_),
+      executionGate_(approvalManager_, auditLogger_) {}
+
+SecurityRuntime::~SecurityRuntime() {
+    shutdown();
+}
+
+Result<void> SecurityRuntime::initialize() {
+    if (!auditInitialized_) {
+        auto path = auditDatabasePath();
+        if (!path.ok()) return path.error();
+
+        auto initialized = auditLogger_.initialize(path.value().string());
+        if (!initialized.ok()) {
+            return runtimeError(ErrorCategory::Database,
+                "failed to initialize mandatory approval audit log: " +
+                initialized.error().message());
+        }
+
+        std::error_code error;
+        std::filesystem::permissions(path.value(),
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace, error);
+        if (error) {
+            auditLogger_.shutdown();
+            return runtimeError(ErrorCategory::Database,
+                "cannot secure approval audit database: " + error.message(), error.value());
+        }
+        auditInitialized_ = true;
+    }
+
+    auto approvalInitialized = approvalService_.initialize();
+    if (!approvalInitialized.ok()) {
+        auditLogger_.shutdown();
+        auditInitialized_ = false;
+        return approvalInitialized;
+    }
+
+    setState(smithos::core::ServiceState::Stopped);
+    return {};
+}
+
+Result<void> SecurityRuntime::start() {
+    if (!auditInitialized_) {
+        return runtimeError(ErrorCategory::Service,
+            "security runtime must be initialized before start");
+    }
+    auto result = approvalService_.start();
+    if (!result.ok()) return result;
+    setState(smithos::core::ServiceState::Running);
+    return {};
+}
+
+Result<void> SecurityRuntime::stop() {
+    auto result = approvalService_.stop();
+    setState(result.ok() ? smithos::core::ServiceState::Stopped
+                         : smithos::core::ServiceState::Failed);
+    return result;
+}
+
+Result<void> SecurityRuntime::shutdown() {
+    auto stopped = approvalService_.shutdown();
+    if (auditInitialized_) {
+        auditLogger_.shutdown();
+        auditInitialized_ = false;
+    }
+    setState(stopped.ok() ? smithos::core::ServiceState::Stopped
+                          : smithos::core::ServiceState::Failed);
+    return stopped;
+}
+
+bool SecurityRuntime::isHealthy() const {
+    return auditInitialized_ && approvalService_.isHealthy() &&
+           state() == smithos::core::ServiceState::Running;
+}
+
+Result<std::string> SecurityRuntime::requestApproval(
+    const std::string& trustedRequesterPrincipal,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& arguments,
+    std::chrono::seconds lifetime) {
+    if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
+        return runtimeError(ErrorCategory::Service,
+            "security runtime is not running");
+    }
+
+    auto request = ApprovalRequestFactory::fromTypedCall(
+        trustedRequesterPrincipal, operation, arguments, lifetime);
+    if (!request.ok()) return request.error();
+
+    return approvalManager_.requestApproval(request.value());
+}
+
+Result<void> SecurityRuntime::executeApproved(
+    const std::string& requestId,
+    const ApprovalRequest& exactRequest,
+    const std::string& auditUserId,
+    const std::function<Result<void>()>& executor) {
+    if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
+        return runtimeError(ErrorCategory::Service,
+            "security runtime is not running");
+    }
+    if (!executor) {
+        return runtimeError(ErrorCategory::InvalidArgument,
+            "approved execution requires a valid executor");
+    }
+
+    return executionGate_.execute(requestId, exactRequest, auditUserId, executor);
+}
+
+} // namespace smithos::security
