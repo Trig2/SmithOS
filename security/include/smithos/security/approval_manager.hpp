@@ -1,11 +1,13 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "smithos/core/error.hpp"
 
@@ -43,6 +45,14 @@ public:
                                         const ApprovalRequest& exactRequest);
 
     smithos::core::Result<ApprovalSummary> getPending(const std::string& requestId) const;
+
+    // Returns at most limit live, undecided requests. Expired entries are
+    // removed; results are ordered by expiry time, then request ID.
+    // The limit is bounded to prevent an untrusted D-Bus caller from forcing
+    // an unbounded response or copy of the approval queue.
+    smithos::core::Result<std::vector<ApprovalSummary>> listPending(
+        std::size_t limit = 100);
+
     void purgeExpired();
 
 private:
