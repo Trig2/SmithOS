@@ -10,6 +10,22 @@ namespace {
 smithos::core::SmithError approvalError(const std::string& message) {
     return smithos::core::SmithError(smithos::core::ErrorCategory::Permission, 0, message);
 }
+
+// Requester principals created from D-Bus calls include the unique sender and
+// the daemon-resolved UID. PolicyKit approver principals contain only the UID.
+// Compare the authenticated UID component as well as exact principal equality,
+// otherwise the same Unix user could approve their own request via a second
+// process with a different D-Bus sender.
+bool isSameAuthenticatedUser(const std::string& requesterPrincipal,
+                             const std::string& approverPrincipal) {
+    if (requesterPrincipal == approverPrincipal) return true;
+
+    constexpr char kUnixUserMarker[] = "|unix-user:";
+    const auto marker = requesterPrincipal.rfind(kUnixUserMarker);
+    if (marker == std::string::npos) return false;
+
+    return requesterPrincipal.substr(marker + 1) == approverPrincipal;
+}
 }
 
 std::string ApprovalManager::generateRequestId() {
@@ -66,7 +82,7 @@ smithos::core::Result<void> ApprovalManager::decideAuthenticated(
         return smithos::core::Result<void>(approvalError("approval request expired"));
     }
     if (entry.state != State::Pending) return smithos::core::Result<void>(approvalError("approval request already decided"));
-    if (approverPrincipal == entry.request.requesterPrincipal) {
+    if (isSameAuthenticatedUser(entry.request.requesterPrincipal, approverPrincipal)) {
         return smithos::core::Result<void>(approvalError("requester cannot approve its own operation"));
     }
 
