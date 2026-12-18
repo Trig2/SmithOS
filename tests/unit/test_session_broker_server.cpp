@@ -16,7 +16,7 @@ TEST(SessionBrokerServerTest, AuthenticatesPeerAndLaunchesAbsoluteExecutable) {
 
     int sockets[2];
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
-    Result<void> serverResult;
+    smithos::core::Result<void> serverResult;
     std::thread server([&] {
         serverResult = handleLaunchConnection(sockets[1], getuid());
         close(sockets[1]);
