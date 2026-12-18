@@ -80,11 +80,15 @@ namespace smithos::storage {
 ### D-Bus IPC
 ```cpp
 namespace smithos::ipc {
+    using DBusValue = std::variant<std::string, bool, int32_t, uint32_t,
+                                    int64_t, uint64_t, double,
+                                    std::vector<std::string>>;
     struct DBusMethodInfo {
         std::string name;
         std::string inArgs;
         std::string outArgs;
         std::function<Result<std::vector<std::string>>(const std::vector<std::string>&)> handler;
+        std::function<Result<std::vector<DBusValue>>(const std::vector<DBusValue>&)> typedHandler;
     };
     struct DBusSignalInfo {
         std::string name;
@@ -109,6 +113,12 @@ namespace smithos::ipc {
                                 const std::string& member,
                                 const std::vector<std::string>& args,
                                 std::vector<std::string>& reply);
+        Result<void> callMethod(const std::string& destination,
+                                const std::string& path,
+                                const std::string& interface,
+                                const std::string& member,
+                                const std::vector<DBusValue>& args,
+                                std::vector<DBusValue>& reply);
         void processEvents(int timeoutMs = 0);
     };
 }
