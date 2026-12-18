@@ -144,7 +144,7 @@ TEST(SessionBrokerServerTest, RefusesToRunWithRootEffectiveIdentity) {
 }
 
 
-TEST(SessionBrokerServerTest, AcceptLoopSurvivesMalformedClientAndStopsCleanly) {
+TEST(SessionBrokerServerTest, AcceptLoopRejectsNonRootPeerAndStopsCleanly) {
     if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
 
     char pattern[] = "/tmp/smithos-broker-loop-XXXXXX";
@@ -173,11 +173,9 @@ TEST(SessionBrokerServerTest, AcceptLoopSurvivesMalformedClientAndStopsCleanly) 
     const timeval clientTimeout{2, 0};
     ASSERT_EQ(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
                          &clientTimeout, sizeof(clientTimeout)), 0);
-    const uint8_t malformed = 0xff;
-    ASSERT_EQ(send(client, &malformed, sizeof(malformed), MSG_NOSIGNAL), 1);
     uint8_t responseByte = 0;
     EXPECT_EQ(recv(client, &responseByte, sizeof(responseByte), 0), 0)
-        << "broker should close a malformed client's connection";
+        << "broker should close a peer whose UID is not the trusted root backend";
     close(client);
 
     const uint8_t stop = 1;
