@@ -286,34 +286,123 @@ public:
     }
 
     Result<void> copyFile(const std::string& src, const std::string& dst) {
+        constexpr std::uint64_t maximumCopySize = 16 * 1024 * 1024;
         if (src.empty() || dst.empty() || src.size() > 4096 || dst.size() > 4096)
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "copy paths must be non-empty and no longer than 4096 bytes"));
         if (fs::path(src).lexically_normal() == fs::path(dst).lexically_normal())
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "source and destination paths must differ"));
-        try {
-            std::error_code error;
-            const auto destinationStatus = fs::symlink_status(dst, error);
-            if (!error && fs::is_symlink(destinationStatus))
-                return Result<void>(SmithError(ErrorCategory::Permission, ELOOP,
-                    "refusing to copy through a symbolic-link destination"));
-            if (error != std::errc::no_such_file_or_directory && error)
-                return Result<void>(SmithError::fromErrno(error.value()));
 
-            // Preserve source symlinks as links; never recursively follow them
-            // into locations outside the requested source tree.
-            // Do not overwrite an existing destination. The previous
-            // overwrite_existing behavior could destroy data after approval
-            // if the destination changed between review and execution.
-            fs::copy(src, dst, fs::copy_options::recursive |
-                               fs::copy_options::copy_symlinks);
-            return Result<void>(SmithError::Ok());
-        } catch (const fs::filesystem_error& ex) {
-            return Result<void>(SmithError::fromErrno(ex.code().value()));
-        } catch (const std::exception& ex) {
-            return Result<void>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        // Copy only regular files until recursive directory copying can be
+        // implemented with the same descriptor-relative guarantees. Resolve
+        // both parents without symlinks, then pin them for the whole operation.
+        std::string sourceLeaf;
+        std::string destinationLeaf;
+        const int sourceDirectory = openParentDirectoryNoSymlinks(src, sourceLeaf);
+        if (sourceDirectory < 0)
+            return Result<void>(SmithError::fromErrno(errno));
+        const int destinationDirectory = openParentDirectoryNoSymlinks(dst, destinationLeaf);
+        if (destinationDirectory < 0) {
+            const int error = errno;
+            close(sourceDirectory);
+            return Result<void>(SmithError::fromErrno(error));
         }
+
+        const int sourceFd = openat(sourceDirectory, sourceLeaf.c_str(),
+                                    O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (sourceFd < 0) {
+            const int error = errno;
+            close(sourceDirectory);
+            close(destinationDirectory);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+
+        struct stat sourceMetadata{};
+        if (fstat(sourceFd, &sourceMetadata) != 0) {
+            const int error = errno;
+            close(sourceFd);
+            close(sourceDirectory);
+            close(destinationDirectory);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (!S_ISREG(sourceMetadata.st_mode) || sourceMetadata.st_size < 0 ||
+            static_cast<std::uint64_t>(sourceMetadata.st_size) > maximumCopySize) {
+            close(sourceFd);
+            close(sourceDirectory);
+            close(destinationDirectory);
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "copy source must be a regular file no larger than 16 MiB"));
+        }
+
+        const int destinationFd = openat(destinationDirectory, destinationLeaf.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        if (destinationFd < 0) {
+            const int error = errno;
+            close(sourceFd);
+            close(sourceDirectory);
+            close(destinationDirectory);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+
+        bool success = true;
+        int failure = 0;
+        char buffer[8192];
+        std::uint64_t total = 0;
+        while (success) {
+            const ssize_t count = read(sourceFd, buffer, sizeof(buffer));
+            if (count == 0) break;
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                failure = errno;
+                success = false;
+                break;
+            }
+            total += static_cast<std::uint64_t>(count);
+            if (total > maximumCopySize) {
+                failure = EFBIG;
+                success = false;
+                break;
+            }
+            ssize_t written = 0;
+            while (written < count) {
+                const ssize_t amount = write(destinationFd, buffer + written,
+                                             static_cast<std::size_t>(count - written));
+                if (amount < 0 && errno == EINTR) continue;
+                if (amount <= 0) {
+                    failure = amount == 0 ? EIO : errno;
+                    success = false;
+                    break;
+                }
+                written += amount;
+            }
+        }
+
+        if (success && fsync(destinationFd) != 0) {
+            failure = errno;
+            success = false;
+        }
+        if (close(destinationFd) != 0 && success) {
+            failure = errno;
+            success = false;
+        }
+        close(sourceFd);
+        close(sourceDirectory);
+        close(destinationDirectory);
+
+        if (!success) {
+            // The destination was created by this operation and is still
+            // addressed relative to the pinned directory, never by a path.
+            // Reopen the parent only if it remains resolvable without symlinks.
+            std::string cleanupLeaf;
+            const int cleanupDirectory = openParentDirectoryNoSymlinks(dst, cleanupLeaf);
+            if (cleanupDirectory >= 0) {
+                unlinkat(cleanupDirectory, cleanupLeaf.c_str(), 0);
+                close(cleanupDirectory);
+            }
+            return Result<void>(SmithError::fromErrno(failure ? failure : EIO));
+        }
+        return Result<void>(SmithError::Ok());
     }
 
     Result<void> moveFile(const std::string& src, const std::string& dst) {
