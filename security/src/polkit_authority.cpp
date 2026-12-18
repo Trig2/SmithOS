@@ -207,7 +207,7 @@ Result<std::string> PolkitAuthority::obtainAuthorization(const std::string& acti
             "failed to allocate polkit details"));
     }
     if (!message.empty()) {
-        polkit_details_insert(polkitDetails, "message", message.c_str());
+        polkit_details_insert(polkitDetails, "polkit.message", message.c_str());
     }
     if (!details.empty()) {
         polkit_details_insert(polkitDetails, "details", details.c_str());
