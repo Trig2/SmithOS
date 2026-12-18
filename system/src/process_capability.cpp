@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <pwd.h>
+#include <cerrno>
 
 namespace smithos::system {
 
@@ -205,6 +206,11 @@ Result<ProcessInfo> ProcessCapability::getProcessInfo(int pid) {
 }
 
 Result<int> ProcessCapability::startProcess(const std::string& command, const std::vector<std::string>& args) {
+    if (command.empty()) {
+        return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "process command must not be empty"));
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         return Result<int>(SmithError::fromErrno(errno));
@@ -223,6 +229,10 @@ Result<int> ProcessCapability::startProcess(const std::string& command, const st
 }
 
 Result<void> ProcessCapability::terminateProcess(int pid, int signal) {
+    if (pid <= 1 || signal <= 0 || signal >= NSIG) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "process termination requires pid > 1 and a valid signal"));
+    }
     if (kill(pid, signal) != 0) {
         return Result<void>(SmithError::fromErrno(errno));
     }
