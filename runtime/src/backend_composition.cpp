@@ -13,18 +13,30 @@ namespace smithos::runtime {
 
 std::vector<std::shared_ptr<smithos::core::Service>>
 BackendComposition::createDefaultServices() {
-    // SecurityRuntime is registered first for clarity; Backend additionally
-    // enforces startupOrder so dependency order does not rely on this sequence.
-    return {
-        std::make_shared<smithos::security::SecurityRuntime>(),
-        std::make_shared<smithos::managers::FilesystemManager>(),
-        std::make_shared<smithos::managers::ApplicationManager>(),
-        std::make_shared<smithos::managers::ProcessManager>(),
-        std::make_shared<smithos::managers::ServiceManager>(),
-        std::make_shared<smithos::managers::HardwareMonitor>(),
-        std::make_shared<smithos::managers::NetworkManager>(),
-        std::make_shared<smithos::managers::PowerManager>()
-    };
+    auto security = std::make_shared<smithos::security::SecurityRuntime>();
+    auto filesystem = std::make_shared<smithos::managers::FilesystemManager>();
+    auto applications = std::make_shared<smithos::managers::ApplicationManager>();
+    auto processes = std::make_shared<smithos::managers::ProcessManager>();
+    auto services = std::make_shared<smithos::managers::ServiceManager>();
+    auto hardware = std::make_shared<smithos::managers::HardwareMonitor>();
+    auto network = std::make_shared<smithos::managers::NetworkManager>();
+    auto power = std::make_shared<smithos::managers::PowerManager>();
+
+    // Every manager receives the same process-wide security runtime. The
+    // runtime is initialized first, and managers register trusted executors
+    // during their initialize() phase before the runtime starts.
+    for (const auto& manager : {
+             std::static_pointer_cast<smithos::managers::ManagerService>(filesystem),
+             std::static_pointer_cast<smithos::managers::ManagerService>(applications),
+             std::static_pointer_cast<smithos::managers::ManagerService>(processes),
+             std::static_pointer_cast<smithos::managers::ManagerService>(services),
+             std::static_pointer_cast<smithos::managers::ManagerService>(hardware),
+             std::static_pointer_cast<smithos::managers::ManagerService>(network),
+             std::static_pointer_cast<smithos::managers::ManagerService>(power)}) {
+        manager->setSecurityRuntime(security.get());
+    }
+
+    return {security, filesystem, applications, processes, services, hardware, network, power};
 }
 
 smithos::core::Result<void> BackendComposition::registerDefaultServices(
