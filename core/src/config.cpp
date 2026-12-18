@@ -10,7 +10,7 @@
 namespace smithos::core {
 
 const nlohmann::json* Config::findValue(const std::string& key) const {
-    if (key.empty() || !data_.is_object()) {
+    if (key.empty() || key.front() == '.' || key.back() == '.' || !data_.is_object()) {
         return nullptr;
     }
 
@@ -85,7 +85,7 @@ Result<void> Config::save(const std::string& path) {
 }
 
 Result<void> Config::set(const std::string& key, const nlohmann::json& value) {
-    if (key.empty() || !data_.is_object()) {
+    if (key.empty() || key.front() == '.' || key.back() == '.' || !data_.is_object()) {
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
             "configuration key must be a non-empty dotted path"));
     }
