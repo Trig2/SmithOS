@@ -25,7 +25,7 @@ Operations are classified by risk level:
 
 ## Permission Manager
 
-The `PermissionManager` evaluates operation policies and returns authorization decisions. It is not yet a universal enforcement boundary for manager APIs. Current capabilities include:
+The `PermissionManager` evaluates operation policies and returns authorization decisions. Manager D-Bus services now install a mandatory authorization callback: the D-Bus dispatcher resolves the caller UID and invokes the policy check before calling a manager method. Unknown method-to-policy mappings fail closed. Direct in-process calls to manager/capability APIs are not covered by this D-Bus boundary. Current capabilities include:
 
 - **Default policies** for all system tools (filesystem, process, application, service, hardware)
 - **User-specific permissions** via allow/deny lists
@@ -105,13 +105,13 @@ AuditLogger.logToolExecution() → Audit record
 
 The following are known limitations of the current implementation. The architecture principles above describe the intended design, not guarantees that are already enforced end-to-end.
 
-- `PermissionManager` is not injected into `ManagerService`, manager methods, or `SystemAgent` capabilities. Calling these APIs does not automatically authorize the operation.
-- D-Bus now exposes a context-aware handler API with the caller's unique bus name and daemon-resolved Unix UID/PID. Existing handlers do not automatically receive or enforce this context, and no operation policy is checked before invocation.
+- The D-Bus authorization middleware is wired to each `ManagerService` and checks the caller's daemon-resolved UID against `PermissionManager` before dispatch. Unknown methods and all decisions other than `Allow` are denied. Direct in-process manager and `SystemAgent` capability calls are not covered by this gateway.
+- D-Bus identity includes a daemon-resolved UID; PID resolution is best-effort. Existing context-aware handlers can still receive the full context when requested.
 - `RequireConfirmation` and `RequireElevation` are decision results only. There is no secure confirmation lifecycle that binds approval to the exact user, operation, arguments, expiry, and one-time execution.
 - `PolkitAuthority` is not yet wired into each privileged manager operation.
 - `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
 - Filesystem capabilities accept arbitrary paths and do not yet enforce per-user roots, sandbox boundaries, or protected-path policy.
-- Package install/remove and service/network mutation paths do not yet share a mandatory authorization gateway.
+- Package install/remove and service/network mutation calls are denied by the D-Bus gateway until a matching policy decision is `Allow`; no confirmation/elevation workflow is connected yet.
 - Audit records are stored in SQLite, but tamper-evidence, append-only enforcement, retention controls, and fail-closed behavior are not implemented.
 - `FilesystemManager::watchDirectory()` and `unwatchDirectory()` are placeholders and return `not implemented`.
 - Power suspend/hibernate/shutdown/reboot currently fail closed with a permission error; a complete polkit-backed execution path is not implemented.
@@ -124,11 +124,11 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 |-------|-----------|--------|
 | 1 | Error/Result types | ✅ Complete |
 | 1 | Structured logging | ✅ Complete |
-| 2 | Permission Manager | 🟡 Policy evaluation implemented; not wired as universal enforcement |
+| 2 | Permission Manager | 🟡 Enforced for manager D-Bus calls; direct capability calls and approval/elevation remain open |
 | 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
 | 2 | Polkit Authority | 🟡 Wrapper implemented; manager integration incomplete |
 | 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
-| 3 | Application Manager service | 🟡 Implemented; authorization integration incomplete |
-| 3 | Process Manager service | 🟡 Implemented; authorization integration incomplete |
-| 3 | Service Manager service | 🟡 Implemented; authorization integration incomplete |
+| 3 | Application Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
+| 3 | Process Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
+| 3 | Service Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
 | 4 | AI Engine integration | 🔄 Planned |
