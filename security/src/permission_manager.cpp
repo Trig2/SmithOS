@@ -279,6 +279,24 @@ PermissionDecision PermissionManager::evaluatePolicy(const PermissionPolicy& pol
 }
 
 Result<void> PermissionManager::addPolicy(const PermissionPolicy& policy) {
+    if (policy.toolName.empty() ||
+        static_cast<int>(policy.classification) < static_cast<int>(OperationClass::ReadOnly) ||
+        static_cast<int>(policy.classification) > static_cast<int>(OperationClass::Privileged) ||
+        static_cast<int>(policy.defaultDecision) < static_cast<int>(PermissionDecision::Allow) ||
+        static_cast<int>(policy.defaultDecision) > static_cast<int>(PermissionDecision::RequireElevation) ||
+        policy.rateLimitPerMinute < 0) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "policy contains an empty name or invalid classification, decision, or rate limit"));
+    }
+    const auto hasEmpty = [](const std::vector<std::string>& users) {
+        return std::any_of(users.begin(), users.end(),
+            [](const std::string& user) { return user.empty(); });
+    };
+    if (hasEmpty(policy.allowedUsers) || hasEmpty(policy.deniedUsers)) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "policy user allow/deny lists cannot contain empty identities"));
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     const auto baseline = builtInPolicies_.find(policy.toolName);
     if (baseline != builtInPolicies_.end() &&
