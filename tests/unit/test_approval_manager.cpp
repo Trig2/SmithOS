@@ -57,6 +57,53 @@ TEST(ApprovalManagerTest, RequiresExplicitApprovalBeforeConsume) {
     EXPECT_TRUE(h.manager.consume(id.value(), request).ok());
 }
 
+TEST(ApprovalManagerTest, ListsCompletePendingSummariesOnly) {
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
+
+    const auto pendingRequest = sampleRequest();
+    auto pendingId = h.manager.requestApproval(pendingRequest);
+    ASSERT_TRUE(pendingId.ok());
+
+    auto approvedId = h.manager.requestApproval(sampleRequest());
+    ASSERT_TRUE(approvedId.ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, approvedId.value(), true).ok());
+
+    auto deniedId = h.manager.requestApproval(sampleRequest());
+    ASSERT_TRUE(deniedId.ok());
+    ASSERT_TRUE(h.broker.decide(h.caller, deniedId.value(), false).ok());
+
+    auto listed = h.manager.listPending();
+    ASSERT_TRUE(listed.ok());
+    ASSERT_EQ(listed.value().size(), 1u);
+    EXPECT_EQ(listed.value().front().requestId, pendingId.value());
+    EXPECT_EQ(listed.value().front().requesterPrincipal, pendingRequest.requesterPrincipal);
+    EXPECT_EQ(listed.value().front().operation, pendingRequest.operation);
+    EXPECT_EQ(listed.value().front().arguments, pendingRequest.arguments);
+    EXPECT_GT(listed.value().front().expiresAt, std::chrono::system_clock::now());
+}
+
+TEST(ApprovalManagerTest, BoundsPendingListSize) {
+    ApprovalManager manager;
+    EXPECT_FALSE(manager.listPending(0).ok());
+    EXPECT_FALSE(manager.listPending(501).ok());
+    auto empty = manager.listPending(1);
+    ASSERT_TRUE(empty.ok());
+    EXPECT_TRUE(empty.value().empty());
+}
+
+TEST(ApprovalManagerTest, AppliesPendingListLimit) {
+    ApprovalManager manager;
+    auto first = manager.requestApproval(sampleRequest());
+    auto second = manager.requestApproval(sampleRequest());
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(second.ok());
+
+    auto listed = manager.listPending(1);
+    ASSERT_TRUE(listed.ok());
+    ASSERT_EQ(listed.value().size(), 1u);
+}
+
 TEST(ApprovalManagerTest, RejectsSelfApproval) {
     ApprovalHarness h;
     ASSERT_TRUE(h.auditReady);
