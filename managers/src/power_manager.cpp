@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 #include <cerrno>
 #include <cstdint>
 #include <limits>
@@ -234,7 +235,7 @@ public:
         // Keep a conservative fallback for systems without power-profiles-daemon.
         std::vector<std::string> profiles = {"performance", "balanced", "power-saver"};
         int pipefd[2];
-        if (pipe(pipefd) != 0) return Result<std::vector<std::string>>(std::move(profiles));
+        if (pipe2(pipefd, O_CLOEXEC) != 0) return Result<std::vector<std::string>>(std::move(profiles));
 
         const pid_t pid = fork();
         if (pid < 0) {
