@@ -1,7 +1,9 @@
 #include "smithos/ipc/session_broker_server.hpp"
 
+#include <array>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -12,13 +14,65 @@
 
 #include "smithos/ipc/session_broker_protocol.hpp"
 
-extern char** environ;
-
 namespace smithos::ipc::session_broker {
 namespace {
 using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
+
+// Only the broker's own, trusted desktop-session environment is forwarded.
+// The IPC protocol intentionally has no environment field.
+Result<std::vector<std::string>> buildSessionEnvironment() {
+    constexpr std::size_t kMaximumValueLength = 8192;
+    constexpr std::size_t kMaximumEnvironmentBytes = 32768;
+    constexpr std::array<const char*, 13> kAllowedVariables{
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "XAUTHORITY",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE"
+    };
+
+    std::vector<std::string> environment;
+    environment.reserve(kAllowedVariables.size() + 1);
+    std::size_t totalBytes = 0;
+
+    // A fixed PATH is provided for applications that invoke helper programs.
+    environment.emplace_back("PATH=/usr/local/bin:/usr/bin:/bin");
+    totalBytes = environment.back().size() + 1;
+
+    for (const char* name : kAllowedVariables) {
+        const char* value = std::getenv(name);
+        if (value == nullptr || value[0] == '\\0') continue;
+
+        const std::size_t valueLength = std::char_traits<char>::length(value);
+        if (valueLength > kMaximumValueLength)
+            return Result<std::vector<std::string>>(SmithError(
+                ErrorCategory::InvalidArgument, E2BIG,
+                "session broker environment variable exceeds its size limit"));
+
+        std::string entry(name);
+        entry.push_back('=');
+        entry.append(value, valueLength);
+        if (entry.size() + 1 > kMaximumEnvironmentBytes - totalBytes)
+            return Result<std::vector<std::string>>(SmithError(
+                ErrorCategory::InvalidArgument, E2BIG,
+                "session broker environment exceeds its total size limit"));
+
+        totalBytes += entry.size() + 1;
+        environment.push_back(std::move(entry));
+    }
+
+    return Result<std::vector<std::string>>(std::move(environment));
+}
 
 } // namespace
 
@@ -41,8 +95,17 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     auto request = decodeLaunchRequest(packet.value());
     if (!request.ok()) return Result<void>(request.error());
 
-    // argv[0] is the executable path. No shell, PATH lookup, or caller-provided
-    // environment is involved; posix_spawn receives the broker's session env.
+    auto sessionEnvironment = buildSessionEnvironment();
+    if (!sessionEnvironment.ok()) return Result<void>(sessionEnvironment.error());
+
+    std::vector<char*> environment;
+    environment.reserve(sessionEnvironment.value().size() + 1);
+    for (auto& entry : sessionEnvironment.value())
+        environment.push_back(entry.data());
+    environment.push_back(nullptr);
+
+    // argv[0] is the executable path. No shell, PATH lookup, or client-supplied
+    // arguments/environment are interpreted by a shell or inherited from IPC.
     std::vector<char*> argv;
     argv.reserve(request.value().arguments.size() + 2);
     argv.push_back(const_cast<char*>(request.value().executable.c_str()));
@@ -53,7 +116,7 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     pid_t child = -1;
     const int spawnError = posix_spawn(
         &child, request.value().executable.c_str(), nullptr, nullptr,
-        argv.data(), environ);
+        argv.data(), environment.data());
 
     LaunchResponse response;
     response.requestId = request.value().requestId;
@@ -126,8 +189,8 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
             continue;
         }
 
-        // A trusted peer that connects but never completes a packet must not
-        // pin the sequential broker loop indefinitely.
+        // A peer that connects but never completes a packet must not pin the
+        // sequential broker loop indefinitely.
         if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &kClientIoTimeout,
                        sizeof(kClientIoTimeout)) != 0 ||
             setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &kClientIoTimeout,
