@@ -172,18 +172,59 @@ public:
     }
 
     Result<std::vector<std::string>> getPowerProfiles() {
+        // Keep a conservative fallback for systems without power-profiles-daemon.
         std::vector<std::string> profiles = {"performance", "balanced", "power-saver"};
-        FILE* pipe = popen("powerprofilesctl list 2>/dev/null | grep -E '^\\s*\\*' | sed 's/.*\\*\\s*//' || true", "r");
-        if (pipe) {
-            profiles.clear();
-            char buffer[256];
-            while (fgets(buffer, sizeof(buffer), pipe)) {
-                std::string line = buffer;
-                if (!line.empty() && line.back() == '\n') line.pop_back();
-                if (!line.empty()) profiles.push_back(line);
-            }
-            pclose(pipe);
+        int pipefd[2];
+        if (pipe(pipefd) != 0) return Result<std::vector<std::string>>(std::move(profiles));
+
+        const pid_t pid = fork();
+        if (pid < 0) {
+            close(pipefd[0]);
+            close(pipefd[1]);
+            return Result<std::vector<std::string>>(std::move(profiles));
         }
+        if (pid == 0) {
+            close(pipefd[0]);
+            if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
+            close(pipefd[1]);
+            execlp("powerprofilesctl", "powerprofilesctl", "list",
+                   static_cast<char*>(nullptr));
+            _exit(127);
+        }
+
+        close(pipefd[1]);
+        std::string output;
+        char buffer[512];
+        ssize_t count;
+        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+            output.append(buffer, static_cast<size_t>(count));
+        }
+        close(pipefd[0]);
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+
+        if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            return Result<std::vector<std::string>>(std::move(profiles));
+        }
+
+        std::vector<std::string> detected;
+        std::stringstream lines(output);
+        std::string line;
+        while (std::getline(lines, line)) {
+            const auto marker = line.find('*');
+            if (marker == std::string::npos) continue;
+            line = line.substr(marker + 1);
+            const auto first = line.find_first_not_of(" \\t");
+            if (first == std::string::npos) continue;
+            line = line.substr(first);
+            const auto last = line.find_first_of(": \\t");
+            if (last != std::string::npos) line.resize(last);
+            if (!line.empty()) detected.push_back(line);
+        }
+        if (!detected.empty()) profiles = std::move(detected);
         return Result<std::vector<std::string>>(std::move(profiles));
     }
 
