@@ -25,6 +25,11 @@ public:
     ProcessManager& operator=(const ProcessManager&) = delete;
 
     Result<void> registerMethods() override;
+
+protected:
+    Result<void> registerSecurityOperations() override;
+
+public:
     Result<void> unregisterMethods() override;
 
     Result<std::vector<ProcessInfo>> listProcesses();
