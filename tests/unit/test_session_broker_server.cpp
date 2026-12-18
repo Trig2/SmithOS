@@ -1,0 +1,65 @@
+#include <gtest/gtest.h>
+
+#include <cerrno>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+#include "smithos/ipc/session_broker_protocol.hpp"
+#include "smithos/ipc/session_broker_server.hpp"
+
+using namespace smithos::ipc::session_broker;
+
+TEST(SessionBrokerServerTest, AuthenticatesPeerAndLaunchesAbsoluteExecutable) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must be tested as an unprivileged user";
+
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    Result<void> serverResult;
+    std::thread server([&] {
+        serverResult = handleLaunchConnection(sockets[1], getuid());
+        close(sockets[1]);
+    });
+
+    auto packet = encodeLaunchRequest({101, "/usr/bin/true", {}});
+    ASSERT_TRUE(packet.ok());
+    ASSERT_TRUE(sendPacket(sockets[0], packet.value()).ok());
+    auto responsePacket = receivePacket(sockets[0]);
+    ASSERT_TRUE(responsePacket.ok());
+    auto response = decodeLaunchResponse(responsePacket.value());
+    ASSERT_TRUE(response.ok());
+    EXPECT_EQ(response.value().requestId, 101u);
+    EXPECT_EQ(response.value().errorCode, 0);
+    EXPECT_GT(response.value().processId, 0);
+
+    server.join();
+    EXPECT_TRUE(serverResult.ok());
+    int status = 0;
+    EXPECT_EQ(waitpid(response.value().processId, &status, 0), response.value().processId);
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    close(sockets[0]);
+}
+
+TEST(SessionBrokerServerTest, RejectsUntrustedPeerBeforeReadingRequest) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must be tested as an unprivileged user";
+
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    auto result = handleLaunchConnection(sockets[1], static_cast<uid_t>(getuid() + 1));
+    EXPECT_FALSE(result.ok());
+    close(sockets[0]);
+    close(sockets[1]);
+}
+
+TEST(SessionBrokerServerTest, RefusesToRunWithRootEffectiveIdentity) {
+    if (geteuid() != 0) GTEST_SKIP() << "requires root effective identity";
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    auto result = handleLaunchConnection(sockets[1], getuid());
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
+    close(sockets[0]);
+    close(sockets[1]);
+}
