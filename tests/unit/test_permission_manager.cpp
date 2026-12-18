@@ -292,3 +292,16 @@ TEST(PermissionManagerTest, ProcessAndApplicationTerminationRequireElevation) {
         EXPECT_TRUE(policy.value().requireExplicitApproval);
     }
 }
+
+TEST(PermissionManagerTest, NetworkConfigurationChangesRequireElevationAndExplicitApproval) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+    for (const auto* operation : {"network.interface.up", "network.interface.down",
+                                  "network.static_ip", "network.dhcp", "network.dns"}) {
+        auto policy = pm.getPolicy(operation);
+        ASSERT_TRUE(policy.ok()) << operation;
+        EXPECT_EQ(policy.value().classification, OperationClass::Privileged);
+        EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
+        EXPECT_TRUE(policy.value().requireExplicitApproval);
+    }
+}
