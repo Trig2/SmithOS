@@ -31,6 +31,7 @@ find_package(DBus1 REQUIRED)
 find_package(GTest REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(POLKIT_GOBJECT_1 REQUIRED polkit-gobject-1)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/core/include
