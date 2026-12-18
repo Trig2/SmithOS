@@ -40,10 +40,10 @@ static std::string readFile(const std::string& path) {
 static bool parseByteCounter(const std::string& raw, uint64_t& value) {
     const char* begin = raw.data();
     const char* end = begin + raw.size();
-    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
-           *begin == '\\n' || *begin == '\\r')) ++begin;
-    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
-           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    while (begin != end && (*begin == ' ' || *begin == '\t' ||
+           *begin == '\n' || *begin == '\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\t' ||
+           end[-1] == '\n' || end[-1] == '\r')) --end;
     if (begin == end) return false;
     const auto parsed = std::from_chars(begin, end, value, 10);
     return parsed.ec == std::errc{} && parsed.ptr == end;
@@ -388,7 +388,7 @@ public:
             if (first != std::string::npos &&
                 resolverLine.compare(first, 10, "nameserver") == 0 &&
                 (first + 10 == resolverLine.size() ||
-                 resolverLine[first + 10] == ' ' || resolverLine[first + 10] == '\\t')) {
+                 resolverLine[first + 10] == ' ' || resolverLine[first + 10] == '\t')) {
                 continue;
             }
             contents += resolverLine + "\\n";
