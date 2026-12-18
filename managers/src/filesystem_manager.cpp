@@ -14,6 +14,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <cerrno>
+#include <linux/fs.h>
+#include <sys/syscall.h>
 
 namespace smithos::managers {
 
@@ -254,8 +256,10 @@ public:
 
             // Preserve source symlinks as links; never recursively follow them
             // into locations outside the requested source tree.
+            // Do not overwrite an existing destination. The previous
+            // overwrite_existing behavior could destroy data after approval
+            // if the destination changed between review and execution.
             fs::copy(src, dst, fs::copy_options::recursive |
-                               fs::copy_options::overwrite_existing |
                                fs::copy_options::copy_symlinks);
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
@@ -273,10 +277,16 @@ public:
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "source and destination paths must differ"));
         try {
-            // rename moves a final-component symlink itself; it does not follow
-            // its target. Parent-directory traversal remains subject to normal
-            // filesystem permissions and the explicit approval boundary.
-            fs::rename(src, dst);
+            // renameat2 with RENAME_NOREPLACE keeps the move atomic while
+            // refusing to silently replace a destination created after approval.
+#if defined(SYS_renameat2)
+            if (syscall(SYS_renameat2, AT_FDCWD, src.c_str(), AT_FDCWD,
+                        dst.c_str(), RENAME_NOREPLACE) != 0)
+                return Result<void>(SmithError::fromErrno(errno));
+#else
+            return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+                "atomic no-replace moves are unavailable on this platform"));
+#endif
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
             return Result<void>(SmithError::fromErrno(ex.code().value()));
