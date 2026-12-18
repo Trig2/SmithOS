@@ -115,3 +115,13 @@ TEST(NetworkManagerTest, DirectNetworkMutationsRequireApproval) {
     EXPECT_EQ(mgr.setDnsServers({"1.1.1.1"}).error().category(), smithos::core::ErrorCategory::Permission);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+TEST(NetworkManagerTest, RejectsInvalidInterfaceNamesForSysfsStatistics) {
+    setupTest();
+    NetworkManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto result = mgr.getConnectionInfo("../etc");
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
