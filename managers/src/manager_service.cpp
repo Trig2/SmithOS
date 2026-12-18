@@ -225,7 +225,8 @@ Result<void> ManagerService::start() {
                 return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
             }
 
-            const std::string requesterPrincipal = "unix-user:" + userId;
+            const std::string requesterPrincipal =
+                "dbus-sender:" + context.sender + "|unix-user:" + userId;
             auto approval = securityRuntime_->requestApproval(
                 requesterPrincipal, policyName, arguments);
             if (!approval.ok()) {
