@@ -252,7 +252,7 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "filesystem.delete expects a path and recursive flag"));
             }
-            return deleteFile(std::get<std::string>(args[0]), std::get<bool>(args[1]));
+            return executeApprovedMutation("filesystem.delete", [&] { return deleteFile(std::get<std::string>(args[0]), std::get<bool>(args[1])); });
         });
     if (!registered.ok()) return registered;
 
@@ -265,7 +265,7 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "filesystem.write expects a path and content"));
             }
-            return writeFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+            return executeApprovedMutation("filesystem.write", [&] { return writeFile(std::get<std::string>(args[0]), std::get<std::string>(args[1])); });
         });
     if (!registered.ok()) return registered;
 
@@ -278,7 +278,7 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "filesystem.copy expects source and destination paths"));
             }
-            return copyFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+            return executeApprovedMutation("filesystem.copy", [&] { return copyFile(std::get<std::string>(args[0]), std::get<std::string>(args[1])); });
         });
     if (!registered.ok()) return registered;
 
@@ -291,7 +291,7 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "filesystem.move expects source and destination paths"));
             }
-            return moveFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+            return executeApprovedMutation("filesystem.move", [&] { return moveFile(std::get<std::string>(args[0]), std::get<std::string>(args[1])); });
         });
     if (!registered.ok()) return registered;
 
@@ -302,7 +302,7 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "filesystem.mkdir expects a path"));
             }
-            return createDirectory(std::get<std::string>(args[0]));
+            return executeApprovedMutation("filesystem.mkdir", [&] { return createDirectory(std::get<std::string>(args[0])); });
         });
 }
 
@@ -396,18 +396,22 @@ Result<std::vector<FileInfo>> FilesystemManager::searchFiles(const std::string& 
 }
 
 Result<void> FilesystemManager::copyFile(const std::string& src, const std::string& dst) {
+    if (!isApprovedMutation("filesystem.copy")) return Result<void>(directMutationDenied("filesystem.copy"));
     return impl_->copyFile(src, dst);
 }
 
 Result<void> FilesystemManager::moveFile(const std::string& src, const std::string& dst) {
+    if (!isApprovedMutation("filesystem.move")) return Result<void>(directMutationDenied("filesystem.move"));
     return impl_->moveFile(src, dst);
 }
 
 Result<void> FilesystemManager::deleteFile(const std::string& path, bool recursive) {
+    if (!isApprovedMutation("filesystem.delete")) return Result<void>(directMutationDenied("filesystem.delete"));
     return impl_->deleteFile(path, recursive);
 }
 
 Result<void> FilesystemManager::createDirectory(const std::string& path) {
+    if (!isApprovedMutation("filesystem.mkdir")) return Result<void>(directMutationDenied("filesystem.mkdir"));
     return impl_->createDirectory(path);
 }
 
@@ -416,6 +420,7 @@ Result<std::string> FilesystemManager::readFile(const std::string& path) {
 }
 
 Result<void> FilesystemManager::writeFile(const std::string& path, const std::string& content) {
+    if (!isApprovedMutation("filesystem.write")) return Result<void>(directMutationDenied("filesystem.write"));
     return impl_->writeFile(path, content);
 }
 
