@@ -721,10 +721,20 @@ public:
         if (fsync(fd) != 0) {
             const int error = errno;
             close(fd);
+            close(parentFd);
             return Result<void>(SmithError::fromErrno(error));
         }
-        if (close(fd) != 0)
-            return Result<void>(SmithError::fromErrno(errno));
+        if (close(fd) != 0) {
+            const int error = errno;
+            close(parentFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (fsync(parentFd) != 0) {
+            const int error = errno;
+            close(parentFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        close(parentFd);
         return Result<void>(SmithError::Ok());
     }
 
