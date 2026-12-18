@@ -186,4 +186,65 @@ Result<void> requirePeerUid(int socketFd, uid_t expectedUid) {
     return Result<void>();
 }
 
+
+namespace {
+Result<void> requireSeqPacketSocket(int socketFd) {
+    if (socketFd < 0) return Result<void>(invalid("invalid socket descriptor"));
+    int type = 0;
+    socklen_t length = sizeof(type);
+    if (getsockopt(socketFd, SOL_SOCKET, SO_TYPE, &type, &length) != 0)
+        return Result<void>(ipcError("could not inspect socket type"));
+    if (length != sizeof(type) || type != SOCK_SEQPACKET)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+                                       "session broker requires SOCK_SEQPACKET"));
+    return Result<void>();
+}
+} // namespace
+
+Result<void> sendPacket(int socketFd, const std::vector<uint8_t>& packet) {
+    auto socketCheck = requireSeqPacketSocket(socketFd);
+    if (!socketCheck.ok()) return socketCheck;
+    if (packet.empty() || packet.size() > kMaximumPacketBytes)
+        return Result<void>(invalid("packet is empty or exceeds protocol limit"));
+
+    ssize_t sent;
+    do {
+        sent = send(socketFd, packet.data(), packet.size(), MSG_NOSIGNAL);
+    } while (sent < 0 && errno == EINTR);
+    if (sent < 0) return Result<void>(ipcError("session broker packet send failed"));
+    if (static_cast<std::size_t>(sent) != packet.size())
+        return Result<void>(SmithError(ErrorCategory::Ipc, EIO,
+                                       "session broker packet was not sent atomically"));
+    return Result<void>();
+}
+
+Result<std::vector<uint8_t>> receivePacket(int socketFd) {
+    auto socketCheck = requireSeqPacketSocket(socketFd);
+    if (!socketCheck.ok()) return socketCheck;
+
+    std::vector<uint8_t> packet(kMaximumPacketBytes);
+    struct iovec iov {};
+    iov.iov_base = packet.data();
+    iov.iov_len = packet.size();
+    struct msghdr message {};
+    message.msg_iov = &iov;
+    message.msg_iovlen = 1;
+
+    ssize_t received;
+    do {
+        received = recvmsg(socketFd, &message, MSG_TRUNC);
+    } while (received < 0 && errno == EINTR);
+    if (received < 0) return Result<std::vector<uint8_t>>(ipcError("session broker packet receive failed"));
+    if (received == 0)
+        return Result<std::vector<uint8_t>>(SmithError(ErrorCategory::Ipc, 0,
+                                                       "session broker peer closed or sent an empty packet"));
+    if ((message.msg_flags & MSG_TRUNC) != 0 ||
+        static_cast<std::size_t>(received) > kMaximumPacketBytes)
+        return Result<std::vector<uint8_t>>(SmithError(ErrorCategory::Ipc, EMSGSIZE,
+                                                       "truncated or oversized session broker packet"));
+
+    packet.resize(static_cast<std::size_t>(received));
+    return packet;
+}
+
 } // namespace smithos::ipc::session_broker
