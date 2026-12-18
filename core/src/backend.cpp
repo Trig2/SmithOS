@@ -143,15 +143,17 @@ Result<void> Backend::stop() {
         }
     }
 
-    SmithError firstError = SmithError::Ok();
+    SmithError firstError;
+    bool hasError = false;
     for (auto it = services.rbegin(); it != services.rend(); ++it) {
         const auto& service = *it;
         service->setState(ServiceState::Stopping);
         auto result = service->stop();
         if (!result.ok()) {
             service->setState(ServiceState::Failed);
-            if (firstError.category() == ErrorCategory::Unknown) {
+            if (!hasError) {
                 firstError = result.error();
+                hasError = true;
             }
             SMITHOS_WARN("core", "failed to stop service '" + service->id() +
                                 "': " + result.error().message());
@@ -166,36 +168,53 @@ Result<void> Backend::stop() {
     }
     SMITHOS_INFO("core", "smithos backend stopped");
 
-    if (firstError.category() != ErrorCategory::Unknown) {
-        return Result<void>(firstError);
-    }
-    return Result<void>(SmithError::Ok());
+    return hasError ? Result<void>(firstError) : Result<void>(SmithError::Ok());
 }
 
 Result<void> Backend::shutdown() {
-    // stop() owns the lifecycle lock while stopping services. It is safe to
-    // call it here because shutdown() does not hold that lock yet.
-    auto stopResult = stop();
-
     std::lock_guard<std::mutex> lifecycleLock(lifecycle_mutex_);
+
     std::vector<std::shared_ptr<Service>> services;
+    bool wasRunning = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!initialized_) {
-            return stopResult;
+        wasRunning = running_;
+        if (!initialized_ && !running_) {
+            return Result<void>(SmithError::Ok());
         }
         for (const auto& [id, service] : services_) {
             services.push_back(service);
         }
     }
 
-    SmithError firstError = stopResult.ok() ? SmithError::Ok() : stopResult.error();
+    SmithError firstError;
+    bool hasError = false;
+
+    if (wasRunning) {
+        for (auto it = services.rbegin(); it != services.rend(); ++it) {
+            (*it)->setState(ServiceState::Stopping);
+            auto result = (*it)->stop();
+            if (!result.ok()) {
+                (*it)->setState(ServiceState::Failed);
+                if (!hasError) {
+                    firstError = result.error();
+                    hasError = true;
+                }
+                SMITHOS_WARN("core", "failed to stop service '" + (*it)->id() +
+                                    "': " + result.error().message());
+            } else {
+                (*it)->setState(ServiceState::Stopped);
+            }
+        }
+    }
+
     for (auto it = services.rbegin(); it != services.rend(); ++it) {
         auto result = (*it)->shutdown();
         if (!result.ok()) {
             (*it)->setState(ServiceState::Failed);
-            if (firstError.category() == ErrorCategory::Unknown) {
+            if (!hasError) {
                 firstError = result.error();
+                hasError = true;
             }
             SMITHOS_WARN("core", "failed to shut down service '" + (*it)->id() +
                                 "': " + result.error().message());
@@ -210,10 +229,7 @@ Result<void> Backend::shutdown() {
         running_ = false;
     }
 
-    if (firstError.category() != ErrorCategory::Unknown) {
-        return Result<void>(firstError);
-    }
-    return Result<void>(SmithError::Ok());
+    return hasError ? Result<void>(firstError) : Result<void>(SmithError::Ok());
 }
 
 Result<void> Backend::registerService(std::shared_ptr<Service> service) {
