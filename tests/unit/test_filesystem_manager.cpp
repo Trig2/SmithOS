@@ -21,6 +21,7 @@ TEST(FilesystemManagerTest, CreateAndInitialize) {
 }
 
 TEST(FilesystemManagerTest, ListDirectory) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
@@ -40,6 +41,7 @@ TEST(FilesystemManagerTest, ListDirectory) {
 }
 
 TEST(FilesystemManagerTest, GetFileInfo) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
@@ -60,6 +62,7 @@ TEST(FilesystemManagerTest, GetFileInfo) {
 }
 
 TEST(FilesystemManagerTest, ReadWriteFile) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
@@ -81,6 +84,7 @@ TEST(FilesystemManagerTest, ReadWriteFile) {
 }
 
 TEST(FilesystemManagerTest, CopyMoveDelete) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
@@ -112,6 +116,7 @@ TEST(FilesystemManagerTest, CopyMoveDelete) {
 }
 
 TEST(FilesystemManagerTest, CreateDirectory) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
@@ -130,6 +135,7 @@ TEST(FilesystemManagerTest, CreateDirectory) {
 }
 
 TEST(FilesystemManagerTest, SearchFiles) {
+    setupTest();
     FilesystemManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
