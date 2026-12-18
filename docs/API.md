@@ -83,12 +83,21 @@ namespace smithos::ipc {
     using DBusValue = std::variant<std::string, bool, int32_t, uint32_t,
                                     int64_t, uint64_t, double,
                                     std::vector<std::string>>;
+    struct DBusCallContext {
+        std::string sender;       // D-Bus unique name
+        uint32_t userId;          // UID authenticated by the bus daemon
+        uint32_t processId;       // PID authenticated by the bus daemon, when available
+        bool hasUnixUser;
+        bool hasUnixProcess;
+    };
     struct DBusMethodInfo {
         std::string name;
         std::string inArgs;
         std::string outArgs;
         std::function<Result<std::vector<std::string>>(const std::vector<std::string>&)> handler;
         std::function<Result<std::vector<DBusValue>>(const std::vector<DBusValue>&)> typedHandler;
+        std::function<Result<std::vector<DBusValue>>(const DBusCallContext&,
+            const std::vector<DBusValue>&)> contextHandler;
     };
     struct DBusSignalInfo {
         std::string name;
