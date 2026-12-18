@@ -33,6 +33,7 @@ public:
     smithos::core::Result<void> stop() override;
     smithos::core::Result<void> shutdown() override;
     bool isHealthy() const override;
+    int startupOrder() const override { return -100; }
 
     smithos::core::Result<std::string> requestApproval(
         const std::string& trustedRequesterPrincipal,
