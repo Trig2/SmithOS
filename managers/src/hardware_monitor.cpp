@@ -276,7 +276,7 @@ Result<void> HardwareMonitor::registerMethods() {
              return Result<std::vector<std::string>>({res.value().cpuModel});
          }},
         {"GetNetworkInfo", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getNetworkInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
@@ -284,35 +284,35 @@ Result<void> HardwareMonitor::registerMethods() {
              return Result<std::vector<std::string>>(std::move(out));
          }},
         {"GetPowerInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getPowerInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value().batteryPercent) + "%"});
          }},
         {"GetSystemUptime", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getSystemUptime();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetTemperatureSensors", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              return getTemperatureSensors();
          }},
         {"GetCpuInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getCpuInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetMemoryInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getMemoryInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetDiskInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getDiskInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
