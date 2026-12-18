@@ -116,6 +116,24 @@ TEST(ApprovalManagerTest, RejectsSelfApproval) {
     EXPECT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
 }
 
+TEST(ApprovalManagerTest, RejectsSelfApprovalAcrossDbusAndPolicyKitIdentityFormats) {
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
+
+    auto request = sampleRequest();
+    request.requesterPrincipal = "dbus-sender::1.100|unix-user:1000";
+    auto id = h.manager.requestApproval(request);
+    ASSERT_TRUE(id.ok());
+
+    // PolicyKit authenticates the same Unix user using a UID-only principal.
+    h.authenticator.principal = "unix-user:1000";
+    EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
+
+    // The rejected attempt leaves the request pending for a different user.
+    h.authenticator.principal = "unix-user:1001";
+    EXPECT_TRUE(h.broker.decide(h.caller, id.value(), true).ok());
+}
+
 TEST(ApprovalManagerTest, RejectsModifiedArgumentsAndPreservesApproval) {
     ApprovalHarness h;
     ASSERT_TRUE(h.auditReady);
