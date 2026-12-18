@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <pwd.h>
+#include <limits.h>
 
 namespace smithos::managers {
 
@@ -209,6 +210,11 @@ public:
     }
 
     Result<int> startProcess(const std::string& command, const std::vector<std::string>& args) {
+        if (command.empty()) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "process command must not be empty"));
+        }
+
         pid_t pid = fork();
         if (pid < 0) {
             return Result<int>(SmithError::fromErrno(errno));
@@ -227,6 +233,10 @@ public:
     }
 
     Result<void> terminateProcess(int pid, int signal) {
+        if (pid <= 1 || signal <= 0 || signal >= NSIG) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "process termination requires pid > 1 and a valid signal"));
+        }
         if (kill(pid, signal) != 0) {
             return Result<void>(SmithError::fromErrno(errno));
         }
@@ -278,13 +288,33 @@ Result<void> ProcessManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().name});
          }},
-        {"StartProcess", "as", "i",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             std::string cmd = args[0];
-             std::vector<std::string> procArgs(args.begin() + 1, args.end());
-             auto res = startProcess(cmd, procArgs);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>({std::to_string(res.value())});
+        {"StartProcess", "as", "i", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 1 ||
+                 !std::holds_alternative<std::vector<std::string>>(args.front())) {
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0,
+                     "StartProcess expects one string-array argument"));
+             }
+
+             const auto& commandLine =
+                 std::get<std::vector<std::string>>(args.front());
+             if (commandLine.empty() || commandLine.front().empty()) {
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0,
+                     "StartProcess requires a non-empty executable"));
+             }
+
+             std::vector<std::string> processArgs(commandLine.begin() + 1,
+                                                  commandLine.end());
+             auto result = startProcess(commandLine.front(), processArgs);
+             if (!result.ok()) {
+                 return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
+             }
+             return Result<std::vector<smithos::ipc::DBusValue>>(
+                 std::vector<smithos::ipc::DBusValue>{
+                     static_cast<int32_t>(result.value())});
          }},
         {"TerminateProcess", "ii", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
