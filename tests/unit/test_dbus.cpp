@@ -1,13 +1,25 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <csignal>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <dbus/dbus.h>
 
 #include "smithos/ipc/dbus.hpp"
 
 using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusValue;
+using smithos::ipc::DbusConnection;
 
 TEST(DBusValueTest, RepresentsSupportedScalarAndArrayTypes) {
     std::vector<DBusValue> values{
@@ -52,4 +64,192 @@ TEST(DBusValueTest, TypedMethodHandlerReceivesTypedArguments) {
 
     auto invalid = method.typedHandler({DBusValue{std::string("65")}});
     EXPECT_FALSE(invalid.ok());
+}
+
+namespace {
+
+class PrivateSessionBus {
+public:
+    bool start() {
+        int output[2];
+        if (pipe(output) != 0) return false;
+
+        pid_ = fork();
+        if (pid_ < 0) {
+            close(output[0]);
+            close(output[1]);
+            return false;
+        }
+        if (pid_ == 0) {
+            close(output[0]);
+            dup2(output[1], STDOUT_FILENO);
+            close(output[1]);
+            execlp("dbus-daemon", "dbus-daemon", "--session", "--nofork",
+                   "--print-address=1", static_cast<char*>(nullptr));
+            _exit(127);
+        }
+
+        close(output[1]);
+        FILE* stream = fdopen(output[0], "r");
+        if (!stream) {
+            close(output[0]);
+            stop();
+            return false;
+        }
+
+        char* line = nullptr;
+        size_t capacity = 0;
+        const ssize_t length = getline(&line, &capacity, stream);
+        fclose(stream);
+        if (length <= 0) {
+            free(line);
+            stop();
+            return false;
+        }
+
+        std::string address(line, static_cast<size_t>(length));
+        free(line);
+        while (!address.empty() && (address.back() == '\n' || address.back() == '\r'))
+            address.pop_back();
+        if (address.empty() || setenv("DBUS_SESSION_BUS_ADDRESS", address.c_str(), 1) != 0) {
+            stop();
+            return false;
+        }
+        return true;
+    }
+
+    void stop() {
+        if (pid_ > 0) {
+            kill(pid_, SIGTERM);
+            int status = 0;
+            waitpid(pid_, &status, 0);
+            pid_ = -1;
+        }
+    }
+
+    ~PrivateSessionBus() { stop(); }
+
+private:
+    pid_t pid_ = -1;
+};
+
+} // namespace
+
+TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
+    ASSERT_TRUE(dbus_threads_init_default());
+
+    PrivateSessionBus bus;
+    ASSERT_TRUE(bus.start()) << "could not start a private dbus-daemon session bus";
+
+    DbusConnection server;
+    DbusConnection client;
+    ASSERT_TRUE(server.connect(false).ok());
+    ASSERT_TRUE(client.connect(false).ok());
+    ASSERT_TRUE(server.requestName("org.smithos.TestTransport").ok());
+
+    std::atomic<int> typedCalls{0};
+    std::vector<DBusMethodInfo> methods;
+
+    methods.push_back(DBusMethodInfo{
+        "EchoInt", "i", "i", {},
+        [&typedCalls](const std::vector<DBusValue>& args)
+            -> smithos::core::Result<std::vector<DBusValue>> {
+            ++typedCalls;
+            if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0]))
+                return smithos::core::Result<std::vector<DBusValue>>(
+                    smithos::core::SmithError(smithos::core::ErrorCategory::InvalidArgument,
+                                               0, "expected int32"));
+            return smithos::core::Result<std::vector<DBusValue>>(
+                std::vector<DBusValue>{std::get<int32_t>(args[0])});
+        }});
+
+    methods.push_back(DBusMethodInfo{
+        "EchoArray", "as", "as", {},
+        [](const std::vector<DBusValue>& args)
+            -> smithos::core::Result<std::vector<DBusValue>> {
+            if (args.size() != 1 ||
+                !std::holds_alternative<std::vector<std::string>>(args[0]))
+                return smithos::core::Result<std::vector<DBusValue>>(
+                    smithos::core::SmithError(smithos::core::ErrorCategory::InvalidArgument,
+                                               0, "expected string array"));
+            return smithos::core::Result<std::vector<DBusValue>>(
+                std::vector<DBusValue>{std::get<std::vector<std::string>>(args[0])});
+        }});
+
+    methods.push_back(DBusMethodInfo{
+        "LegacyEcho", "s", "s",
+        [](const std::vector<std::string>& args)
+            -> smithos::core::Result<std::vector<std::string>> {
+            if (args.size() != 1)
+                return smithos::core::Result<std::vector<std::string>>(
+                    smithos::core::SmithError(smithos::core::ErrorCategory::InvalidArgument,
+                                               0, "expected one string"));
+            return smithos::core::Result<std::vector<std::string>>(
+                std::vector<std::string>{args[0]});
+        }, {}});
+
+    methods.push_back(DBusMethodInfo{
+        "Fail", "", "",
+        [](const std::vector<std::string>&)
+            -> smithos::core::Result<std::vector<std::string>> {
+            return smithos::core::Result<std::vector<std::string>>(
+                smithos::core::SmithError(smithos::core::ErrorCategory::InvalidArgument,
+                                           0, "deliberate handler failure"));
+        }, {}});
+
+    ASSERT_TRUE(server.registerObject("/org/smithos/Test", "org.smithos.Test",
+                                      methods, {}).ok());
+
+    std::atomic<bool> dispatch{true};
+    std::thread dispatcher([&] {
+        while (dispatch.load())
+            server.processEvents(20);
+    });
+
+    const std::string destination = "org.smithos.TestTransport";
+    const std::string path = "/org/smithos/Test";
+    const std::string interface = "org.smithos.Test";
+
+    std::vector<DBusValue> typedReply;
+    auto intResult = client.callMethod(destination, path, interface, "EchoInt",
+                                       std::vector<DBusValue>{int32_t{123}}, typedReply);
+    EXPECT_TRUE(intResult.ok());
+    ASSERT_EQ(typedReply.size(), 1u);
+    EXPECT_EQ(std::get<int32_t>(typedReply[0]), 123);
+
+    typedReply.clear();
+    const std::vector<std::string> expectedArray{"alpha", "beta"};
+    auto arrayResult = client.callMethod(
+        destination, path, interface, "EchoArray",
+        std::vector<DBusValue>{expectedArray}, typedReply);
+    EXPECT_TRUE(arrayResult.ok());
+    ASSERT_EQ(typedReply.size(), 1u);
+    EXPECT_EQ(std::get<std::vector<std::string>>(typedReply[0]), expectedArray);
+
+    std::vector<std::string> legacyReply;
+    auto legacyResult = client.callMethod(destination, path, interface, "LegacyEcho",
+                                          std::vector<std::string>{"legacy-value"},
+                                          legacyReply);
+    EXPECT_TRUE(legacyResult.ok());
+    EXPECT_EQ(legacyReply, (std::vector<std::string>{"legacy-value"}));
+
+    const int callsBeforeInvalidSignature = typedCalls.load();
+    typedReply.clear();
+    auto invalidSignature = client.callMethod(
+        destination, path, interface, "EchoInt",
+        std::vector<DBusValue>{std::string("not-an-integer")}, typedReply);
+    EXPECT_FALSE(invalidSignature.ok());
+    EXPECT_EQ(typedCalls.load(), callsBeforeInvalidSignature);
+
+    typedReply.clear();
+    auto handlerError = client.callMethod(destination, path, interface, "Fail",
+                                         std::vector<DBusValue>{}, typedReply);
+    EXPECT_FALSE(handlerError.ok());
+    EXPECT_NE(handlerError.error().message().find("deliberate handler failure"),
+              std::string::npos);
+
+    dispatch.store(false);
+    dispatcher.join();
+    client.disconnect();
+    server.disconnect();
 }
