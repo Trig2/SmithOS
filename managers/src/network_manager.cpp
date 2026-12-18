@@ -258,13 +258,13 @@ Result<void> NetworkManager::registerSecurityOperations() {
     };
 
     auto registered = registerStringOperation("network.interface.up",
-        [this](const std::string& name) { return setInterfaceUp(name); });
+        [this](const std::string& name) { return executeApprovedMutation("network.interface.up", [&] { return setInterfaceUp(name); }); });
     if (!registered.ok()) return registered;
     registered = registerStringOperation("network.interface.down",
-        [this](const std::string& name) { return setInterfaceDown(name); });
+        [this](const std::string& name) { return executeApprovedMutation("network.interface.down", [&] { return setInterfaceDown(name); }); });
     if (!registered.ok()) return registered;
     registered = registerStringOperation("network.dhcp",
-        [this](const std::string& name) { return setDHCP(name); });
+        [this](const std::string& name) { return executeApprovedMutation("network.dhcp", [&] { return setDHCP(name); }); });
     if (!registered.ok()) return registered;
 
     registered = securityRuntime()->registerApprovedOperation(
@@ -278,9 +278,7 @@ Result<void> NetworkManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "network.static_ip expects interface, address, netmask and gateway"));
             }
-            return setStaticIP(std::get<std::string>(args[0]),
-                std::get<std::string>(args[1]), std::get<std::string>(args[2]),
-                std::get<std::string>(args[3]));
+            return executeApprovedMutation("network.static_ip", [&] { return setStaticIP(std::get<std::string>(args[0]), std::get<std::string>(args[1]), std::get<std::string>(args[2]), std::get<std::string>(args[3])); });
         });
     if (!registered.ok()) return registered;
 
@@ -292,7 +290,7 @@ Result<void> NetworkManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "network.dns expects one string-array argument"));
             }
-            return setDnsServers(std::get<std::vector<std::string>>(args[0]));
+            return executeApprovedMutation("network.dns", [&] { return setDnsServers(std::get<std::vector<std::string>>(args[0])); });
         });
 }
 
@@ -376,18 +374,22 @@ Result<std::string> NetworkManager::getInterfaceInfo(const std::string& interfac
 }
 
 Result<void> NetworkManager::setInterfaceUp(const std::string& interface) {
+    if (!isApprovedMutation("network.interface.up")) return Result<void>(directMutationDenied("network.interface.up"));
     return impl_->setInterfaceUp(interface);
 }
 
 Result<void> NetworkManager::setInterfaceDown(const std::string& interface) {
+    if (!isApprovedMutation("network.interface.down")) return Result<void>(directMutationDenied("network.interface.down"));
     return impl_->setInterfaceDown(interface);
 }
 
 Result<void> NetworkManager::setStaticIP(const std::string& interface, const std::string& ip, const std::string& netmask, const std::string& gateway) {
+    if (!isApprovedMutation("network.static_ip")) return Result<void>(directMutationDenied("network.static_ip"));
     return impl_->setStaticIP(interface, ip, netmask, gateway);
 }
 
 Result<void> NetworkManager::setDHCP(const std::string& interface) {
+    if (!isApprovedMutation("network.dhcp")) return Result<void>(directMutationDenied("network.dhcp"));
     return impl_->setDHCP(interface);
 }
 
@@ -396,6 +398,7 @@ Result<std::string> NetworkManager::getDnsServers() {
 }
 
 Result<void> NetworkManager::setDnsServers(const std::vector<std::string>& dnsServers) {
+    if (!isApprovedMutation("network.dns")) return Result<void>(directMutationDenied("network.dns"));
     return impl_->setDnsServers(dnsServers);
 }
 
