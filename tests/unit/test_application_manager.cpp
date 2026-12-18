@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/application_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -83,4 +84,22 @@ TEST(ApplicationManagerTest, LaunchInvalidApplication) {
     EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ApplicationManagerTest, RegistersApprovalExecutorsForLaunchAndTermination) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    ApplicationManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+
+    EXPECT_FALSE(security.registerApprovedOperation("application.launch", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.terminate", duplicateExecutor).ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
