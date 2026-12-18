@@ -44,6 +44,13 @@ public:
         const std::vector<smithos::ipc::DBusValue>& exactArguments,
         const std::string& auditUserId);
 
+    // Executes the immutable operation and arguments stored with the request.
+    // The caller supplies only the request ID; it cannot substitute arguments.
+    smithos::core::Result<void> executeStored(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
+        const std::string& auditUserId);
+
 private:
     struct PendingExecution {
         ApprovalRequest request;
