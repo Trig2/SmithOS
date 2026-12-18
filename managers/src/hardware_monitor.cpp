@@ -77,11 +77,22 @@ static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntrie
 }
 
 static std::string readFile(const std::string& path) {
-    std::ifstream file(path);
+    // procfs and sysfs expose kernel-generated data. Bound every read so an
+    // unexpected or substituted source cannot cause unbounded memory growth.
+    constexpr std::size_t kMaximumReadBytes = 1024 * 1024;
+    std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+
+    std::string content(kMaximumReadBytes + 1, '\\0');
+    file.read(content.data(), static_cast<std::streamsize>(content.size()));
+    const std::streamsize bytesRead = file.gcount();
+    if (file.bad() || bytesRead < 0 ||
+        static_cast<std::size_t>(bytesRead) > kMaximumReadBytes) {
+        return "";
+    }
+
+    content.resize(static_cast<std::size_t>(bytesRead));
+    return content;
 }
 
 static std::vector<std::string> split(const std::string& s, char delim) {
