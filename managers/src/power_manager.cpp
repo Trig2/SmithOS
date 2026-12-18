@@ -40,11 +40,31 @@ static bool parseSysfsInteger(const std::string& raw, Integer& value) {
 }
 
 static std::string readFile(const std::string& path) {
-    std::ifstream file(path);
+    constexpr std::size_t maximumSysfsRead = 64 * 1024;
+    std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+    std::string content(maximumSysfsRead + 1, '\\0');
+    file.read(content.data(), static_cast<std::streamsize>(content.size()));
+    const std::streamsize bytesRead = file.gcount();
+    if (file.bad() || bytesRead < 0 ||
+        static_cast<std::size_t>(bytesRead) > maximumSysfsRead) return "";
+    content.resize(static_cast<std::size_t>(bytesRead));
+    return content;
+}
+
+static std::vector<std::filesystem::directory_entry> listSysfsEntries(
+    const std::filesystem::path& path) {
+    std::vector<std::filesystem::directory_entry> entries;
+    std::error_code error;
+    std::filesystem::directory_iterator it(path, error);
+    const std::filesystem::directory_iterator end;
+    if (error) return {};
+    while (it != end) {
+        entries.push_back(*it);
+        it.increment(error);
+        if (error) return {};
+    }
+    return entries;
 }
 
 class PowerManager::PowerCapabilityImpl {
@@ -59,7 +79,7 @@ public:
 
     BatteryInfo getBattery() {
         BatteryInfo info;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply")) {
+        for (const auto& entry : listSysfsEntries("/sys/class/power_supply")) {
             std::string name = entry.path().filename().string();
             std::string type = readFile(entry.path() / "type");
             if (!type.empty() && type.back() == '\n') type.pop_back();
@@ -174,7 +194,7 @@ public:
         if (percent < 0 || percent > 100) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0, "brightness must be 0-100"));
         }
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/backlight")) {
+        for (const auto& entry : listSysfsEntries("/sys/class/backlight")) {
             std::string maxStr = readFile(entry.path() / "max_brightness");
             if (!maxStr.empty()) {
                 int maxBrightness = 0;
