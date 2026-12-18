@@ -34,6 +34,11 @@ struct DBusCallContext {
     uint32_t processId = 0;
     bool hasUnixUser = false;
     bool hasUnixProcess = false;
+
+    // Returns a stable approval principal only when all identity fields were
+    // supplied by the bus daemon. The UID remains the final component so
+    // same-user approval checks can compare D-Bus and PolicyKit identities.
+    Result<std::string> verifiedPrincipal() const;
 };
 
 struct DBusMethodInfo {
