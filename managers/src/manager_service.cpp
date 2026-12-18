@@ -26,6 +26,9 @@ static std::string permissionToolFor(const std::string& service, const std::stri
     };
     std::string domain = service;
     if (domain == "hardware-monitor" || domain == "hardware_monitor") domain = "hardware";
+    if (domain == "processes") domain = "process";
+    if (domain == "applications") domain = "application";
+    if (domain == "services") domain = "service";
     if (domain == "filesystem" || domain == "process" || domain == "application" ||
         domain == "service" || domain == "hardware" || domain == "network" || domain == "power") {
         if (domain == "filesystem") {
@@ -48,8 +51,8 @@ static std::string permissionToolFor(const std::string& service, const std::stri
             if (starts("List")) return "application.list";
             if (starts("Get")) return "application.info";
             if (method == "LaunchApplication") return "application.launch";
-            if (method == "InstallApplication") return "application.install";
-            if (method == "RemoveApplication") return "application.remove";
+            if (method == "InstallPackage") return "application.install";
+            if (method == "RemovePackage") return "application.remove";
         } else if (domain == "service") {
             if (starts("List")) return "service.list";
             if (method == "GetServiceLogs") return "service.logs";
