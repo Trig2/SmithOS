@@ -166,3 +166,27 @@ TEST(PermissionManagerTest, EnforcesPerUserAuthorizationRateLimit) {
     EXPECT_EQ(third.value().decision, PermissionDecision::Deny);
     EXPECT_EQ(third.value().reason, "authorization rate limit exceeded");
 }
+
+TEST(PermissionManagerTest, ExplicitApprovalCannotBeOverriddenByAllowDecision) {
+    PermissionManager pm;
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(pm.initialize(config).ok());
+
+    PermissionPolicy policy;
+    policy.toolName = "test.explicit_approval";
+    policy.classification = OperationClass::Destructive;
+    policy.defaultDecision = PermissionDecision::Allow;
+    policy.requireExplicitApproval = true;
+    ASSERT_TRUE(pm.addPolicy(policy).ok());
+
+    AuthorizationRequest request;
+    request.requestId = "explicit-approval";
+    request.toolName = policy.toolName;
+    request.userId = "test-user";
+    request.operation = "delete";
+
+    auto result = pm.authorize(request);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().decision, PermissionDecision::RequireConfirmation);
+    EXPECT_TRUE(result.value().requiresConfirmation);
+}
