@@ -266,3 +266,16 @@ TEST(PermissionManagerTest, RejectsInvalidRuntimePolicyValues) {
     emptyIdentity.allowedUsers = {""};
     EXPECT_FALSE(pm.addPolicy(emptyIdentity).ok());
 }
+
+
+TEST(PermissionManagerTest, PowerStateChangesRequireElevationAndExplicitApproval) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+    for (const auto* operation : {"power.suspend", "power.hibernate", "power.shutdown", "power.reboot"}) {
+        auto policy = pm.getPolicy(operation);
+        ASSERT_TRUE(policy.ok()) << operation;
+        EXPECT_EQ(policy.value().classification, OperationClass::Privileged);
+        EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
+        EXPECT_TRUE(policy.value().requireExplicitApproval);
+    }
+}
