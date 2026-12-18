@@ -259,43 +259,49 @@ public:
                 "failed to enumerate /proc: " + iterationError.message()));
         }
 
-        for (; entry != end; entry.increment(iterationError)) {
+        while (entry != end) {
+            std::error_code typeError;
+            if (entry->is_directory(typeError) && !typeError) {
+                const std::string name = entry->path().filename().string();
+                int pid = 0;
+                if (!name.empty()) {
+                    const auto parsed = std::from_chars(
+                        name.data(), name.data() + name.size(), pid, 10);
+                    if (parsed.ec == std::errc{} &&
+                        parsed.ptr == name.data() + name.size() && pid > 0) {
+                        try {
+                            ProcessInfo info;
+                            info.pid = pid;
+                            info.name = getProcessName(pid);
+                            info.user = getProcessUser(pid);
+                            info.cpuPercent = getCpuPercent(pid);
+                            info.memoryBytes = getMemoryBytes(pid);
+                            info.state = getProcessState(pid);
+                            info.startTime = getStartTime(pid);
+                            info.cmdline = getCmdline(pid);
+                            result.push_back(std::move(info));
+                        } catch (const std::exception&) {
+                            // Processes can exit or become inaccessible during /proc scans.
+                        }
+                    }
+                }
+            }
+
+            entry.increment(iterationError);
             if (iterationError) {
                 return Result<std::vector<ProcessInfo>>(SmithError(
                     ErrorCategory::Io, iterationError.value(),
                     "failed while enumerating /proc: " + iterationError.message()));
-            }
-            std::error_code typeError;
-            if (!entry->is_directory(typeError) || typeError) continue;
-
-            const std::string name = entry->path().filename().string();
-            int pid = 0;
-            if (name.empty()) continue;
-            const auto parsed = std::from_chars(
-                name.data(), name.data() + name.size(), pid, 10);
-            if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() ||
-                pid <= 0) continue;
-
-            try {
-                ProcessInfo info;
-                info.pid = pid;
-                info.name = getProcessName(pid);
-                info.user = getProcessUser(pid);
-                info.cpuPercent = getCpuPercent(pid);
-                info.memoryBytes = getMemoryBytes(pid);
-                info.state = getProcessState(pid);
-                info.startTime = getStartTime(pid);
-                info.cmdline = getCmdline(pid);
-                result.push_back(std::move(info));
-            } catch (const std::exception&) {
-                // Processes can exit or become inaccessible during /proc scans.
-                continue;
             }
         }
         return Result<std::vector<ProcessInfo>>(std::move(result));
     }
 
     Result<ProcessInfo> getProcessInfo(int pid) {
+        if (pid <= 0) {
+            return Result<ProcessInfo>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "process PID must be positive"));
+        }
         std::string path = "/proc/" + std::to_string(pid);
         if (!fs::exists(path)) {
             return Result<ProcessInfo>(SmithError(ErrorCategory::NotFound, 0,
@@ -326,9 +332,18 @@ public:
             return Result<int>(SmithError(ErrorCategory::Permission, 0,
                 "process launch is disabled in the privileged daemon until a verified user-session launcher is available"));
         }
-        if (command.empty()) {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "process command must not be empty"));
+        if (command.empty() || command.size() > 4096 || args.size() > 128) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "process command or argument count exceeds its allowed bounds"));
+        }
+        std::size_t totalArgumentBytes = command.size();
+        for (const auto& argument : args) {
+            if (argument.size() > 4096 ||
+                totalArgumentBytes > 64 * 1024 - argument.size()) {
+                return Result<int>(SmithError(ErrorCategory::InvalidArgument, E2BIG,
+                    "process argument data exceeds the 64 KiB limit"));
+            }
+            totalArgumentBytes += argument.size();
         }
 
         // Construct argv before fork. The system daemon is multithreaded,
