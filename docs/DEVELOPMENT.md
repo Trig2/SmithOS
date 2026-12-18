@@ -8,6 +8,16 @@ cmake -S . -B build
 cmake --build build -j$(nproc)
 ```
 
+## Running the Backend Daemon
+
+The backend daemon starts the default security and manager services, then waits for `SIGINT` or `SIGTERM` before shutting them down in reverse dependency order.
+
+```bash
+./build/bin/smithos-daemon
+```
+
+Stop it with `Ctrl+C` or send `SIGTERM` from another terminal. The current target runs in the foreground; service installation and systemd packaging are separate deployment work.
+
 ## Running Tests
 
 ```bash
