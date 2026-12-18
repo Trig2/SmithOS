@@ -150,6 +150,10 @@ TEST(PowerManagerTest, RegistersApprovalExecutorsForMutations) {
     };
     EXPECT_FALSE(security.registerApprovedOperation("power.brightness", duplicateExecutor).ok());
     EXPECT_FALSE(security.registerApprovedOperation("power.profile", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.suspend", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.hibernate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.shutdown", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.reboot", duplicateExecutor).ok());
     ASSERT_TRUE(mgr.shutdown().ok());
 }
 
