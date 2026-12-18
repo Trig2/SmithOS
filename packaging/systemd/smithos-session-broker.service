@@ -10,7 +10,9 @@ Type=simple
 ExecStart=/usr/lib/smithos/smithos-session-broker
 Restart=on-failure
 RestartSec=2
-UMask=0077
+# The broker launches desktop applications; stopping/restarting it must not
+# terminate those applications with the service control group.
+KillMode=process
 TimeoutStopSec=8
 
 [Install]
