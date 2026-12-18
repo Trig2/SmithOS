@@ -274,17 +274,22 @@ public:
                 "process command must not be empty"));
         }
 
+        // Construct argv before fork. The system daemon is multithreaded,
+        // and heap allocation in the post-fork child can deadlock on allocator
+        // locks owned by threads that were not copied into the child.
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(command.c_str()));
+        for (const auto& arg : args) {
+            argv.push_back(const_cast<char*>(arg.c_str()));
+        }
+        argv.push_back(nullptr);
+
         pid_t pid = fork();
         if (pid < 0) {
             return Result<int>(SmithError::fromErrno(errno));
         }
         if (pid == 0) {
-            std::vector<char*> argv;
-            argv.push_back(const_cast<char*>(command.c_str()));
-            for (const auto& arg : args) {
-                argv.push_back(const_cast<char*>(arg.c_str()));
-            }
-            argv.push_back(nullptr);
             execvp(command.c_str(), argv.data());
             _exit(127);
         }
