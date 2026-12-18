@@ -125,7 +125,7 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 | 1 | Error/Result types | ✅ Complete |
 | 1 | Structured logging | ✅ Complete |
 | 2 | Permission Manager | 🟡 Enforced for manager D-Bus calls; direct capability calls and approval/elevation remain open |
-| 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
+| 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |\n| 2 | One-time approval primitive | 🟡 In-memory binding, expiry, single-use and self-approval checks implemented; trusted UI/IPC, audit and manager integration pending |
 | 2 | Polkit Authority | 🟡 Wrapper implemented; manager integration incomplete |
 | 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
 | 3 | Application Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
