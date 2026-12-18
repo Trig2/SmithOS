@@ -6,6 +6,7 @@
 #include "smithos/core/service.hpp"
 #include "smithos/core/error.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/permission_manager.hpp"
 
 namespace smithos::managers {
 
@@ -48,6 +49,7 @@ private:
     std::string dbusInterface_;
     std::string dbusPath_;
     DbusConnection dbus_;
+    smithos::security::PermissionManager permissionManager_;
     bool useSystemBus_ = true;
 };
 
