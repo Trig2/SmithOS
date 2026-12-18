@@ -4,6 +4,7 @@ add_executable(smithos_tests
     unit/test_logging.cpp
     unit/test_config.cpp
     unit/test_database.cpp
+    unit/test_dbus.cpp
     unit/test_permission_manager.cpp
     unit/test_audit_logger.cpp
     unit/test_system_agent.cpp
