@@ -136,3 +136,18 @@ TEST(ProcessManagerTest, KillProcess) {
 
     ASSERT_TRUE(mgr.stop().ok());
 }
+
+TEST(ProcessManagerTest, RejectsInvalidProcessLaunchAndTerminationArguments) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    auto emptyCommand = mgr.startProcess("", {});
+    EXPECT_FALSE(emptyCommand.ok());
+
+    auto initProcessTermination = mgr.terminateProcess(1, SIGTERM);
+    EXPECT_FALSE(initProcessTermination.ok());
+
+    auto invalidSignal = mgr.terminateProcess(12345, 0);
+    EXPECT_FALSE(invalidSignal.ok());
+}
