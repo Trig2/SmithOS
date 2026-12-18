@@ -314,6 +314,15 @@ Result<void> DbusConnection::registerObject(const std::string& path,
 
     DBusConnection* conn = static_cast<DBusConnection*>(connection_.get());
 
+    for (const auto& method : methods) {
+        if (!dbus_signature_validate(method.inArgs.c_str(), nullptr) ||
+            !dbus_signature_validate(method.outArgs.c_str(), nullptr) ||
+            (!method.handler && !method.typedHandler)) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid D-Bus method signature or missing handler: " + method.name));
+        }
+    }
+
     std::lock_guard<std::mutex> lock(registryMutex_);
     if (objectRegistry_.find(path) != objectRegistry_.end()) {
         return Result<void>(SmithError(ErrorCategory::Ipc, 0,
@@ -437,11 +446,14 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
     dbus_message_iter_init(replyMsg, &replyIter);
     int type;
     while ((type = dbus_message_iter_get_arg_type(&replyIter)) != DBUS_TYPE_INVALID) {
-        if (type == DBUS_TYPE_STRING) {
-            const char* str;
-            dbus_message_iter_get_basic(&replyIter, &str);
-            reply.push_back(str ? str : "");
+        if (type != DBUS_TYPE_STRING) {
+            dbus_message_unref(replyMsg);
+            return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+                "legacy D-Bus callMethod cannot decode non-string reply; use the typed overload"));
         }
+        const char* str = nullptr;
+        dbus_message_iter_get_basic(&replyIter, &str);
+        reply.push_back(str ? str : "");
         dbus_message_iter_next(&replyIter);
     }
 
