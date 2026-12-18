@@ -1,6 +1,7 @@
 add_library(smithos_security STATIC
     src/permission_manager.cpp
     src/audit_logger.cpp
+    src/approval_manager.cpp
     src/polkit_authority.cpp
 )
 
