@@ -694,7 +694,10 @@ public:
         int temporaryFd = -1;
         for (int attempt = 0; attempt < 8; ++attempt) {
             std::uint64_t randomValue = 0;
-            const ssize_t randomBytes = getrandom(&randomValue, sizeof(randomValue), 0);
+            ssize_t randomBytes;
+            do {
+                randomBytes = getrandom(&randomValue, sizeof(randomValue), 0);
+            } while (randomBytes < 0 && errno == EINTR);
             if (randomBytes != static_cast<ssize_t>(sizeof(randomValue))) {
                 const int error = randomBytes < 0 ? errno : EIO;
                 close(parentFd);
