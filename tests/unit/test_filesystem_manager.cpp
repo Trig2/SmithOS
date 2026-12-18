@@ -407,3 +407,25 @@ TEST(FilesystemManagerTest, OversizedAtomicWriteLeavesExistingFileUntouched) {
     fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(FilesystemManagerTest, ReadFileRejectsNamedPipesWithoutBlocking) {
+    setupTest();
+    FilesystemManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_fifo_read_" + std::to_string(getpid()));
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path fifo = directory / "input.pipe";
+    ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
+
+    auto result = mgr.readFile(fifo.string());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
