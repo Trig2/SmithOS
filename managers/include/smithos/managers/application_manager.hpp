@@ -25,6 +25,11 @@ public:
     ApplicationManager& operator=(const ApplicationManager&) = delete;
 
     Result<void> registerMethods() override;
+
+protected:
+    Result<void> registerSecurityOperations() override;
+
+public:
     Result<void> unregisterMethods() override;
 
     Result<std::vector<ApplicationInfo>> listApplications();
