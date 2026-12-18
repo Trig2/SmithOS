@@ -1,0 +1,83 @@
+# Verified User-Session Launch Broker
+
+## Status
+
+Design contract for the Phase 3 user-session launch boundary. This document does not claim that the broker is implemented. Until the broker is implemented, installed, and integration-tested, the privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+
+## Security objective
+
+The system backend runs as a privileged system service. It must never execute an AI- or desktop-client-selected program using the backend's root credentials. A desktop process must be created by a broker running with the target desktop user's credentials inside that user's active graphical session.
+
+The broker is a narrow execution boundary, not a general-purpose root-to-user shell.
+
+## Trust boundaries
+
+- The system backend is trusted to authenticate the original D-Bus caller, enforce SmithOS policy, obtain explicit approval where required, and audit the decision.
+- The user-session broker is trusted to launch only as its own Unix UID and to apply strict request validation.
+- The desktop client, AI model, request arguments, environment variables, desktop-entry contents in user-writable locations, and caller-supplied UID/PID/session identifiers are untrusted.
+- The broker must not accept a UID, GID, PID, home directory, session ID, runtime directory, or environment as proof of identity from the request payload.
+
+## Required request flow
+
+1. A desktop client calls the system backend over the system bus.
+2. The backend derives the caller's unique D-Bus name, Unix UID, and PID from D-Bus daemon credentials. Missing credentials fail closed.
+3. The backend resolves that PID to a logind session and verifies that the session belongs to the derived UID, is local, active, graphical, and has a valid user runtime directory. A client-supplied session identifier is never authoritative.
+4. SmithOS policy evaluates the exact launch operation and arguments. The existing explicit-approval flow must bind approval to the caller identity, operation, and canonical typed arguments. No launch request reaches the broker before successful approval.
+5. The backend connects to the broker associated with the verified UID using a private, per-user Unix-domain IPC endpoint. It must not construct a runtime path from an untrusted request field.
+6. The broker authenticates the peer using kernel-supplied Unix peer credentials and accepts launch requests only from the privileged backend identity. It does not trust a UID field in the message.
+7. The broker validates the complete request again, launches the process as its own UID, and returns a bounded result. It never changes UID to another account and never invokes a shell.
+8. The backend records the launch outcome in the audit log and returns the result to the original caller.
+
+## Broker protocol requirements
+
+- Use a local Unix-domain socket with message boundaries (prefer `SOCK_SEQPACKET`) and kernel peer credentials (`SO_PEERCRED`).
+- Bound every message, executable path, argument count, individual argument, total argument bytes, and response.
+- Reject malformed, truncated, duplicate, unknown-version, and unknown-operation messages.
+- Use a versioned, typed protocol. Do not serialize requests as shell command strings.
+- Accept only absolute executable paths or a validated desktop application identifier resolved by the broker. Never use `system()`, `popen()`, `/bin/sh -c`, or PATH lookup for privileged-backend-selected commands.
+- Build argv and the permitted environment before forking. The child performs only async-signal-safe setup before `execve()`.
+- Start with a minimal environment derived from the broker's verified session. Do not inherit environment variables from the system daemon or accept arbitrary environment entries from the caller.
+- Close inherited file descriptors, set a restrictive umask, and establish a controlled working directory.
+- Return a PID only after successful exec has been confirmed through a close-on-exec error pipe; a successful fork alone is not launch success.
+- Apply per-user rate limits and bounded concurrent launch limits.
+- Log broker start/stop and launch failures without logging secrets or full sensitive argument payloads.
+
+## Service and deployment requirements
+
+- Run one broker instance per logged-in graphical user using a systemd user service, not as root.
+- Install broker binaries and unit files with administrator-controlled ownership and permissions.
+- The broker must verify its effective UID is nonzero and matches the owner of its runtime directory before accepting requests.
+- The backend must use logind/session metadata and filesystem ownership checks when locating the broker endpoint. It must reject stale runtime paths and inactive or remote sessions.
+- The broker must not expose a system-bus method that lets arbitrary desktop clients bypass the backend's policy and approval workflow.
+- Multiple simultaneous sessions for one UID must be handled explicitly; the backend must select only the session proven to belong to the original caller, not simply the first session for that UID.
+
+## Application launch rules
+
+- System desktop entries may be discovered by the system backend, but execution must occur through the verified user's broker.
+- User desktop entries must be read and interpreted by the user-owned broker, with bounded no-follow file access. The system backend must not parse user-writable desktop files as root and then execute their contents.
+- Desktop Entry `Exec` parsing must follow a deliberately supported grammar. Unsupported quoting, field codes, terminal behavior, DBusActivatable entries, or other unimplemented features must fail closed rather than be approximated unsafely.
+- Application IDs must be validated and resolved beneath trusted application directories without path traversal or symlink escape.
+
+## Required tests before enabling launch
+
+### Protocol and peer authentication
+- Reject non-root peers, missing peer credentials, malformed packets, oversized packets, unsupported versions, and unknown operations.
+- Verify that message-supplied UID/PID/session values cannot change the broker's execution identity.
+- Verify that the broker refuses to run as root or under a runtime directory owned by another UID.
+
+### Session selection
+- Reject missing, inactive, remote, non-graphical, stale, and ambiguous sessions.
+- Reject a caller PID whose logind session UID does not match the D-Bus-derived caller UID.
+- Verify correct routing when multiple users and multiple sessions are active.
+
+### Launch behavior
+- Verify the launched process has the broker UID/GID and expected session environment, never root.
+- Verify argv is preserved exactly and no shell interpretation occurs.
+- Verify failed exec is reported as failure rather than returning a child PID.
+- Verify inherited descriptors and daemon environment variables do not leak into the child.
+- Verify approval is consumed once and the exact approved arguments are the ones sent to the broker.
+- Verify launch remains disabled when the broker is unavailable or any identity/session check fails.
+
+## Enablement gate
+
+Do not remove the existing root-launch denial until all of the following exist: the broker implementation, user service packaging, backend session discovery and routing, peer authentication, exact approval integration, audit integration, and automated integration tests covering the requirements above.
