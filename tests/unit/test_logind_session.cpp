@@ -1,0 +1,95 @@
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "smithos/ipc/logind_session.hpp"
+
+using smithos::ipc::LogindSessionProperties;
+using smithos::ipc::validateLogindSession;
+
+namespace {
+class RuntimeDirectory {
+public:
+    RuntimeDirectory() {
+        char pattern[] = "/tmp/smithos-logind-test-XXXXXX";
+        char* created = mkdtemp(pattern);
+        if (created) path = created;
+    }
+    ~RuntimeDirectory() {
+        if (!path.empty()) std::filesystem::remove_all(path);
+    }
+    std::string path;
+};
+
+LogindSessionProperties validProperties(const std::string& runtimePath, uid_t uid) {
+    return {"c1", uid, true, false, "wayland", "user", "active", runtimePath};
+}
+} // namespace
+
+TEST(LogindSessionValidationTest, AcceptsActiveLocalGraphicalUserSession) {
+    if (geteuid() == 0) GTEST_SKIP() << "test requires an unprivileged test UID";
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    ASSERT_EQ(chmod(runtime.path.c_str(), 0700), 0);
+
+    auto result = validateLogindSession(validProperties(runtime.path, getuid()), getuid());
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    EXPECT_EQ(result.value().sessionId, "c1");
+    EXPECT_EQ(result.value().userId, getuid());
+    EXPECT_EQ(result.value().type, "wayland");
+    EXPECT_EQ(result.value().runtimePath, runtime.path);
+}
+
+TEST(LogindSessionValidationTest, RejectsRootAndMismatchedCallerIdentity) {
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    EXPECT_FALSE(validateLogindSession(validProperties(runtime.path, 0), 0).ok());
+    EXPECT_FALSE(validateLogindSession(validProperties(runtime.path, getuid()), getuid() + 1).ok());
+}
+
+TEST(LogindSessionValidationTest, RejectsInactiveRemoteAndNonGraphicalSessions) {
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    const uid_t uid = getuid();
+
+    auto inactive = validProperties(runtime.path, uid);
+    inactive.active = false;
+    EXPECT_FALSE(validateLogindSession(inactive, uid).ok());
+
+    auto remote = validProperties(runtime.path, uid);
+    remote.remote = true;
+    EXPECT_FALSE(validateLogindSession(remote, uid).ok());
+
+    auto tty = validProperties(runtime.path, uid);
+    tty.type = "tty";
+    EXPECT_FALSE(validateLogindSession(tty, uid).ok());
+
+    auto greeter = validProperties(runtime.path, uid);
+    greeter.sessionClass = "greeter";
+    EXPECT_FALSE(validateLogindSession(greeter, uid).ok());
+}
+
+TEST(LogindSessionValidationTest, RejectsUnsafeRuntimeDirectory) {
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    ASSERT_EQ(chmod(runtime.path.c_str(), 0755), 0);
+    EXPECT_FALSE(validateLogindSession(validProperties(runtime.path, getuid()), getuid()).ok());
+
+    EXPECT_FALSE(validateLogindSession(
+        validProperties(runtime.path + "/missing", getuid()), getuid()).ok());
+}
+
+TEST(LogindSessionValidationTest, RejectsMalformedSessionAndRuntimePaths) {
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    auto malformed = validProperties(runtime.path, getuid());
+    malformed.sessionId = "../session";
+    EXPECT_FALSE(validateLogindSession(malformed, getuid()).ok());
+
+    malformed = validProperties(runtime.path, getuid());
+    malformed.runtimePath = "relative/path";
+    EXPECT_FALSE(validateLogindSession(malformed, getuid()).ok());
+}
