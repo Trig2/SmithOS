@@ -31,3 +31,8 @@ set_target_properties(smithos_security PROPERTIES
     CXX_EXTENSIONS OFF
     OUTPUT_NAME smithos_security
 )
+
+# Install the PolicyKit action used by PolkitApprovalAuthenticator.
+include(GNUInstallDirs)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/polkit/org.smithos.policy
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
