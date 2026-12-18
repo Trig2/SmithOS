@@ -63,3 +63,46 @@ TEST(SessionBrokerProtocolTest, PeerCredentialsComeFromKernel) {
     close(sockets[0]);
     close(sockets[1]);
 }
+
+
+TEST(SessionBrokerProtocolTest, SendsAndReceivesCompleteSeqPacketRecords) {
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    const std::vector<uint8_t> packet{1, 2, 3, 4, 5};
+    ASSERT_TRUE(sendPacket(sockets[0], packet).ok());
+    auto received = receivePacket(sockets[1]);
+    ASSERT_TRUE(received.ok());
+    EXPECT_EQ(received.value(), packet);
+    close(sockets[0]);
+    close(sockets[1]);
+}
+
+TEST(SessionBrokerProtocolTest, RejectsOversizedAndEmptyPackets) {
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    std::vector<uint8_t> oversized(kMaximumPacketBytes + 1, 0x5a);
+    EXPECT_FALSE(sendPacket(sockets[0], oversized).ok());
+    ASSERT_EQ(send(sockets[0], oversized.data(), oversized.size(), MSG_NOSIGNAL),
+              static_cast<ssize_t>(oversized.size()));
+    auto truncated = receivePacket(sockets[1]);
+    EXPECT_FALSE(truncated.ok());
+    close(sockets[0]);
+    close(sockets[1]);
+
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    ASSERT_EQ(send(sockets[0], "", 0, MSG_NOSIGNAL), 0);
+    EXPECT_FALSE(receivePacket(sockets[1]).ok());
+    close(sockets[0]);
+    close(sockets[1]);
+}
+
+TEST(SessionBrokerProtocolTest, RejectsInvalidDescriptorsAndWrongSocketTypes) {
+    EXPECT_FALSE(sendPacket(-1, {1}).ok());
+    EXPECT_FALSE(receivePacket(-1).ok());
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets), 0);
+    EXPECT_FALSE(sendPacket(sockets[0], {1}).ok());
+    EXPECT_FALSE(receivePacket(sockets[0]).ok());
+    close(sockets[0]);
+    close(sockets[1]);
+}
