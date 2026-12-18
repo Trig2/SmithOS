@@ -137,6 +137,10 @@ Result<AuthorizationResult> PermissionManager::authorize(const AuthorizationRequ
     }
     if (result.decision == PermissionDecision::RequireElevation) {
         result.requiresElevation = true;
+        if (policy.requireExplicitApproval) {
+            result.requiresConfirmation = true;
+            result.confirmationId = request.requestId;
+        }
     }
 
     return Result<AuthorizationResult>(std::move(result));
