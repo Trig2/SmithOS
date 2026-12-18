@@ -211,6 +211,13 @@ public:
     }
 
     Result<int> startProcess(const std::string& command, const std::vector<std::string>& args) {
+        // The system daemon may run as root. Never launch caller-selected
+        // executables with daemon credentials; a user-session launch broker
+        // must supply a verified desktop UID before this capability is enabled.
+        if (geteuid() == 0) {
+            return Result<int>(SmithError(ErrorCategory::Permission, 0,
+                "process launch is disabled in the privileged daemon until a verified user-session launcher is available"));
+        }
         if (command.empty()) {
             return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "process command must not be empty"));
