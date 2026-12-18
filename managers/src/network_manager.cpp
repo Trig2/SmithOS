@@ -59,7 +59,9 @@ static Result<void> runNetworkCommand(const std::vector<std::string>& arguments)
         for (const auto& argument : arguments)
             argv.push_back(const_cast<char*>(argument.c_str()));
         argv.push_back(nullptr);
-        execvp(argv.front(), argv.data());
+        const std::string executable = arguments.front() == "ip"
+            ? "/usr/sbin/ip" : "/usr/sbin/dhclient";
+        execv(executable.c_str(), argv.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
     int status = 0;
