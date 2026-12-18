@@ -14,6 +14,7 @@ using smithos::core::Result;
 using smithos::core::SmithError;
 
 Result<void> AuditLogger::initialize(const std::string& dbPath) {
+    std::lock_guard<std::mutex> lock(mutex_);
     db_ = std::make_unique<smithos::storage::Database>();
     auto res = db_->open(dbPath);
     if (!res.ok()) return res;
@@ -21,6 +22,7 @@ Result<void> AuditLogger::initialize(const std::string& dbPath) {
 }
 
 void AuditLogger::shutdown() {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (db_) {
         db_->close();
         db_.reset();
@@ -60,9 +62,8 @@ std::string AuditLogger::generateId() {
 }
 
 Result<void> AuditLogger::log(const AuditRecord& record) {
-    if (!db_) return Result<void>(SmithError(ErrorCategory::Database, 0, "database not initialized"));
-
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_) return Result<void>(SmithError(ErrorCategory::Database, 0, "database not initialized"));
 
     auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
         record.timestamp.time_since_epoch()).count();
@@ -133,9 +134,8 @@ Result<std::vector<AuditRecord>> AuditLogger::query(const std::string& userId,
                                                      const std::string& toolName,
                                                      AuditEventType type,
                                                      int limit, int offset) {
-    if (!db_) return Result<std::vector<AuditRecord>>(SmithError(ErrorCategory::Database, 0, "database not initialized"));
-
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_) return Result<std::vector<AuditRecord>>(SmithError(ErrorCategory::Database, 0, "database not initialized"));
 
     std::string sql = "SELECT id, type, timestamp, user_id, tool_name, operation, details, success, error_message "
                       "FROM audit_log WHERE 1=1";
