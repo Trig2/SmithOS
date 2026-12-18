@@ -352,16 +352,60 @@ public:
     }
 
     Result<void> writeFile(const std::string& path, const std::string& content) {
-        try {
-            std::ofstream file(path);
-            if (!file.is_open()) {
-                return Result<void>(SmithError::fromErrno(errno));
-            }
-            file << content;
-            return Result<void>(SmithError::Ok());
-        } catch (const std::exception& ex) {
-            return Result<void>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        constexpr std::size_t maximumWriteSize = 16 * 1024 * 1024;
+        if (path.empty() || path.size() > 4096) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "filesystem path is empty or exceeds 4096 bytes"));
         }
+        if (content.size() > maximumWriteSize) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "file content exceeds the 16 MiB filesystem manager write limit"));
+        }
+
+        // Never follow a final-component symlink during a privileged,
+        // approval-gated write. O_NONBLOCK prevents a FIFO from hanging the
+        // system daemon before fstat can reject the non-regular file.
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC |
+                            O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        if (fd < 0) return Result<void>(SmithError::fromErrno(errno));
+
+        struct stat metadata{};
+        if (fstat(fd, &metadata) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (!S_ISREG(metadata.st_mode)) {
+            close(fd);
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "only regular files can be written through the filesystem manager"));
+        }
+
+        std::size_t offset = 0;
+        while (offset < content.size()) {
+            const ssize_t count = write(fd, content.data() + offset, content.size() - offset);
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                const int error = errno;
+                close(fd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+            if (count == 0) {
+                close(fd);
+                return Result<void>(SmithError(ErrorCategory::Io, EIO,
+                    "filesystem write made no progress"));
+            }
+            offset += static_cast<std::size_t>(count);
+        }
+
+        if (fsync(fd) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (close(fd) != 0)
+            return Result<void>(SmithError::fromErrno(errno));
+        return Result<void>(SmithError::Ok());
     }
 
     int addWatch(const std::string& path, uint32_t mask) {
