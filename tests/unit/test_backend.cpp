@@ -101,7 +101,7 @@ TEST(BackendTest, RollsBackInitializedServicesWhenInitializationFails) {
     EXPECT_FALSE(backend.initialize().ok());
     EXPECT_FALSE(backend.isRunning());
     EXPECT_EQ(events, (std::vector<std::string>{
-        "a-test.initialize", "b-test.initialize", "a-test.shutdown"
+        "a-test.initialize", "b-test.initialize", "b-test.shutdown", "a-test.shutdown"
     }));
 
     for (const auto& service : backend.services()) {
@@ -124,7 +124,7 @@ TEST(BackendTest, RollsBackStartedServicesWhenAServiceFailsToStart) {
     EXPECT_FALSE(backend.isRunning());
     EXPECT_EQ(events, (std::vector<std::string>{
         "a-test.initialize", "b-test.initialize",
-        "a-test.start", "b-test.start", "a-test.stop"
+        "a-test.start", "b-test.start", "b-test.stop", "a-test.stop"
     }));
 
     EXPECT_TRUE(backend.shutdown().ok());
