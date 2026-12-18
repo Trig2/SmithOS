@@ -301,12 +301,12 @@ TEST(FilesystemManagerTest, AtomicWriteCreatesAndReplacesRegularFiles) {
     const fs::path file = directory / "document.txt";
 
     auto created = mgr.writeApproved(file.string(), "first version");
-    ASSERT_TRUE(created.ok()) << created.error().message();
+    ASSERT_TRUE(created.ok());
     EXPECT_EQ(std::ifstream(file).good(), true);
 
     ASSERT_EQ(chmod(file.c_str(), 0640), 0);
     auto replaced = mgr.writeApproved(file.string(), "second version");
-    ASSERT_TRUE(replaced.ok()) << replaced.error().message();
+    ASSERT_TRUE(replaced.ok());
 
     std::ifstream input(file);
     std::string contents((std::istreambuf_iterator<char>(input)),
