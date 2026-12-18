@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 #include <smithos/security/approval_execution_gate.hpp>
 #include <smithos/security/approval_broker.hpp>
@@ -28,7 +29,7 @@ ApprovalRequest gateRequest() {
 
 struct GateHarness {
     GateHarness() : broker(manager, authenticator, audit), gate(manager, audit) {
-        ASSERT_TRUE(audit.initialize(":memory:").ok());
+        if (!audit.initialize(":memory:").ok()) {\n            throw std::runtime_error("failed to initialize in-memory audit database");\n        }
         caller.sender = ":1.50";
         caller.userId = 1000;
         caller.hasUnixUser = true;
