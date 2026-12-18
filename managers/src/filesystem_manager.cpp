@@ -9,7 +9,6 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/fsuid.h>
 #include <pwd.h>
 #include <grp.h>
 #include <cstring>
@@ -28,9 +27,10 @@ using smithos::ipc::DBusSignalInfo;
 namespace fs = std::filesystem;
 
 namespace {
-Result<void> validateCallerHomePath(uint32_t uid, const std::string& requestedPath) {
+Result<fs::path> validateCallerHomePath(uint32_t uid, const std::string& requestedPath,
+                                       bool requireDirectory, bool requireRead) {
     if (requestedPath.empty() || requestedPath.size() > 4096)
-        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+        return Result<fs::path>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
             "filesystem path is empty or exceeds 4096 bytes"));
     struct passwd pwd{};
     struct passwd* entry = nullptr;
@@ -39,35 +39,36 @@ Result<void> validateCallerHomePath(uint32_t uid, const std::string& requestedPa
     std::vector<char> buffer(static_cast<std::size_t>(size));
     if (getpwuid_r(static_cast<uid_t>(uid), &pwd, buffer.data(), buffer.size(), &entry) != 0 ||
         !entry || !pwd.pw_dir || !*pwd.pw_dir)
-        return Result<void>(SmithError(ErrorCategory::Permission, EACCES,
+        return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
             "cannot resolve authenticated caller home directory"));
     try {
         const fs::path home = fs::canonical(pwd.pw_dir);
-        const fs::path target = fs::weakly_canonical(requestedPath);
+        const fs::path target = fs::canonical(requestedPath);
         auto h = home.begin();
         auto t = target.begin();
         for (; h != home.end() && t != target.end() && *h == *t; ++h, ++t) {}
         if (h != home.end())
-            return Result<void>(SmithError(ErrorCategory::Permission, EACCES,
+            return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
                 "filesystem reads are restricted to the authenticated caller's home directory"));
-        return Result<void>(SmithError::Ok());
+        struct stat metadata{};
+        if (lstat(target.c_str(), &metadata) != 0)
+            return Result<fs::path>(SmithError::fromErrno(errno));
+        if (metadata.st_uid != static_cast<uid_t>(uid))
+            return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
+                "filesystem access is restricted to caller-owned files and directories"));
+        if (requireDirectory && (!S_ISDIR(metadata.st_mode) ||
+            (metadata.st_mode & (S_IRUSR | S_IXUSR)) != (S_IRUSR | S_IXUSR)))
+            return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
+                "caller must own and have read/execute permission on the directory"));
+        if (requireRead && (!S_ISREG(metadata.st_mode) || !(metadata.st_mode & S_IRUSR)))
+            return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
+                "caller must own a readable regular file"));
+        return Result<fs::path>(target);
     } catch (const fs::filesystem_error& ex) {
-        return Result<void>(SmithError::fromErrno(ex.code().value()));
+        return Result<fs::path>(SmithError::fromErrno(ex.code().value()));
     }
 }
-class ScopedFilesystemUid {
-public:
-    explicit ScopedFilesystemUid(uid_t uid) : previous_(setfsuid(uid)) {
-        active_ = setfsuid(static_cast<uid_t>(-1)) == uid;
-    }
-    ~ScopedFilesystemUid() { if (active_) setfsuid(previous_); }
-    bool active() const { return active_; }
-private:
-    uid_t previous_{};
-    bool active_{false};
-};
 }
-
 class FilesystemManager::FileSystemCapabilityImpl {
 public:
     FileInfo makeFileInfo(const fs::directory_entry& entry) {
@@ -150,7 +151,8 @@ public:
         }
     }
 
-    Result<std::vector<FileInfo>> searchFiles(const std::string& pattern, const std::string& rootPath) {
+    Result<std::vector<FileInfo>> searchFiles(const std::string& pattern, const std::string& rootPath,
+                                              uint32_t requiredOwner = UINT32_MAX) {
         std::vector<FileInfo> result;
         try {
             constexpr std::size_t maximumVisitedEntries = 100000;
@@ -167,6 +169,19 @@ public:
             std::size_t visited = 0;
             for (auto it = fs::recursive_directory_iterator(rootPath);
                  it != fs::recursive_directory_iterator(); ++it) {
+                if (requiredOwner != UINT32_MAX) {
+                    struct stat entryStat{};
+                    if (lstat(it->path().c_str(), &entryStat) != 0 ||
+                        entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
+                        if (it->is_directory()) it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (it->is_directory() &&
+                        (entryStat.st_mode & (S_IRUSR | S_IXUSR)) != (S_IRUSR | S_IXUSR)) {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                }
                 if (++visited > maximumVisitedEntries) {
                     return Result<std::vector<FileInfo>>(SmithError(
                         ErrorCategory::InvalidArgument, E2BIG,
@@ -416,11 +431,9 @@ Result<void> FilesystemManager::registerMethods() {
              if (!context.hasUnixUser || args.size()!=1 || !std::holds_alternative<std::string>(args[0]))
                  return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"verified caller identity is required"));
              const auto& path=std::get<std::string>(args[0]);
-             auto allowed=validateCallerHomePath(context.userId,path);
+             auto allowed=validateCallerHomePath(context.userId,path,true,false);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             ScopedFilesystemUid identity(static_cast<uid_t>(context.userId));
-             if(!identity.active()) return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"could not apply caller filesystem identity"));
-             auto result=listDirectory(path);
+             auto result=listDirectory(allowed.value().string());
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              std::vector<smithos::ipc::DBusValue> out;
              for(const auto& item:result.value()) out.emplace_back(item.path);
@@ -433,11 +446,9 @@ Result<void> FilesystemManager::registerMethods() {
              if (!context.hasUnixUser || args.size()!=1 || !std::holds_alternative<std::string>(args[0]))
                  return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"verified caller identity is required"));
              const auto& path=std::get<std::string>(args[0]);
-             auto allowed=validateCallerHomePath(context.userId,path);
+             auto allowed=validateCallerHomePath(context.userId,path,false,false);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             ScopedFilesystemUid identity(static_cast<uid_t>(context.userId));
-             if(!identity.active()) return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"could not apply caller filesystem identity"));
-             auto result=getFileInfo(path);
+             auto result=getFileInfo(allowed.value().string());
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>({result.value().path});
          }},
@@ -449,11 +460,9 @@ Result<void> FilesystemManager::registerMethods() {
                  !std::holds_alternative<std::string>(args[1]))
                  return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"verified caller identity is required"));
              const auto& root=std::get<std::string>(args[1]);
-             auto allowed=validateCallerHomePath(context.userId,root);
+             auto allowed=validateCallerHomePath(context.userId,root,true,false);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             ScopedFilesystemUid identity(static_cast<uid_t>(context.userId));
-             if(!identity.active()) return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"could not apply caller filesystem identity"));
-             auto result=searchFiles(std::get<std::string>(args[0]),root);
+             auto result=impl_->searchFiles(std::get<std::string>(args[0]),allowed.value().string(),context.userId);
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              std::vector<smithos::ipc::DBusValue> out;
              for(const auto& item:result.value()) out.emplace_back(item.path);
@@ -493,11 +502,9 @@ Result<void> FilesystemManager::registerMethods() {
              if (!context.hasUnixUser || args.size()!=1 || !std::holds_alternative<std::string>(args[0]))
                  return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"verified caller identity is required"));
              const auto& path=std::get<std::string>(args[0]);
-             auto allowed=validateCallerHomePath(context.userId,path);
+             auto allowed=validateCallerHomePath(context.userId,path,false,true);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             ScopedFilesystemUid identity(static_cast<uid_t>(context.userId));
-             if(!identity.active()) return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::Permission,EACCES,"could not apply caller filesystem identity"));
-             auto result=readFile(path);
+             auto result=readFile(allowed.value().string());
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>({result.value()});
          }},
