@@ -44,8 +44,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
         selectedMethod = *methodIt;
     }
 
-    {
-        const auto& method = selectedMethod;
+    const auto& method = selectedMethod;
             DBusMessageIter iter;
             dbus_message_iter_init(msg, &iter);
 
@@ -80,10 +79,9 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                 dbus_connection_send(conn, reply, nullptr);
                 dbus_message_unref(reply);
             }
-            return DBUS_HANDLER_RESULT_HANDLED;
-    }
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
 
-    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 }
 
 static void unregisterHandler(DBusConnection* conn, void* userData) {
