@@ -3,6 +3,7 @@
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -10,6 +11,8 @@
 #include <string>
 #include <unistd.h>
 #include <sys/reboot.h>
+#include <sys/wait.h>
+#include <cerrno>
 
 namespace smithos::managers {
 
@@ -194,9 +197,40 @@ public:
     }
 
     Result<void> setPowerProfile(const std::string& profile) {
-        int ret = system(("powerprofilesctl set " + profile).c_str());
-        if (ret != 0) {
-            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set power profile"));
+        // Accept only the standard profile identifiers. Never interpolate
+        // caller-controlled input into a shell command.
+        static const std::vector<std::string> allowedProfiles = {
+            "performance", "balanced", "power-saver"
+        };
+        if (std::find(allowedProfiles.begin(), allowedProfiles.end(), profile) ==
+            allowedProfiles.end()) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "unsupported power profile: " + profile));
+        }
+
+        const pid_t pid = fork();
+        if (pid < 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        if (pid == 0) {
+            execlp("powerprofilesctl", "powerprofilesctl", "set",
+                   profile.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+
+        if (waited < 0) {
+            return Result<void>(SmithError::fromErrno(errno));
+        }
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            const int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            return Result<void>(SmithError(ErrorCategory::Service, exitCode,
+                "powerprofilesctl failed to set profile: " + profile));
         }
         return Result<void>(SmithError::Ok());
     }
