@@ -18,6 +18,7 @@
 #include "smithos/ipc/dbus.hpp"
 
 using smithos::ipc::DBusMethodInfo;
+using smithos::ipc::DBusCallContext;
 using smithos::ipc::DBusValue;
 using smithos::ipc::DbusConnection;
 
@@ -177,6 +178,18 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
         }});
 
     methods.push_back(DBusMethodInfo{
+        "CallerIdentity", "", "suu", {}, {},
+        [](const DBusCallContext& context, const std::vector<DBusValue>&)
+            -> smithos::core::Result<std::vector<DBusValue>> {
+            if (!context.hasUnixUser || !context.hasUnixProcess || context.sender.empty())
+                return smithos::core::Result<std::vector<DBusValue>>(
+                    smithos::core::SmithError(smithos::core::ErrorCategory::Ipc,
+                                               0, "authenticated caller identity unavailable"));
+            return smithos::core::Result<std::vector<DBusValue>>(
+                std::vector<DBusValue>{context.sender, context.userId, context.processId});
+        }});
+
+    methods.push_back(DBusMethodInfo{
         "LegacyEcho", "s", "s",
         [](const std::vector<std::string>& args)
             -> smithos::core::Result<std::vector<std::string>> {
@@ -274,6 +287,15 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
         std::vector<DBusValue>{std::string("not-an-integer")}, typedReply);
     EXPECT_FALSE(invalidSignature.ok());
     EXPECT_EQ(typedCalls.load(), callsBeforeInvalidSignature);
+
+    typedReply.clear();
+    auto identityResult = client.callMethod(destination, path, interface, "CallerIdentity",
+                                            std::vector<DBusValue>{}, typedReply);
+    ASSERT_TRUE(identityResult.ok()) << identityResult.error().message();
+    ASSERT_EQ(typedReply.size(), 3u);
+    EXPECT_FALSE(std::get<std::string>(typedReply[0]).empty());
+    EXPECT_EQ(std::get<uint32_t>(typedReply[1]), static_cast<uint32_t>(getuid()));
+    EXPECT_EQ(std::get<uint32_t>(typedReply[2]), static_cast<uint32_t>(getpid()));
 
     typedReply.clear();
     auto handlerError = client.callMethod(destination, path, interface, "Fail",
