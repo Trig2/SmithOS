@@ -66,7 +66,9 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
         for (const auto& argument : arguments)
             argv.push_back(const_cast<char*>(argument.c_str()));
         argv.push_back(nullptr);
-        execvp(argv[0], argv.data());
+        const std::string executable = arguments.front() == "systemctl"
+            ? "/usr/bin/systemctl" : "/usr/bin/journalctl";
+        execv(executable.c_str(), argv.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
 
