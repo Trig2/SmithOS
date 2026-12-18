@@ -240,12 +240,16 @@ Result<void> ManagerService::start() {
             // component to prevent the same Unix user approving their own request.
             // The PID and unique bus name additionally bind execution to the
             // original daemon-verified process rather than a replacement caller.
-            const std::string requesterPrincipal =
-                "dbus-sender:" + context.sender +
-                "|unix-process:" + std::to_string(context.processId) +
-                "|unix-user:" + userId;
+            auto requesterPrincipal = context.verifiedPrincipal();
+            if (!requesterPrincipal.ok()) {
+                const std::string reason =
+                    "denied: daemon-verified requester identity is incomplete";
+                auto audited = auditDecision(requestId, reason, false);
+                if (!audited.ok()) return audited;
+                return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
+            }
             auto approval = securityRuntime_->requestApproval(
-                requesterPrincipal, policyName, arguments);
+                requesterPrincipal.value(), policyName, arguments);
             if (!approval.ok()) {
                 const std::string reason = "denied: approval request could not be created: " +
                     approval.error().message();
