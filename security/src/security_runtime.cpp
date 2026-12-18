@@ -193,15 +193,14 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
             "security runtime is not running"));
     }
 
+    auto requesterPrincipal = caller.verifiedPrincipal();
+    if (!requesterPrincipal.ok()) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved execution requires a complete daemon-verified requester identity"));
+    }
     const std::string userId = std::to_string(caller.userId);
-    // Reconstruct the exact principal captured when the approval was created.
-    // The UID remains the final component for authenticated same-user checks.
-    const std::string requesterPrincipal =
-        "dbus-sender:" + caller.sender +
-        "|unix-process:" + std::to_string(caller.processId) +
-        "|unix-user:" + userId;
     return approvalDispatcher_.executeStored(
-        requestId, requesterPrincipal, userId);
+        requestId, requesterPrincipal.value(), userId);
 }
 
 } // namespace smithos::security
