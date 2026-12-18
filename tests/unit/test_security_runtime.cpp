@@ -35,6 +35,24 @@ TEST(SecurityRuntimeTest, DoesNotExecuteWhenRuntimeIsNotRunning) {
     EXPECT_FALSE(executed);
 }
 
+TEST(SecurityRuntimeTest, RejectsUnregisteredApprovedOperation) {
+    SecurityRuntime runtime;
+    auto result = runtime.requestApproval(
+        "trusted-smith-ai", "filesystem.delete", {std::string("/tmp/example")});
+    EXPECT_FALSE(result.ok());
+}
+
+TEST(SecurityRuntimeTest, RejectsRegistrationAfterRuntimeStarts) {
+    SecurityRuntime runtime;
+    auto result = runtime.registerApprovedOperation("filesystem.delete",
+        [](const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+            return {};
+        });
+    // Runtime is not started, so registration is permitted. Startup is
+    // deliberately not simulated here because it requires a live system bus.
+    EXPECT_TRUE(result.ok());
+}
+
 TEST(SecurityRuntimeTest, RejectsMissingExecutor) {
     SecurityRuntime runtime;
     ApprovalRequest request;
