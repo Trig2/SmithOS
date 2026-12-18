@@ -78,6 +78,10 @@ static std::string permissionToolFor(const std::string& service, const std::stri
             if (method == "SetDnsServers") return "network.dns";
         } else if (domain == "power") {
             if (starts("Get") || method == "IsOnBattery") return "power.info";
+            if (method == "Suspend") return "power.suspend";
+            if (method == "Hibernate") return "power.hibernate";
+            if (method == "Shutdown") return "power.shutdown";
+            if (method == "Reboot") return "power.reboot";
             if (method == "SetBrightness") return "power.brightness";
             if (method == "SetPowerProfile") return "power.profile";
         }
