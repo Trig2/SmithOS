@@ -5,7 +5,6 @@
 #include <chrono>
 #include <cstddef>
 #include <algorithm>
-#include <set>
 
 namespace smithos::security {
 
@@ -41,6 +40,13 @@ bool isAtLeastAsRestrictive(const PermissionPolicy& candidate,
     for (const auto& user : baseline.deniedUsers) {
         if (std::find(candidate.deniedUsers.begin(), candidate.deniedUsers.end(), user) == candidate.deniedUsers.end())
             return false;
+    }
+    // A zero limit means unlimited. Once a built-in policy has a finite
+    // limit, overrides may only keep or lower that limit.
+    if (baseline.rateLimitPerMinute > 0 &&
+        (candidate.rateLimitPerMinute == 0 ||
+         candidate.rateLimitPerMinute > baseline.rateLimitPerMinute)) {
+        return false;
     }
     return true;
 }
