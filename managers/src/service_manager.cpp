@@ -19,172 +19,175 @@ using smithos::system::ServiceInfo;
 using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
 
+namespace {
+struct CommandResult {
+    std::string output;
+    int exitCode{-1};
+};
+
+static Result<CommandResult> runCommand(const std::vector<std::string>& arguments) {
+    if (arguments.empty()) {
+        return Result<CommandResult>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "command arguments cannot be empty"));
+    }
+
+    int pipefd[2];
+    if (pipe(pipefd) < 0)
+        return Result<CommandResult>(SmithError::fromErrno(errno));
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        const int savedErrno = errno;
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return Result<CommandResult>(SmithError::fromErrno(savedErrno));
+    }
+
+    if (pid == 0) {
+        close(pipefd[0]);
+        if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
+        close(pipefd[1]);
+        std::vector<char*> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const auto& argument : arguments)
+            argv.push_back(const_cast<char*>(argument.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+
+    close(pipefd[1]);
+    CommandResult result;
+    char buffer[4096];
+    ssize_t count;
+    while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0)
+        result.output.append(buffer, static_cast<size_t>(count));
+    const int readErrno = count < 0 ? errno : 0;
+    close(pipefd[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        return Result<CommandResult>(SmithError::fromErrno(errno));
+    }
+    if (readErrno != 0)
+        return Result<CommandResult>(SmithError::fromErrno(readErrno));
+
+    result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    if (result.exitCode == 127)
+        return Result<CommandResult>(SmithError(ErrorCategory::NotFound, ENOENT,
+            "required system command was not found: " + arguments.front()));
+    return Result<CommandResult>(std::move(result));
+}
+
+static std::string trim(std::string value) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+} // namespace
+
 class ServiceManager::ServiceCapabilityImpl {
 public:
-    static Result<std::string> callSystemdMethod(smithos::ipc::DbusConnection& conn,
-                                                  const std::string& method,
-                                                  const std::vector<std::string>& args = {}) {
-        std::vector<std::string> reply;
-        auto res = conn.callMethod("org.freedesktop.systemd1",
-                                   "/org/freedesktop/systemd1",
-                                   "org.freedesktop.systemd1.Manager",
-                                   method, args, reply);
-        if (!res.ok()) return Result<std::string>(res.error());
-        return Result<std::string>(reply.empty() ? "" : reply[0]);
-    }
+    Result<std::vector<ServiceInfo>> listServices(smithos::ipc::DbusConnection&) {
+        auto command = runCommand({"systemctl", "list-units", "--type=service", "--all",
+                                   "--no-legend", "--plain", "--no-pager"});
+        if (!command.ok()) return Result<std::vector<ServiceInfo>>(command.error());
+        if (command.value().exitCode != 0)
+            return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::Ipc,
+                command.value().exitCode, "systemctl could not list services: " +
+                trim(command.value().output)));
 
-    static Result<std::vector<std::string>> callSystemdMethodMulti(smithos::ipc::DbusConnection& conn,
-                                                                    const std::string& method,
-                                                                    const std::vector<std::string>& args = {}) {
-        std::vector<std::string> reply;
-        auto res = conn.callMethod("org.freedesktop.systemd1",
-                                   "/org/freedesktop/systemd1",
-                                   "org.freedesktop.systemd1.Manager",
-                                   method, args, reply);
-        if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-        return Result<std::vector<std::string>>(std::move(reply));
-    }
-
-    Result<std::vector<ServiceInfo>> listServices(smithos::ipc::DbusConnection& conn) {
-        auto reply = callSystemdMethodMulti(conn, "ListUnits");
-        if (!reply.ok()) return Result<std::vector<ServiceInfo>>(reply.error());
-
-        std::vector<ServiceInfo> result;
-        for (const auto& line : reply.value()) {
-            if (line.empty()) continue;
-            std::vector<std::string> parts;
-            std::stringstream ss(line);
-            std::string part;
-            while (std::getline(ss, part, ' ')) {
-                if (!part.empty()) parts.push_back(part);
-            }
-            if (parts.size() >= 4 && parts[0].find(".service") != std::string::npos) {
-                ServiceInfo info;
-                info.name = parts[0];
-                info.displayName = parts[0];
-                info.description = parts[1];
-                info.state = parts[2];
-                info.subState = parts[3];
-                info.enabled = false;
-                result.push_back(std::move(info));
-            }
+        std::vector<ServiceInfo> services;
+        std::istringstream input(command.value().output);
+        std::string line;
+        while (std::getline(input, line)) {
+            std::istringstream row(line);
+            std::string name, load, active, subState;
+            if (!(row >> name >> load >> active >> subState)) continue;
+            if (name.size() < 8 || name.compare(name.size() - 8, 8, ".service") != 0)
+                continue;
+            std::string description;
+            std::getline(row, description);
+            ServiceInfo info;
+            info.name = name;
+            info.displayName = name;
+            info.description = trim(description);
+            info.state = active;
+            info.subState = subState;
+            info.enabled = false;
+            auto enabled = runCommand({"systemctl", "show", "--property=UnitFileState",
+                                       "--value", name});
+            if (enabled.ok() && enabled.value().exitCode == 0)
+                info.enabled = trim(enabled.value().output) == "enabled";
+            services.push_back(std::move(info));
         }
-
-        for (auto& info : result) {
-            auto enabledRes = callSystemdMethod(conn, "GetUnitFileState", {info.name});
-            if (enabledRes.ok() && enabledRes.value() == "enabled") {
-                info.enabled = true;
-            }
-        }
-
-        return Result<std::vector<ServiceInfo>>(std::move(result));
+        return Result<std::vector<ServiceInfo>>(std::move(services));
     }
 
-    Result<ServiceInfo> getServiceInfo(smithos::ipc::DbusConnection& conn, const std::string& name) {
+    Result<ServiceInfo> getServiceInfo(smithos::ipc::DbusConnection& conn,
+                                       const std::string& name) {
         auto services = listServices(conn);
         if (!services.ok()) return Result<ServiceInfo>(services.error());
-
-        for (const auto& svc : services.value()) {
-            if (svc.name == name || svc.name == name + ".service") {
-                return Result<ServiceInfo>(svc);
-            }
+        for (const auto& service : services.value()) {
+            if (service.name == name || service.name == name + ".service")
+                return Result<ServiceInfo>(service);
         }
         return Result<ServiceInfo>(SmithError(ErrorCategory::NotFound, 0,
             "service not found: " + name));
     }
 
-    Result<void> startService(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        std::vector<std::string> reply;
-        return conn.callMethod("org.freedesktop.systemd1",
-                               "/org/freedesktop/systemd1",
-                               "org.freedesktop.systemd1.Manager",
-                               "StartUnit", {name, "replace"}, reply);
+    Result<void> runUnitAction(const std::string& action, const std::string& name) {
+        auto result = runCommand({"systemctl", action, name});
+        if (!result.ok()) return Result<void>(result.error());
+        if (result.value().exitCode != 0)
+            return Result<void>(SmithError(ErrorCategory::Ipc, result.value().exitCode,
+                "systemctl " + action + " failed: " + trim(result.value().output)));
+        return Result<void>(SmithError::Ok());
     }
 
-    Result<void> stopService(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        std::vector<std::string> reply;
-        return conn.callMethod("org.freedesktop.systemd1",
-                               "/org/freedesktop/systemd1",
-                               "org.freedesktop.systemd1.Manager",
-                               "StopUnit", {name, "replace"}, reply);
+    Result<void> startService(smithos::ipc::DbusConnection&, const std::string& name) {
+        return runUnitAction("start", name);
+    }
+    Result<void> stopService(smithos::ipc::DbusConnection&, const std::string& name) {
+        return runUnitAction("stop", name);
+    }
+    Result<void> restartService(smithos::ipc::DbusConnection&, const std::string& name) {
+        return runUnitAction("restart", name);
+    }
+    Result<void> enableService(smithos::ipc::DbusConnection&, const std::string& name) {
+        return runUnitAction("enable", name);
+    }
+    Result<void> disableService(smithos::ipc::DbusConnection&, const std::string& name) {
+        return runUnitAction("disable", name);
     }
 
-    Result<void> restartService(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        std::vector<std::string> reply;
-        return conn.callMethod("org.freedesktop.systemd1",
-                               "/org/freedesktop/systemd1",
-                               "org.freedesktop.systemd1.Manager",
-                               "RestartUnit", {name, "replace"}, reply);
+    Result<std::string> getServiceLogs(smithos::ipc::DbusConnection&,
+                                       const std::string& name, int lines) {
+        if (lines < 1 || lines > 10000)
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "log line count must be between 1 and 10000"));
+        auto result = runCommand({"journalctl", "-u", name,
+                                  "--lines=" + std::to_string(lines), "--no-pager",
+                                  "--output=short-iso"});
+        if (!result.ok()) return Result<std::string>(result.error());
+        if (result.value().exitCode != 0)
+            return Result<std::string>(SmithError(ErrorCategory::Ipc, result.value().exitCode,
+                "journalctl failed: " + trim(result.value().output)));
+        return Result<std::string>(std::move(result.value().output));
     }
 
-    Result<void> enableService(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        std::vector<std::string> reply;
-        return conn.callMethod("org.freedesktop.systemd1",
-                               "/org/freedesktop/systemd1",
-                               "org.freedesktop.systemd1.Manager",
-                               "EnableUnitFiles", {"[" + name + "]", "true", "true"}, reply);
-    }
-
-    Result<void> disableService(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        std::vector<std::string> reply;
-        return conn.callMethod("org.freedesktop.systemd1",
-                               "/org/freedesktop/systemd1",
-                               "org.freedesktop.systemd1.Manager",
-                               "DisableUnitFiles", {"[" + name + "]", "true"}, reply);
-    }
-
-    Result<std::string> getServiceLogs(smithos::ipc::DbusConnection& conn, const std::string& name, int lines) {
-        pid_t pid = fork();
-        if (pid < 0) {
-            return Result<std::string>(SmithError::fromErrno(errno));
-        }
-        if (pid == 0) {
-            std::string linesArg = "--lines=" + std::to_string(lines);
-            execl("/usr/bin/journalctl", "journalctl", "-u", name.c_str(), linesArg.c_str(), "--no-pager", (char*)nullptr);
-            _exit(127);
-        }
-
-        int pipefd[2];
-        if (pipe(pipefd) < 0) {
-            kill(pid, SIGKILL);
-            return Result<std::string>(SmithError::fromErrno(errno));
-        }
-
-        pid_t pid2 = fork();
-        if (pid2 < 0) {
-            close(pipefd[0]); close(pipefd[1]);
-            kill(pid, SIGKILL);
-            return Result<std::string>(SmithError::fromErrno(errno));
-        }
-        if (pid2 == 0) {
-            close(pipefd[0]);
-            dup2(pipefd[1], STDOUT_FILENO);
-            close(pipefd[1]);
-            execl("/usr/bin/journalctl", "journalctl", "-u", name.c_str(),
-                  ("--lines=" + std::to_string(lines)).c_str(), "--no-pager", (char*)nullptr);
-            _exit(127);
-        }
-
-        close(pipefd[1]);
-        std::string output;
-        char buffer[4096];
-        ssize_t n;
-        while ((n = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
-            output.append(buffer, n);
-        }
-        close(pipefd[0]);
-
-        int status;
-        waitpid(pid2, &status, 0);
-        waitpid(pid, &status, 0);
-
-        return Result<std::string>(std::move(output));
-    }
-
-    Result<std::string> getServiceStatus(smithos::ipc::DbusConnection& conn, const std::string& name) {
-        auto reply = callSystemdMethod(conn, "GetUnitFileState", {name});
-        if (!reply.ok()) return reply;
-        return Result<std::string>("Service: " + name + ", State: " + reply.value());
+    Result<std::string> getServiceStatus(smithos::ipc::DbusConnection&,
+                                         const std::string& name) {
+        auto result = runCommand({"systemctl", "show", "--property=ActiveState",
+                                  "--value", name});
+        if (!result.ok()) return Result<std::string>(result.error());
+        if (result.value().exitCode != 0)
+            return Result<std::string>(SmithError(ErrorCategory::NotFound,
+                result.value().exitCode, "service not found: " + name));
+        return Result<std::string>("Service: " + name + ", State: " +
+                                   trim(result.value().output));
     }
 };
 
