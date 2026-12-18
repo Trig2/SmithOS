@@ -137,6 +137,45 @@ TEST(ApprovalDispatcherTest, ExecutesStoredArgumentsWithoutClientReplacement) {
     EXPECT_EQ(executions, 1);
 }
 
+TEST(ApprovalDispatcherTest, RemovesConsumedRequestWhenTrustedExecutorFails) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>&) {
+            ++executions;
+            return smithos::core::Result<void>(smithos::core::SmithError(
+                smithos::core::ErrorCategory::Io, 0, "simulated filesystem failure"));
+        }).ok());
+
+    const std::string requester = "trusted-requester";
+    auto id = dispatcher.request(requester, "filesystem.delete",
+        {std::string("/tmp/failing-target"), false});
+    ASSERT_TRUE(id.ok());
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    auto execution = dispatcher.executeStored(id.value(), requester, "1000");
+    ASSERT_FALSE(execution.ok());
+    EXPECT_EQ(execution.error().message(), "simulated filesystem failure");
+    EXPECT_EQ(executions, 1);
+
+    auto replay = dispatcher.executeStored(id.value(), requester, "1000");
+    ASSERT_FALSE(replay.ok());
+    EXPECT_EQ(replay.error().message(), "approval request is unknown to this dispatcher");
+    EXPECT_EQ(executions, 1);
+}
+
 TEST(ApprovalDispatcherTest, StoredExecutionRejectsDifferentRequester) {
     ApprovalManager manager;
     AuditLogger audit;
