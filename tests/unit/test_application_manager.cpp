@@ -119,3 +119,17 @@ TEST(ApplicationManagerTest, DirectPackageMutationsRequireApproval) {
     EXPECT_EQ(remove.error().category(), smithos::core::ErrorCategory::Permission);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(ApplicationManagerTest, RejectsDesktopIdsThatCouldEscapeApplicationDirectories) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    EXPECT_FALSE(mgr.getApplicationInfo("../outside").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("../../etc/passwd").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("nested/app").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("").ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
