@@ -19,6 +19,21 @@ add_executable(smithos-daemon
     src/main.cpp
 )
 
+# Per-user graphical-session launch broker. It is a separate unprivileged
+# process and is never started by the privileged backend daemon.
+add_executable(smithos-session-broker
+    src/session_broker_main.cpp
+)
+target_link_libraries(smithos-session-broker PRIVATE
+    smithos_ipc
+)
+set_target_properties(smithos-session-broker PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME smithos-session-broker
+)
+
 target_link_libraries(smithos-daemon PRIVATE
     smithos_runtime
 )
@@ -40,6 +55,12 @@ set_target_properties(smithos_runtime PROPERTIES
 # Install the backend daemon and its system service definition.
 install(TARGETS smithos-daemon
     RUNTIME DESTINATION lib/smithos
+)
+install(TARGETS smithos-session-broker
+    RUNTIME DESTINATION lib/smithos
+)
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-session-broker.service
+    DESTINATION lib/systemd/user
 )
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-backend.service
     DESTINATION lib/systemd/system
