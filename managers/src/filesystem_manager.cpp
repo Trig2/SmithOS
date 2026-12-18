@@ -12,6 +12,8 @@
 #include <pwd.h>
 #include <grp.h>
 #include <cstring>
+#include <fcntl.h>
+#include <cerrno>
 
 namespace smithos::managers {
 
@@ -184,16 +186,49 @@ public:
     }
 
     Result<std::string> readFile(const std::string& path) {
-        try {
-            std::ifstream file(path);
-            if (!file.is_open()) {
-                return Result<std::string>(SmithError::fromErrno(errno));
-            }
-            std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            return Result<std::string>(std::move(content));
-        } catch (const std::exception& ex) {
-            return Result<std::string>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        constexpr std::size_t maximumFileSize = 16 * 1024 * 1024;
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) return Result<std::string>(SmithError::fromErrno(errno));
+
+        struct stat metadata{};
+        if (fstat(fd, &metadata) != 0) {
+            const int error = errno;
+            close(fd);
+            return Result<std::string>(SmithError::fromErrno(error));
         }
+        if (!S_ISREG(metadata.st_mode)) {
+            close(fd);
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "only regular files can be read through the filesystem manager"));
+        }
+        if (metadata.st_size < 0 ||
+            static_cast<uint64_t>(metadata.st_size) > maximumFileSize) {
+            close(fd);
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                "file exceeds the 16 MiB filesystem manager read limit"));
+        }
+
+        std::string content;
+        content.reserve(static_cast<std::size_t>(metadata.st_size));
+        char buffer[8192];
+        while (true) {
+            const ssize_t count = read(fd, buffer, sizeof(buffer));
+            if (count == 0) break;
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                const int error = errno;
+                close(fd);
+                return Result<std::string>(SmithError::fromErrno(error));
+            }
+            if (content.size() + static_cast<std::size_t>(count) > maximumFileSize) {
+                close(fd);
+                return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+                    "file grew beyond the 16 MiB filesystem manager read limit"));
+            }
+            content.append(buffer, static_cast<std::size_t>(count));
+        }
+        close(fd);
+        return Result<std::string>(std::move(content));
     }
 
     Result<void> writeFile(const std::string& path, const std::string& content) {
