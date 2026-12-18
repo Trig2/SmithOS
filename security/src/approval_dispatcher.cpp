@@ -13,6 +13,14 @@ smithos::core::SmithError dispatcherError(
 ApprovalDispatcher::ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate)
     : manager_(manager), gate_(gate) {}
 
+void ApprovalDispatcher::purgeExpiredLocked(
+    std::chrono::system_clock::time_point now) {
+    for (auto it = requests_.begin(); it != requests_.end();) {
+        if (now >= it->second.expiresAt) it = requests_.erase(it);
+        else ++it;
+    }
+}
+
 smithos::core::Result<void> ApprovalDispatcher::registerOperation(
     const std::string& operation, Executor executor) {
     using smithos::core::ErrorCategory;
@@ -42,9 +50,15 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        purgeExpiredLocked(std::chrono::system_clock::now());
         if (executors_.find(operation) == executors_.end()) {
             return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
                 "no trusted executor is registered for operation: " + operation));
+        }
+        constexpr std::size_t kMaximumStoredExecutions = 500;
+        if (requests_.size() >= kMaximumStoredExecutions) {
+            return Result<std::string>(dispatcherError(ErrorCategory::ResourceExhausted,
+                "approval execution capacity is full; wait for pending requests to expire"));
         }
     }
 
@@ -57,7 +71,17 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        requests_.emplace(id.value(), PendingExecution{request.value(), arguments});
+        purgeExpiredLocked(std::chrono::system_clock::now());
+        constexpr std::size_t kMaximumStoredExecutions = 500;
+        if (requests_.size() >= kMaximumStoredExecutions) {
+            // The manager record is also bounded/expired by its own lifecycle.
+            // Refuse to retain an untracked executable request.
+            return Result<std::string>(dispatcherError(ErrorCategory::ResourceExhausted,
+                "approval execution capacity was reached while creating the request"));
+        }
+        requests_.emplace(id.value(), PendingExecution{
+            request.value(), arguments,
+            std::chrono::system_clock::now() + request.value().lifetime});
     }
     return id.value();
 }
@@ -81,6 +105,8 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     ApprovalRequest originalRequest;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        purgeExpiredLocked(std::chrono::system_clock::now());
+        purgeExpiredLocked(std::chrono::system_clock::now());
         const auto pending = requests_.find(requestId);
         if (pending == requests_.end()) {
             return Result<void>(dispatcherError(ErrorCategory::NotFound,
