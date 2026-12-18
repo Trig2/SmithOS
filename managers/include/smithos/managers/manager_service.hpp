@@ -35,6 +35,7 @@ public:
     Result<void> shutdown() override;
 
     bool isHealthy() const override;
+    int startupOrder() const override { return 100; }
 
     const std::string& dbusInterface() const { return dbusInterface_; }
     const std::string& dbusPath() const { return dbusPath_; }
