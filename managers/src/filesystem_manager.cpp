@@ -237,8 +237,26 @@ public:
     }
 
     Result<void> copyFile(const std::string& src, const std::string& dst) {
+        if (src.empty() || dst.empty() || src.size() > 4096 || dst.size() > 4096)
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "copy paths must be non-empty and no longer than 4096 bytes"));
+        if (fs::path(src).lexically_normal() == fs::path(dst).lexically_normal())
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "source and destination paths must differ"));
         try {
-            fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+            std::error_code error;
+            const auto destinationStatus = fs::symlink_status(dst, error);
+            if (!error && fs::is_symlink(destinationStatus))
+                return Result<void>(SmithError(ErrorCategory::Permission, ELOOP,
+                    "refusing to copy through a symbolic-link destination"));
+            if (error != std::errc::no_such_file_or_directory && error)
+                return Result<void>(SmithError::fromErrno(error.value()));
+
+            // Preserve source symlinks as links; never recursively follow them
+            // into locations outside the requested source tree.
+            fs::copy(src, dst, fs::copy_options::recursive |
+                               fs::copy_options::overwrite_existing |
+                               fs::copy_options::copy_symlinks);
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
             return Result<void>(SmithError::fromErrno(ex.code().value()));
@@ -248,7 +266,16 @@ public:
     }
 
     Result<void> moveFile(const std::string& src, const std::string& dst) {
+        if (src.empty() || dst.empty() || src.size() > 4096 || dst.size() > 4096)
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "move paths must be non-empty and no longer than 4096 bytes"));
+        if (fs::path(src).lexically_normal() == fs::path(dst).lexically_normal())
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "source and destination paths must differ"));
         try {
+            // rename moves a final-component symlink itself; it does not follow
+            // its target. Parent-directory traversal remains subject to normal
+            // filesystem permissions and the explicit approval boundary.
             fs::rename(src, dst);
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
@@ -259,18 +286,26 @@ public:
     }
 
     Result<void> deleteFile(const std::string& path, bool recursive) {
+        if (path.empty() || path.size() > 4096)
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "delete path must be non-empty and no longer than 4096 bytes"));
         try {
-            if (!fs::exists(path)) {
-                return Result<void>(SmithError(ErrorCategory::NotFound, 0,
+            std::error_code error;
+            const auto status = fs::symlink_status(path, error);
+            if (error == std::errc::no_such_file_or_directory ||
+                (!error && status.type() == fs::file_type::not_found)) {
+                return Result<void>(SmithError(ErrorCategory::NotFound, ENOENT,
                     "path does not exist: " + path));
             }
+            if (error) return Result<void>(SmithError::fromErrno(error.value()));
+
+            // symlink_status treats dangling links as existing. remove_all on
+            // a symlink removes the link itself rather than traversing its target.
             if (recursive) {
                 fs::remove_all(path);
-            } else {
-                if (!fs::remove(path)) {
-                    return Result<void>(SmithError(ErrorCategory::Io, 0,
-                        "failed to remove: " + path));
-                }
+            } else if (!fs::remove(path)) {
+                return Result<void>(SmithError(ErrorCategory::Io, EIO,
+                    "failed to remove: " + path));
             }
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
