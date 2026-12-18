@@ -235,3 +235,34 @@ TEST(PermissionManagerTest, RuntimePolicyApiCannotWeakenOrRemoveBuiltInPolicy) {
     ASSERT_TRUE(policy.ok());
     EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
 }
+
+
+TEST(PermissionManagerTest, RejectsInvalidRuntimePolicyValues) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+
+    PermissionPolicy emptyName;
+    emptyName.classification = OperationClass::ReadOnly;
+    emptyName.defaultDecision = PermissionDecision::Allow;
+    EXPECT_FALSE(pm.addPolicy(emptyName).ok());
+
+    PermissionPolicy invalidEnum;
+    invalidEnum.toolName = "custom.invalid";
+    invalidEnum.classification = static_cast<OperationClass>(99);
+    invalidEnum.defaultDecision = PermissionDecision::Allow;
+    EXPECT_FALSE(pm.addPolicy(invalidEnum).ok());
+
+    PermissionPolicy negativeLimit;
+    negativeLimit.toolName = "custom.negative-limit";
+    negativeLimit.classification = OperationClass::ReadOnly;
+    negativeLimit.defaultDecision = PermissionDecision::Allow;
+    negativeLimit.rateLimitPerMinute = -1;
+    EXPECT_FALSE(pm.addPolicy(negativeLimit).ok());
+
+    PermissionPolicy emptyIdentity;
+    emptyIdentity.toolName = "custom.empty-identity";
+    emptyIdentity.classification = OperationClass::Sensitive;
+    emptyIdentity.defaultDecision = PermissionDecision::Deny;
+    emptyIdentity.allowedUsers = {""};
+    EXPECT_FALSE(pm.addPolicy(emptyIdentity).ok());
+}
