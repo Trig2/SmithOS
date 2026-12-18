@@ -170,15 +170,29 @@ public:
             prefixParse.ec == std::errc{} &&
             prefixParse.ptr == netmask.data() + netmask.size() &&
             prefix >= 0 && prefix <= 32;
-        const bool validNetmask = validPrefix ||
-            inet_pton(AF_INET, netmask.c_str(), &parsedMask) == 1;
+        int addressPrefix = -1;
+        if (validPrefix) {
+            addressPrefix = prefix;
+        } else if (inet_pton(AF_INET, netmask.c_str(), &parsedMask) == 1) {
+            const uint32_t mask = ntohl(parsedMask.s_addr);
+            bool zeroSeen = false;
+            bool contiguous = true;
+            for (int bit = 31; bit >= 0; --bit) {
+                const bool set = (mask & (uint32_t{1} << bit)) != 0;
+                if (!set) zeroSeen = true;
+                else if (zeroSeen) contiguous = false;
+                if (set) ++addressPrefix;
+            }
+            if (!contiguous) addressPrefix = -1;
+        }
         if (inet_pton(AF_INET, ip.c_str(), &parsedIp) != 1 ||
-            !validNetmask ||
+            addressPrefix < 0 ||
             (!gateway.empty() && inet_pton(AF_INET, gateway.c_str(), &parsedGateway) != 1)) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "invalid IPv4 address, prefix/netmask, or gateway"));
+                "invalid IPv4 address, contiguous prefix/netmask, or gateway"));
         }
-        std::string address = ip + "/" + netmask;
+        // iproute2 expects CIDR prefix notation, not a dotted netmask.
+        std::string address = ip + "/" + std::to_string(addressPrefix);
         auto configured = runNetworkCommand({"ip", "addr", "replace", address, "dev", interface});
         if (!configured.ok()) return configured;
         if (!gateway.empty())
