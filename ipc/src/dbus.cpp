@@ -62,6 +62,18 @@ std::string canonicalValue(const DBusValue& value) {
 }
 } // namespace
 
+Result<std::string> DBusCallContext::verifiedPrincipal() const {
+    if (sender.empty() || sender.front() != ':' ||
+        !dbus_validate_bus_name(sender.c_str(), nullptr) ||
+        !hasUnixUser || !hasUnixProcess || processId == 0) {
+        return SmithError(ErrorCategory::Permission, 0,
+            "verified D-Bus principal requires a unique sender name, daemon-verified UID, and nonzero PID");
+    }
+    return std::string("dbus-sender:") + sender +
+        "|unix-process:" + std::to_string(processId) +
+        "|unix-user:" + std::to_string(userId);
+}
+
 std::map<std::string, std::string> canonicalizeArguments(
     const std::vector<DBusValue>& arguments) {
     std::map<std::string, std::string> canonical;
