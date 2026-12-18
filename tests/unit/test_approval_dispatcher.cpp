@@ -108,7 +108,12 @@ TEST(ApprovalDispatcherTest, ExecutesStoredArgumentsWithoutClientReplacement) {
     ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
         [&](const std::vector<smithos::ipc::DBusValue>& args) {
             ++executions;
-            ASSERT_EQ(args.size(), 2u);
+            EXPECT_EQ(args.size(), 2u);
+            if (args.size() != 2) {
+                return smithos::core::Result<void>(smithos::core::SmithError(
+                    smithos::core::ErrorCategory::InvalidArgument, 0,
+                    "filesystem.delete test executor received an invalid argument count"));
+            }
             EXPECT_EQ(std::get<std::string>(args[0]), "/tmp/approved-target");
             EXPECT_TRUE(std::get<bool>(args[1]));
             return smithos::core::Result<void>{};
