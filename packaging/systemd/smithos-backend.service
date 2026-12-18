@@ -22,6 +22,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only
 ProtectKernelTunables=true
+ReadWritePaths=/sys/class/backlight
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
