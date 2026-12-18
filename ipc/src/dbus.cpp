@@ -115,6 +115,46 @@ static std::string legacyString(const DBusValue& value) {
     }, value);
 }
 
+static bool resolveUnixProcessId(DBusConnection* connection, const char* sender,
+                                 uint32_t& processId) {
+    if (!connection || !sender || !*sender) return false;
+
+    DBusMessage* request = dbus_message_new_method_call(
+        DBUS_SERVICE_DBUS, DBUS_PATH_DBUS, DBUS_INTERFACE_DBUS,
+        "GetConnectionUnixProcessID");
+    if (!request) return false;
+
+    DBusMessageIter args;
+    dbus_message_iter_init_append(request, &args);
+    const char* destination = sender;
+    if (!dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &destination)) {
+        dbus_message_unref(request);
+        return false;
+    }
+
+    DBusError error;
+    dbus_error_init(&error);
+    DBusMessage* response = dbus_connection_send_with_reply_and_block(
+        connection, request, 5000, &error);
+    dbus_message_unref(request);
+
+    bool resolved = false;
+    if (response && !dbus_error_is_set(&error)) {
+        DBusMessageIter result;
+        if (dbus_message_iter_init(response, &result) &&
+            dbus_message_iter_get_arg_type(&result) == DBUS_TYPE_UINT32) {
+            dbus_uint32_t pid = 0;
+            dbus_message_iter_get_basic(&result, &pid);
+            processId = static_cast<uint32_t>(pid);
+            resolved = true;
+        }
+    }
+
+    if (response) dbus_message_unref(response);
+    if (dbus_error_is_set(&error)) dbus_error_free(&error);
+    return resolved;
+}
+
 static bool legacyValues(const std::vector<std::string>& strings, const std::string& signature,
                         std::vector<DBusValue>& values) {
     if (!dbus_signature_validate(signature.c_str(), nullptr)) return false;
@@ -227,13 +267,8 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                 }
 
                 if (contextResolved) {
-                    dbus_error_init(&identityError);
-                    const unsigned long pid = dbus_bus_get_unix_process_id(conn, sender, &identityError);
-                    if (!dbus_error_is_set(&identityError) && pid <= UINT32_MAX) {
-                        callContext.processId = static_cast<uint32_t>(pid);
-                        callContext.hasUnixProcess = true;
-                    }
-                    if (dbus_error_is_set(&identityError)) dbus_error_free(&identityError);
+                    callContext.hasUnixProcess = resolveUnixProcessId(
+                        conn, sender, callContext.processId);
                 }
             }
         }
