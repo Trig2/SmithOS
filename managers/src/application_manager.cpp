@@ -11,6 +11,8 @@
 #include <string>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
+#include <signal.h>
 #include <pwd.h>
 
 namespace smithos::managers {
@@ -25,6 +27,26 @@ using smithos::ipc::DBusSignalInfo;
 namespace fs = std::filesystem;
 
 namespace {
+static Result<void> signalProcessWithPidFd(int pid, int signal) {
+    if (pid <= 1 || signal <= 0 || signal >= NSIG) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "process signaling requires pid > 1 and a valid signal"));
+    }
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    const int pidfd = static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
+    if (pidfd < 0) return Result<void>(SmithError::fromErrno(errno));
+    const int result = static_cast<int>(syscall(SYS_pidfd_send_signal, pidfd, signal, nullptr, 0));
+    const int savedErrno = errno;
+    close(pidfd);
+    if (result != 0) return Result<void>(SmithError::fromErrno(savedErrno));
+    return Result<void>(SmithError::Ok());
+#else
+    return Result<void>(SmithError(ErrorCategory::Service, 0,
+        "safe process signaling requires Linux pidfd support"));
+#endif
+}
+
+
 bool validPackageName(const std::string& packageName) {
     if (packageName.empty() || packageName.size() > 128) return false;
     const auto isLowerOrDigit = [](unsigned char ch) {
@@ -216,14 +238,7 @@ public:
     }
 
     Result<void> terminateApplication(int pid) {
-        if (pid <= 1) {
-            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "application termination requires a PID greater than 1"));
-        }
-        if (kill(pid, SIGTERM) != 0) {
-            return Result<void>(SmithError::fromErrno(errno));
-        }
-        return Result<void>(SmithError::Ok());
+        return signalProcessWithPidFd(pid, SIGTERM);
     }
 
     Result<void> installPackage(const std::string& packageName) {
