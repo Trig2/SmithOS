@@ -94,3 +94,58 @@ TEST(ApprovalDispatcherTest, RejectsChangedIdentityOperationOrArguments) {
         "other.operation", args, "1000").ok());
     EXPECT_EQ(executions, 0);
 }
+
+TEST(ApprovalDispatcherTest, ExecutesStoredArgumentsWithoutClientReplacement) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>& args) {
+            ++executions;
+            ASSERT_EQ(args.size(), 2u);
+            EXPECT_EQ(std::get<std::string>(args[0]), "/tmp/approved-target");
+            EXPECT_TRUE(std::get<bool>(args[1]));
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    const std::string requester = "dbus-sender::1.42|unix-user:1000";
+    const std::vector<smithos::ipc::DBusValue> original{
+        std::string("/tmp/approved-target"), true};
+    auto id = dispatcher.request(requester, "filesystem.delete", original);
+    ASSERT_TRUE(id.ok());
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    ASSERT_TRUE(dispatcher.executeStored(id.value(), requester, "1000").ok());
+    EXPECT_EQ(executions, 1);
+    EXPECT_FALSE(dispatcher.executeStored(id.value(), requester, "1000").ok());
+    EXPECT_EQ(executions, 1);
+}
+
+TEST(ApprovalDispatcherTest, StoredExecutionRejectsDifferentRequester) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [](const std::vector<smithos::ipc::DBusValue>&) {
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    auto id = dispatcher.request("dbus-sender::1.42|unix-user:1000",
+        "filesystem.delete", {std::string("/tmp/target"), false});
+    ASSERT_TRUE(id.ok());
+    EXPECT_FALSE(dispatcher.executeStored(id.value(),
+        "dbus-sender::1.99|unix-user:1000", "1000").ok());
+}
