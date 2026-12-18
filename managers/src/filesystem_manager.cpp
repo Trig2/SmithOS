@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sys/inotify.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <pwd.h>
@@ -55,6 +56,80 @@ int openParentDirectoryNoSymlinks(const std::string& requestedPath, std::string&
     const int root = open(absolute ? "/" : ".",
                          O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return -1;
+
+int removeEntryAt(int parentFd, const char* name) {
+    struct stat initial{};
+    if (fstatat(parentFd, name, &initial, AT_SYMLINK_NOFOLLOW) != 0)
+        return -1;
+
+    if (!S_ISDIR(initial.st_mode))
+        return unlinkat(parentFd, name, 0);
+
+    const int childFd = openat(parentFd, name,
+        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (childFd < 0) return -1;
+
+    struct stat opened{};
+    if (fstat(childFd, &opened) != 0 ||
+        opened.st_dev != initial.st_dev || opened.st_ino != initial.st_ino) {
+        const int error = errno ? errno : ESTALE;
+        close(childFd);
+        errno = error;
+        return -1;
+    }
+
+    const int scanFd = dup(childFd);
+    if (scanFd < 0) {
+        const int error = errno;
+        close(childFd);
+        errno = error;
+        return -1;
+    }
+    DIR* directory = fdopendir(scanFd);
+    if (!directory) {
+        const int error = errno;
+        close(scanFd);
+        close(childFd);
+        errno = error;
+        return -1;
+    }
+
+    int result = 0;
+    errno = 0;
+    while (dirent* entry = readdir(directory)) {
+        if (std::strcmp(entry->d_name, ".") == 0 ||
+            std::strcmp(entry->d_name, "..") == 0)
+            continue;
+        if (removeEntryAt(childFd, entry->d_name) != 0) {
+            result = -1;
+            break;
+        }
+        errno = 0;
+    }
+    const int scanError = errno;
+    closedir(directory);
+    if (result == 0 && scanError != 0) {
+        result = -1;
+        errno = scanError;
+    }
+
+    struct stat current{};
+    if (result == 0 &&
+        (fstatat(parentFd, name, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+         !S_ISDIR(current.st_mode) ||
+         current.st_dev != opened.st_dev || current.st_ino != opened.st_ino)) {
+        result = -1;
+        if (errno == 0) errno = ESTALE;
+    }
+
+    const int savedError = errno;
+    close(childFd);
+    if (result != 0) {
+        errno = savedError;
+        return -1;
+    }
+    return unlinkat(parentFd, name, AT_REMOVEDIR);
+}
 
 #if defined(SYS_openat2)
     struct open_how how{};
@@ -448,30 +523,22 @@ public:
         if (path.empty() || path.size() > 4096)
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "delete path must be non-empty and no longer than 4096 bytes"));
-        try {
-            std::error_code error;
-            const auto status = fs::symlink_status(path, error);
-            if (error == std::errc::no_such_file_or_directory ||
-                (!error && status.type() == fs::file_type::not_found)) {
-                return Result<void>(SmithError(ErrorCategory::NotFound, ENOENT,
-                    "path does not exist: " + path));
-            }
-            if (error) return Result<void>(SmithError::fromErrno(error.value()));
 
-            // symlink_status treats dangling links as existing. remove_all on
-            // a symlink removes the link itself rather than traversing its target.
-            if (recursive) {
-                fs::remove_all(path);
-            } else if (!fs::remove(path)) {
-                return Result<void>(SmithError(ErrorCategory::Io, EIO,
-                    "failed to remove: " + path));
-            }
-            return Result<void>(SmithError::Ok());
-        } catch (const fs::filesystem_error& ex) {
-            return Result<void>(SmithError::fromErrno(ex.code().value()));
-        } catch (const std::exception& ex) {
-            return Result<void>(SmithError(ErrorCategory::Io, 0, ex.what()));
+        std::string leaf;
+        const int parent = openParentDirectoryNoSymlinks(path, leaf);
+        if (parent < 0)
+            return Result<void>(SmithError::fromErrno(errno));
+
+        int result;
+        if (recursive) {
+            result = removeEntryAt(parent, leaf.c_str());
+        } else {
+            result = unlinkat(parent, leaf.c_str(), 0);
         }
+        const int error = errno;
+        close(parent);
+        if (result != 0) return Result<void>(SmithError::fromErrno(error));
+        return Result<void>(SmithError::Ok());
     }
 
     Result<void> createDirectory(const std::string& path) {
