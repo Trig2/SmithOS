@@ -155,13 +155,20 @@ Result<AuthorizationResult> PermissionManager::authorize(const AuthorizationRequ
     if (policy.rateLimitPerMinute > 0) {
         const auto now = std::chrono::steady_clock::now();
         const auto cutoff = now - std::chrono::minutes(1);
-        const std::string key = request.toolName + "\n" + request.userId;
-        auto& history = requestHistory_[key];
-
-        while (!history.empty() && history.front() <= cutoff) {
-            history.pop_front();
+        for (auto entry = requestHistory_.begin(); entry != requestHistory_.end();) {
+            auto& timestamps = entry->second;
+            while (!timestamps.empty() && timestamps.front() <= cutoff) {
+                timestamps.pop_front();
+            }
+            if (timestamps.empty()) {
+                entry = requestHistory_.erase(entry);
+            } else {
+                ++entry;
+            }
         }
 
+        const std::string key = request.toolName + "\n" + request.userId;
+        auto& history = requestHistory_[key];
         if (history.size() >= static_cast<size_t>(policy.rateLimitPerMinute)) {
             result.decision = PermissionDecision::Deny;
             result.reason = "authorization rate limit exceeded";
