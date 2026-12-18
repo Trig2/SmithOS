@@ -100,11 +100,11 @@ void PermissionManager::loadDefaultPolicies() {
 
     policies_["hardware.info"] = {"hardware.info", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["network.info"] = {"network.info", OperationClass::ReadOnly, PermissionDecision::Allow};
-    policies_["network.interface.up"] = {"network.interface.up", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
-    policies_["network.interface.down"] = {"network.interface.down", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
-    policies_["network.static_ip"] = {"network.static_ip", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
-    policies_["network.dhcp"] = {"network.dhcp", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
-    policies_["network.dns"] = {"network.dns", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
+    policies_["network.interface.up"] = {"network.interface.up", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["network.interface.down"] = {"network.interface.down", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["network.static_ip"] = {"network.static_ip", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["network.dhcp"] = {"network.dhcp", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["network.dns"] = {"network.dns", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
     policies_["power.info"] = {"power.info", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["power.suspend"] = {"power.suspend", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
     policies_["power.hibernate"] = {"power.hibernate", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
