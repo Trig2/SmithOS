@@ -115,8 +115,15 @@ public:
             perm[9] = (st.st_mode & S_IXOTH) ? 'x' : '-';
             info.permissions = perm;
 
-            struct passwd* pw = getpwuid(st.st_uid);
-            info.owner = pw ? pw->pw_name : std::to_string(st.st_uid);
+            struct passwd pwd{};
+            struct passwd* pw = nullptr;
+            long bufferSize = sysconf(_SC_GETPW_R_SIZE_MAX);
+            if (bufferSize < 1024) bufferSize = 16384;
+            std::vector<char> passwdBuffer(static_cast<std::size_t>(bufferSize));
+            const int lookupResult = getpwuid_r(st.st_uid, &pwd, passwdBuffer.data(),
+                                                passwdBuffer.size(), &pw);
+            info.owner = (lookupResult == 0 && pw && pwd.pw_name)
+                ? pwd.pw_name : std::to_string(st.st_uid);
 
             struct group* gr = getgrgid(st.st_gid);
             info.group = gr ? gr->gr_name : std::to_string(st.st_gid);
