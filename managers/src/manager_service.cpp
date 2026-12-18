@@ -71,6 +71,11 @@ static std::string permissionToolFor(const std::string& service, const std::stri
             if (starts("Get")) return "hardware.info";
         } else if (domain == "network") {
             if (starts("Get") || starts("List")) return "network.info";
+            if (method == "SetInterfaceUp") return "network.interface.up";
+            if (method == "SetInterfaceDown") return "network.interface.down";
+            if (method == "SetStaticIP") return "network.static_ip";
+            if (method == "SetDHCP") return "network.dhcp";
+            if (method == "SetDnsServers") return "network.dns";
         } else if (domain == "power") {
             if (starts("Get") || method == "IsOnBattery") return "power.info";
         }
