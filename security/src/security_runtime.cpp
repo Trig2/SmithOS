@@ -47,7 +47,10 @@ Result<std::filesystem::path> auditDatabasePath() {
 
 SecurityRuntime::SecurityRuntime()
     : Service("security"),
-      approvalService_(approvalManager_, auditLogger_, polkitAuthority_),
+      approvalService_(approvalManager_, auditLogger_, polkitAuthority_,
+          [this](const smithos::ipc::DBusCallContext& caller, const std::string& requestId) {
+              return executeApprovalForCaller(caller, requestId);
+          }),
       executionGate_(approvalManager_, auditLogger_),
       approvalDispatcher_(approvalManager_, executionGate_) {}
 
@@ -175,6 +178,24 @@ Result<void> SecurityRuntime::executeApproved(
     }
 
     return executionGate_.execute(requestId, exactRequest, auditUserId, executor);
+}
+
+Result<void> SecurityRuntime::executeApprovalForCaller(
+    const smithos::ipc::DBusCallContext& caller,
+    const std::string& requestId) {
+    if (caller.sender.empty() || !caller.hasUnixUser) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved execution requires daemon-verified D-Bus sender and UID"));
+    }
+    if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "security runtime is not running"));
+    }
+
+    const std::string userId = std::to_string(caller.userId);
+    const std::string requesterPrincipal = "unix-user:" + userId;
+    return approvalDispatcher_.executeStored(
+        requestId, requesterPrincipal, userId);
 }
 
 } // namespace smithos::security
