@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <limits>
+#include <charconv>
 
 namespace smithos::managers {
 
@@ -24,6 +25,19 @@ using smithos::core::Result;
 using smithos::core::SmithError;
 using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
+
+template <typename Integer>
+static bool parseSysfsInteger(const std::string& raw, Integer& value) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
+           *begin == '\\n' || *begin == '\\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
+           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    if (begin == end) return false;
+    const auto parsed = std::from_chars(begin, end, value, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
 
 static std::string readFile(const std::string& path) {
     std::ifstream file(path);
@@ -54,13 +68,10 @@ public:
                 info.present = true;
                 info.name = name;
                 std::string capacityStr = readFile(entry.path() / "capacity");
-                if (!capacityStr.empty()) {
-                    try {
-                        const int capacity = std::stoi(capacityStr);
-                        if (capacity >= 0 && capacity <= 100) info.percent = capacity;
-                    } catch (const std::exception&) {
-                        info.percent = 0;
-                    }
+                int capacity = 0;
+                if (parseSysfsInteger(capacityStr, capacity) &&
+                    capacity >= 0 && capacity <= 100) {
+                    info.percent = capacity;
                 }
                 std::string status = readFile(entry.path() / "status");
                 if (!status.empty() && status.back() == '\n') status.pop_back();
@@ -69,20 +80,17 @@ public:
                 std::string energyNow = readFile(entry.path() / "energy_now");
                 std::string powerNow = readFile(entry.path() / "power_now");
                 if (!energyNow.empty() && !powerNow.empty()) {
-                    try {
-                        const uint64_t energy = std::stoull(energyNow);
-                        const uint64_t power = std::stoull(powerNow);
-                        if (power > 0) {
-                            const long double minutes =
-                                (static_cast<long double>(energy) * 60.0L) /
-                                static_cast<long double>(power);
-                            if (minutes >= 0.0L &&
-                                minutes <= static_cast<long double>(std::numeric_limits<int>::max())) {
-                                info.timeRemaining = static_cast<int>(minutes);
-                            }
+                    uint64_t energy = 0;
+                    uint64_t power = 0;
+                    if (parseSysfsInteger(energyNow, energy) &&
+                        parseSysfsInteger(powerNow, power) && power > 0) {
+                        const long double minutes =
+                            (static_cast<long double>(energy) * 60.0L) /
+                            static_cast<long double>(power);
+                        if (minutes >= 0.0L &&
+                            minutes <= static_cast<long double>(std::numeric_limits<int>::max())) {
+                            info.timeRemaining = static_cast<int>(minutes);
                         }
-                    } catch (const std::exception&) {
-                        info.timeRemaining = -1;
                     }
                 }
                 break;
@@ -170,11 +178,7 @@ public:
             std::string maxStr = readFile(entry.path() / "max_brightness");
             if (!maxStr.empty()) {
                 int maxBrightness = 0;
-                try {
-                    maxBrightness = std::stoi(maxStr);
-                } catch (const std::exception&) {
-                    continue;
-                }
+                if (!parseSysfsInteger(maxStr, maxBrightness)) continue;
                 if (maxBrightness <= 0) continue;
                 const int brightness = static_cast<int>(
                     (static_cast<int64_t>(maxBrightness) * percent) / 100);
@@ -193,16 +197,14 @@ public:
             std::string maxStr = readFile(entry.path() / "max_brightness");
             std::string curStr = readFile(entry.path() / "brightness");
             if (!maxStr.empty() && !curStr.empty()) {
-                try {
-                    const int maxBrightness = std::stoi(maxStr);
-                    const int curBrightness = std::stoi(curStr);
-                    if (maxBrightness <= 0 || curBrightness < 0 || curBrightness > maxBrightness)
-                        continue;
-                    return Result<int>(static_cast<int>(
-                        (static_cast<int64_t>(curBrightness) * 100) / maxBrightness));
-                } catch (const std::exception&) {
-                    continue;
-                }
+                int maxBrightness = 0;
+                int curBrightness = 0;
+                if (!parseSysfsInteger(maxStr, maxBrightness) ||
+                    !parseSysfsInteger(curStr, curBrightness) ||
+                    maxBrightness <= 0 || curBrightness < 0 ||
+                    curBrightness > maxBrightness) continue;
+                return Result<int>(static_cast<int>(
+                    (static_cast<int64_t>(curBrightness) * 100) / maxBrightness));
             }
         }
         return Result<int>(SmithError(ErrorCategory::NotFound, 0, "no backlight device"));
@@ -235,7 +237,10 @@ public:
         bool outputTruncated = false;
         char buffer[512];
         ssize_t count;
-        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+        while (true) {
+            count = read(pipefd[0], buffer, sizeof(buffer));
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
             const size_t available = maximumProfileOutput > output.size()
                 ? maximumProfileOutput - output.size() : 0;
             const size_t captured = std::min(available, static_cast<size_t>(count));
