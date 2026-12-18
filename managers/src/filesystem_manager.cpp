@@ -344,11 +344,11 @@ Result<void> FilesystemManager::writeFile(const std::string& path, const std::st
     return impl_->writeFile(path, content);
 }
 
-Result<void> FilesystemManager::watchDirectory(const std::string& path) {
+Result<void> FilesystemManager::watchDirectory(const std::string&) {
     return Result<void>(SmithError(ErrorCategory::Io, 0, "not implemented"));
 }
 
-Result<void> FilesystemManager::unwatchDirectory(const std::string& path) {
+Result<void> FilesystemManager::unwatchDirectory(const std::string&) {
     return Result<void>(SmithError(ErrorCategory::Io, 0, "not implemented"));
 }
 
