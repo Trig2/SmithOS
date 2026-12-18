@@ -17,6 +17,8 @@
 #include <signal.h>
 #include <pwd.h>
 #include <charconv>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 namespace smithos::managers {
 
@@ -148,7 +150,39 @@ public:
         info.categories.clear();
         info.description = "";
 
-        std::ifstream file(path);
+        constexpr std::size_t maximumDesktopFileSize = 256 * 1024;
+        const int desktopFd = open(path.c_str(),
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (desktopFd < 0) return info;
+        struct stat metadata{};
+        if (fstat(desktopFd, &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+            metadata.st_size < 0 ||
+            static_cast<uint64_t>(metadata.st_size) > maximumDesktopFileSize) {
+            close(desktopFd);
+            return info;
+        }
+
+        std::string desktopContents;
+        desktopContents.reserve(static_cast<std::size_t>(metadata.st_size));
+        char buffer[4096];
+        while (desktopContents.size() <= maximumDesktopFileSize) {
+            const ssize_t count = read(desktopFd, buffer, sizeof(buffer));
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                close(desktopFd);
+                return info;
+            }
+            if (count == 0) break;
+            if (desktopContents.size() + static_cast<std::size_t>(count) >
+                maximumDesktopFileSize) {
+                close(desktopFd);
+                return info;
+            }
+            desktopContents.append(buffer, static_cast<std::size_t>(count));
+        }
+        close(desktopFd);
+
+        std::istringstream file(desktopContents);
         std::string line;
         bool inDesktopEntry = false;
 
@@ -188,12 +222,24 @@ public:
     Result<std::vector<ApplicationInfo>> listApplications() {
         std::vector<ApplicationInfo> result;
         try {
+            constexpr std::size_t maximumApplications = 10000;
             for (const auto& dir : getDesktopDirs()) {
-                if (!fs::exists(dir) || !fs::is_directory(dir)) continue;
-                for (const auto& entry : fs::directory_iterator(dir)) {
-                    if (entry.path().extension() == ".desktop") {
-                        result.push_back(parseDesktopFile(entry.path()));
+                std::error_code directoryError;
+                if (!fs::is_directory(dir, directoryError) || directoryError) continue;
+                fs::directory_iterator entry(dir, directoryError);
+                const fs::directory_iterator end;
+                if (directoryError) continue;
+                while (entry != end) {
+                    std::error_code typeError;
+                    if (entry->path().extension() == ".desktop" &&
+                        !entry->is_symlink(typeError) && !typeError) {
+                        result.push_back(parseDesktopFile(entry->path()));
+                        if (result.size() >= maximumApplications) {
+                            return Result<std::vector<ApplicationInfo>>(std::move(result));
+                        }
                     }
+                    entry.increment(directoryError);
+                    if (directoryError) break;
                 }
             }
             return Result<std::vector<ApplicationInfo>>(std::move(result));
