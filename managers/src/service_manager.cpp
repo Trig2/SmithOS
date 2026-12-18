@@ -320,36 +320,42 @@ Result<void> ServiceManager::registerMethods() {
          }},
         {"GetServiceInfo", "s", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetServiceInfo expects one unit name"));
              auto res = getServiceInfo(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().name});
          }},
         {"StartService", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "StartService expects one unit name"));
              auto res = startService(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"StopService", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "StopService expects one unit name"));
              auto res = stopService(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"RestartService", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "RestartService expects one unit name"));
              auto res = restartService(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"EnableService", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "EnableService expects one unit name"));
              auto res = enableService(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
         {"DisableService", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "DisableService expects one unit name"));
              auto res = disableService(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
@@ -373,6 +379,7 @@ Result<void> ServiceManager::registerMethods() {
          }},
         {"GetServiceStatus", "s", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetServiceStatus expects one unit name"));
              auto res = getServiceStatus(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
