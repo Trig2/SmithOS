@@ -66,12 +66,14 @@ void PermissionManager::loadDefaultPolicies() {
     policies_["filesystem.search"] = {"filesystem.search", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["filesystem.info"] = {"filesystem.info", OperationClass::ReadOnly, PermissionDecision::Allow};
 
-    policies_["filesystem.write"] = {"filesystem.write", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-    policies_["filesystem.copy"] = {"filesystem.copy", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-    policies_["filesystem.move"] = {"filesystem.move", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-    policies_["filesystem.mkdir"] = {"filesystem.mkdir", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-
-    policies_["filesystem.delete"] = {"filesystem.delete", OperationClass::Destructive, PermissionDecision::RequireConfirmation, {}, {}, true};
+    // The system daemon runs with elevated privileges and these methods accept
+    // caller-supplied paths. Treat every mutation as privileged, even when the
+    // requested change appears reversible, and require a human approval.
+    policies_["filesystem.write"] = {"filesystem.write", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["filesystem.copy"] = {"filesystem.copy", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["filesystem.move"] = {"filesystem.move", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["filesystem.mkdir"] = {"filesystem.mkdir", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["filesystem.delete"] = {"filesystem.delete", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
 
     policies_["process.list"] = {"process.list", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["process.info"] = {"process.info", OperationClass::ReadOnly, PermissionDecision::Allow};
