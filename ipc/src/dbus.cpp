@@ -476,14 +476,25 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
     dbus_message_iter_init(replyMsg, &replyIter);
     int type;
     while ((type = dbus_message_iter_get_arg_type(&replyIter)) != DBUS_TYPE_INVALID) {
-        if (type != DBUS_TYPE_STRING) {
+        if (type == DBUS_TYPE_STRING) {
+            const char* str = nullptr;
+            dbus_message_iter_get_basic(&replyIter, &str);
+            reply.push_back(str ? str : "");
+        } else if (type == DBUS_TYPE_ARRAY &&
+                   dbus_message_iter_get_element_type(&replyIter) == DBUS_TYPE_STRING) {
+            DBusMessageIter arrayIter;
+            dbus_message_iter_recurse(&replyIter, &arrayIter);
+            while (dbus_message_iter_get_arg_type(&arrayIter) != DBUS_TYPE_INVALID) {
+                const char* str = nullptr;
+                dbus_message_iter_get_basic(&arrayIter, &str);
+                reply.push_back(str ? str : "");
+                dbus_message_iter_next(&arrayIter);
+            }
+        } else {
             dbus_message_unref(replyMsg);
             return Result<void>(SmithError(ErrorCategory::Ipc, 0,
-                "legacy D-Bus callMethod cannot decode non-string reply; use the typed overload"));
+                "legacy D-Bus callMethod cannot decode this reply type; use the typed overload"));
         }
-        const char* str = nullptr;
-        dbus_message_iter_get_basic(&replyIter, &str);
-        reply.push_back(str ? str : "");
         dbus_message_iter_next(&replyIter);
     }
 
