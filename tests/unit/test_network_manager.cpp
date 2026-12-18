@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/network_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -81,4 +82,23 @@ TEST(NetworkManagerTest, GetConnectionInfo) {
     EXPECT_NE(result.value().find(firstIface), std::string::npos);
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(NetworkManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    NetworkManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+    EXPECT_FALSE(security.registerApprovedOperation("network.interface.up", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.interface.down", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.static_ip", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.dhcp", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.dns", duplicateExecutor).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
