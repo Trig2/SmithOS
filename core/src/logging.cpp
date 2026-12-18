@@ -1,5 +1,6 @@
 #include "smithos/core/logging.hpp"
 
+#include <ctime>
 #include <iostream>
 #include <iomanip>
 #include <sstream>
@@ -25,7 +26,7 @@ LogLevel Logger::level() const {
 
 void Logger::setOutput(std::ostream* output) {
     std::lock_guard<std::mutex> lock(mutex_);
-    output_ = output;
+    output_ = output ? output : &std::clog;
 }
 
 std::ostream* Logger::output() const {
@@ -46,22 +47,29 @@ std::string Logger::formatLevel(LogLevel level) const {
 }
 
 std::string Logger::formatTimestamp(Timestamp ts) const {
-    auto time = std::chrono::system_clock::to_time_t(ts);
+    const auto time = std::chrono::system_clock::to_time_t(ts);
+    std::tm utcTime{};
+#if defined(_WIN32)
+    gmtime_s(&utcTime, &time);
+#else
+    gmtime_r(&time, &utcTime);
+#endif
     std::ostringstream os;
-    os << std::put_time(std::gmtime(&time), "%Y-%m-%dT%H:%M:%SZ");
+    os << std::put_time(&utcTime, "%Y-%m-%dT%H:%M:%SZ");
     return os.str();
 }
 
 void Logger::log(LogLevel level, std::string component, std::string message) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (static_cast<int>(level) < static_cast<int>(level_)) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    *output_ << "[" << formatTimestamp(std::chrono::system_clock::now())
-             << "] [" << formatLevel(level)
-             << "] [" << component << "] " << message << "\n";
-    output_->flush();
+    std::ostream* destination = output_ ? output_ : &std::clog;
+    *destination << "[" << formatTimestamp(std::chrono::system_clock::now())
+                 << "] [" << formatLevel(level)
+                 << "] [" << component << "] " << message << "\n";
+    destination->flush();
 }
 
 void Logger::trace(std::string component, std::string message) {
