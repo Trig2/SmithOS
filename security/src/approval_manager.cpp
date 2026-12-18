@@ -1,5 +1,6 @@
 #include "smithos/security/approval_manager.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <sys/random.h>
@@ -113,6 +114,45 @@ smithos::core::Result<ApprovalSummary> ApprovalManager::getPending(const std::st
     const auto& entry = it->second;
     return ApprovalSummary{requestId, entry.request.requesterPrincipal,
                            entry.request.operation, entry.request.arguments, entry.expiresAt};
+}
+
+smithos::core::Result<std::vector<ApprovalSummary>> ApprovalManager::listPending(std::size_t limit) {
+    constexpr std::size_t kMaximumPendingResults = 500;
+    if (limit == 0 || limit > kMaximumPendingResults) {
+        return approvalError("pending approval limit must be between 1 and 500");
+    }
+
+    const auto now = std::chrono::system_clock::now();
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<ApprovalSummary> pending;
+    pending.reserve(std::min(limit, entries_.size()));
+
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (now >= it->second.expiresAt) {
+            it = entries_.erase(it);
+            continue;
+        }
+
+        const auto& entry = it->second;
+        if (entry.state == State::Pending) {
+            pending.push_back(ApprovalSummary{
+                it->first,
+                entry.request.requesterPrincipal,
+                entry.request.operation,
+                entry.request.arguments,
+                entry.expiresAt
+            });
+        }
+        ++it;
+    }
+
+    std::sort(pending.begin(), pending.end(),
+        [](const ApprovalSummary& left, const ApprovalSummary& right) {
+            if (left.expiresAt != right.expiresAt) return left.expiresAt < right.expiresAt;
+            return left.requestId < right.requestId;
+        });
+    if (pending.size() > limit) pending.resize(limit);
+    return pending;
 }
 
 void ApprovalManager::purgeExpired() {
