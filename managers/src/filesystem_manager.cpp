@@ -849,17 +849,27 @@ Result<void> FilesystemManager::registerMethods() {
              for(const auto& item:result.value()) out.emplace_back(item.path);
              return Result<std::vector<smithos::ipc::DBusValue>>(std::move(out));
          }},
-        {"CopyFile", "ss", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = copyFile(args[0], args[1]);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"CopyFile", "ss", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 2 || !std::holds_alternative<std::string>(args[0]) ||
+                 !std::holds_alternative<std::string>(args[1]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, EINVAL, "CopyFile expects two strings"));
+             auto res = copyFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
-        {"MoveFile", "ss", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = moveFile(args[0], args[1]);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"MoveFile", "ss", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 2 || !std::holds_alternative<std::string>(args[0]) ||
+                 !std::holds_alternative<std::string>(args[1]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, EINVAL, "MoveFile expects two strings"));
+             auto res = moveFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
         {"DeleteFile", "sb", "", {},
          [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<std::vector<smithos::ipc::DBusValue>> {
@@ -870,11 +880,15 @@ Result<void> FilesystemManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
              return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
-        {"CreateDirectory", "s", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = createDirectory(args[0]);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"CreateDirectory", "s", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 1 || !std::holds_alternative<std::string>(args[0]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, EINVAL, "CreateDirectory expects one string"));
+             auto res = createDirectory(std::get<std::string>(args[0]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
         {"ReadFile", "s", "s", {}, {},
          [this](const smithos::ipc::DBusCallContext& context,
@@ -889,11 +903,16 @@ Result<void> FilesystemManager::registerMethods() {
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>({result.value()});
          }},
-        {"WriteFile", "ss", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             auto res = writeFile(args[0], args[1]);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"WriteFile", "ss", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 2 || !std::holds_alternative<std::string>(args[0]) ||
+                 !std::holds_alternative<std::string>(args[1]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::InvalidArgument, EINVAL, "WriteFile expects two strings"));
+             auto res = writeFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
     };
 
