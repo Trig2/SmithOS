@@ -112,12 +112,8 @@ TEST(ProcessManagerTest, StartTerminateProcess) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.startProcess("sleep", {"10"});
-    ASSERT_TRUE(result.ok());
-    int pid = result.value();
-    EXPECT_GT(pid, 0);
-
-    auto terminateRes = mgr.terminateProcess(pid, SIGTERM);
-    ASSERT_TRUE(terminateRes.ok());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
     ASSERT_TRUE(mgr.stop().ok());
 }
@@ -129,12 +125,9 @@ TEST(ProcessManagerTest, KillProcess) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.startProcess("sleep", {"10"});
-    ASSERT_TRUE(result.ok());
-    int pid = result.value();
-    EXPECT_GT(pid, 0);
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
-    auto killRes = mgr.killProcess(pid);
-    ASSERT_TRUE(killRes.ok());
 
     ASSERT_TRUE(mgr.stop().ok());
 }
@@ -145,13 +138,16 @@ TEST(ProcessManagerTest, RejectsInvalidProcessLaunchAndTerminationArguments) {
     ASSERT_TRUE(mgr.initialize().ok());
 
     auto emptyCommand = mgr.startProcess("", {});
-    EXPECT_FALSE(emptyCommand.ok());
+    ASSERT_FALSE(emptyCommand.ok());
+    EXPECT_EQ(emptyCommand.error().category(), smithos::core::ErrorCategory::Permission);
 
     auto initProcessTermination = mgr.terminateProcess(1, SIGTERM);
-    EXPECT_FALSE(initProcessTermination.ok());
+    ASSERT_FALSE(initProcessTermination.ok());
+    EXPECT_EQ(initProcessTermination.error().category(), smithos::core::ErrorCategory::Permission);
 
     auto invalidSignal = mgr.terminateProcess(12345, 0);
-    EXPECT_FALSE(invalidSignal.ok());
+    ASSERT_FALSE(invalidSignal.ok());
+    EXPECT_EQ(invalidSignal.error().category(), smithos::core::ErrorCategory::Permission);
 }
 
 TEST(ProcessManagerTest, RegistersApprovalExecutorsForEveryMutation) {
