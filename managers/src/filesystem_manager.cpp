@@ -266,7 +266,7 @@ public:
         }
     }
 
-    Result<std::string> readFile(const std::string& path) {
+    Result<std::string> readFile(const std::string& path, uint32_t requiredOwner = UINT32_MAX) {
         constexpr std::size_t maximumFileSize = 16 * 1024 * 1024;
         const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) return Result<std::string>(SmithError::fromErrno(errno));
@@ -281,6 +281,13 @@ public:
             close(fd);
             return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "only regular files can be read through the filesystem manager"));
+        }
+        if (requiredOwner != UINT32_MAX &&
+            (metadata.st_uid != static_cast<uid_t>(requiredOwner) ||
+             !(metadata.st_mode & S_IRUSR))) {
+            close(fd);
+            return Result<std::string>(SmithError(ErrorCategory::Permission, EACCES,
+                "opened file is not caller-owned and readable"));
         }
         if (metadata.st_size < 0 ||
             static_cast<uint64_t>(metadata.st_size) > maximumFileSize) {
@@ -504,7 +511,7 @@ Result<void> FilesystemManager::registerMethods() {
              const auto& path=std::get<std::string>(args[0]);
              auto allowed=validateCallerHomePath(context.userId,path,false,true);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             auto result=readFile(allowed.value().string());
+             auto result=impl_->readFile(allowed.value().string(),context.userId);
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>({result.value()});
          }},
