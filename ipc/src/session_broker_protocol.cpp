@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <iterator>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -74,6 +75,7 @@ Result<std::vector<uint8_t>> encodeLaunchRequest(const LaunchRequest& request) {
     if (request.requestId == 0 || request.executable.empty() ||
         request.executable.front() != '/' ||
         request.executable.size() > kMaximumExecutableBytes ||
+        request.executable.find('\0') != std::string::npos ||
         request.arguments.size() > kMaximumArgumentCount)
         return invalid("invalid launch request fields");
 
