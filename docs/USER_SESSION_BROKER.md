@@ -2,7 +2,7 @@
 
 ## Status
 
-Design contract for the Phase 3 user-session launch boundary. This document does not claim that the broker is implemented. Until the broker is implemented, installed, and integration-tested, the privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-user listener, unprivileged broker accept loop, broker executable, and a systemd user unit attached to graphical-session.target. Backend logind session discovery/routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
 
 ## Security objective
 
@@ -44,8 +44,8 @@ The broker is a narrow execution boundary, not a general-purpose root-to-user sh
 
 ## Service and deployment requirements
 
-- Run one broker instance per logged-in graphical user using a systemd user service, not as root.
-- Install broker binaries and unit files with administrator-controlled ownership and permissions.
+- Run one broker instance per logged-in graphical user using the packaged systemd user service (`packaging/systemd/smithos-session-broker.service`), attached to `graphical-session.target`, not as root.
+- Install the broker binary under `/usr/lib/smithos` and the unit under `/usr/lib/systemd/user` with administrator-controlled ownership and permissions. The unit starts the executable as the logged-in user; it does not grant privilege.
 - The broker must verify its effective UID is nonzero and matches the owner of its runtime directory before accepting requests.
 - The backend must use logind/session metadata and filesystem ownership checks when locating the broker endpoint. It must reject stale runtime paths and inactive or remote sessions.
 - The broker must not expose a system-bus method that lets arbitrary desktop clients bypass the backend's policy and approval workflow.
