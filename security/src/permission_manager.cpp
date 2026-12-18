@@ -3,6 +3,7 @@
 #include "smithos/core/logging.hpp"
 
 #include <chrono>
+#include <cstddef>
 
 namespace smithos::security {
 
