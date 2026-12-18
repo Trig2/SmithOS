@@ -17,6 +17,9 @@
 #include <cerrno>
 #include <pwd.h>
 #include <limits.h>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 
 namespace smithos::managers {
 
@@ -28,6 +31,28 @@ using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
 
 namespace fs = std::filesystem;
+
+template <typename Integer>
+static bool parseInteger(const std::string& raw, Integer& value) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
+           *begin == '\\n' || *begin == '\\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
+           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    if (begin == end) return false;
+    const auto parsed = std::from_chars(begin, end, value, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
+static bool parseUptime(const std::string& raw, double& value) {
+    char* end = nullptr;
+    errno = 0;
+    value = std::strtod(raw.c_str(), &end);
+    return errno == 0 && end != raw.c_str() && std::isfinite(value) &&
+           value >= 0.0 && (*end == ' ' || *end == '\\t' ||
+           *end == '\\n' || *end == '\\r' || *end == '\\0');
+}
 
 static std::string readFile(const std::string& path) {
     std::ifstream file(path);
@@ -68,14 +93,10 @@ static bool parseProcStat(const std::string& contents, ProcStatFields& fields) {
 
     // Values begin at field 3 (state). utime=14, stime=15, starttime=22.
     if (values.size() <= 19 || values[0].size() != 1) return false;
-    try {
-        fields.state = values[0][0];
-        fields.userTicks = std::stoul(values[11]);
-        fields.systemTicks = std::stoul(values[12]);
-        fields.startTicks = std::stoul(values[19]);
-    } catch (const std::exception&) {
-        return false;
-    }
+    if (!parseInteger(values[11], fields.userTicks) ||
+        !parseInteger(values[12], fields.systemTicks) ||
+        !parseInteger(values[19], fields.startTicks)) return false;
+    fields.state = values[0][0];
     return true;
 }
 
@@ -110,9 +131,11 @@ public:
         std::string status = readFile("/proc/" + std::to_string(pid) + "/status");
         for (const auto& line : split(status, '\n')) {
             if (line.rfind("Uid:", 0) == 0) {
-                auto parts = split(line, '\t');
-                if (parts.size() >= 2) {
-                    uid_t uid = std::stoul(parts[1]);
+                std::istringstream fields(line.substr(4));
+                unsigned long rawUid = 0;
+                if (fields >> rawUid &&
+                    rawUid <= static_cast<unsigned long>(std::numeric_limits<uid_t>::max())) {
+                    const uid_t uid = static_cast<uid_t>(rawUid);
                     struct passwd* pw = getpwuid(uid);
                     return pw ? pw->pw_name : std::to_string(uid);
                 }
@@ -149,8 +172,12 @@ public:
 
         std::string uptimeStr = readFile("/proc/uptime");
         if (uptimeStr.empty()) return 0.0;
-        double uptime = std::stod(uptimeStr);
-        double total_time = (fields.userTicks + fields.systemTicks) / (double)clk_tck;
+        double uptime = 0.0;
+        if (!parseUptime(uptimeStr, uptime)) return 0.0;
+        const long double totalTicks =
+            static_cast<long double>(fields.userTicks) +
+            static_cast<long double>(fields.systemTicks);
+        const double total_time = static_cast<double>(totalTicks / clk_tck);
         double seconds = uptime - (fields.startTicks / (double)clk_tck);
         if (seconds <= 0) return 0.0;
 
@@ -163,7 +190,10 @@ public:
             if (line.rfind("VmRSS:", 0) == 0) {
                 auto parts = split(line, ' ');
                 if (parts.size() >= 2) {
-                    return std::stoull(parts[1]) * 1024;
+                    uint64_t kib = 0;
+                    if (!parseInteger(parts[1], kib) ||
+                        kib > std::numeric_limits<uint64_t>::max() / 1024) return 0;
+                    return kib * 1024;
                 }
             }
         }
@@ -199,7 +229,9 @@ public:
         if (clk_tck <= 0) return 0;
         std::string uptimeStr = readFile("/proc/uptime");
         if (uptimeStr.empty()) return 0;
-        double uptime = std::stod(uptimeStr);
+        double uptime = 0.0;
+        if (!parseUptime(uptimeStr, uptime) ||
+            uptime > static_cast<double>(std::numeric_limits<time_t>::max())) return 0;
         time_t bootTime = time(nullptr) - static_cast<time_t>(uptime);
         return bootTime + static_cast<time_t>(fields.startTicks / clk_tck);
     }
