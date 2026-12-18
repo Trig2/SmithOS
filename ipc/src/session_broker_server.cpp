@@ -55,7 +55,7 @@ Result<std::vector<std::string>> buildSessionEnvironment() {
 
     for (const char* name : kAllowedVariables) {
         const char* value = std::getenv(name);
-        if (value == nullptr || value[0] == '\\0') continue;
+        if (value == nullptr || value[0] == '\0') continue;
 
         const std::size_t valueLength = std::char_traits<char>::length(value);
         if (valueLength > kMaximumValueLength)
