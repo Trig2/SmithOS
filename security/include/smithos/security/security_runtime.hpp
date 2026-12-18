@@ -1,0 +1,60 @@
+#pragma once
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include "smithos/core/service.hpp"
+#include "smithos/ipc/dbus.hpp"
+#include "smithos/security/approval_execution_gate.hpp"
+#include "smithos/security/approval_manager.hpp"
+#include "smithos/security/approval_request_factory.hpp"
+#include "smithos/security/approval_service.hpp"
+#include "smithos/security/audit_logger.hpp"
+#include "smithos/security/polkit_authority.hpp"
+
+namespace smithos::security {
+
+// Owns the process-wide approval dependencies. Register one instance with
+// Backend before initialization, then inject this runtime into trusted backend
+// components. Never expose requestApproval() as an untrusted D-Bus method:
+// trustedRequesterPrincipal must be assigned by the caller's internal service.
+class SecurityRuntime final : public smithos::core::Service {
+public:
+    SecurityRuntime();
+    ~SecurityRuntime() override;
+
+    SecurityRuntime(const SecurityRuntime&) = delete;
+    SecurityRuntime& operator=(const SecurityRuntime&) = delete;
+
+    smithos::core::Result<void> initialize() override;
+    smithos::core::Result<void> start() override;
+    smithos::core::Result<void> stop() override;
+    smithos::core::Result<void> shutdown() override;
+    bool isHealthy() const override;
+
+    smithos::core::Result<std::string> requestApproval(
+        const std::string& trustedRequesterPrincipal,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& arguments,
+        std::chrono::seconds lifetime = std::chrono::seconds{60});
+
+    smithos::core::Result<void> executeApproved(
+        const std::string& requestId,
+        const ApprovalRequest& exactRequest,
+        const std::string& auditUserId,
+        const std::function<smithos::core::Result<void>()>& executor);
+
+    ApprovalManager& approvalManager() { return approvalManager_; }
+    AuditLogger& auditLogger() { return auditLogger_; }
+
+private:
+    ApprovalManager approvalManager_;
+    AuditLogger auditLogger_;
+    PolkitAuthority polkitAuthority_;
+    ApprovalService approvalService_;
+    ApprovalExecutionGate executionGate_;
+    bool auditInitialized_ = false;
+};
+
+} // namespace smithos::security
