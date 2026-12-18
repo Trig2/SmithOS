@@ -409,6 +409,29 @@ Result<void> DbusConnection::unregisterObject(const std::string& path) {
 Result<void> DbusConnection::emitSignal(const std::string& interface,
                                         const std::string& member,
                                         const std::string& path) {
+    if (!dbus_validate_path(path.c_str(), nullptr) ||
+        !dbus_validate_interface(interface.c_str(), nullptr) ||
+        !dbus_validate_member(member.c_str(), nullptr)) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "invalid D-Bus signal path, interface, or member"));
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(registryMutex_);
+        const auto object = objectRegistry_.find(path);
+        if (object == objectRegistry_.end() || object->second.interface != interface) {
+            return Result<void>(SmithError(ErrorCategory::NotFound, 0,
+                "signal object or interface is not registered"));
+        }
+        const auto signal = std::find_if(object->second.signals.begin(),
+                                         object->second.signals.end(),
+            [&member](const DBusSignalInfo& item) { return item.name == member; });
+        if (signal == object->second.signals.end()) {
+            return Result<void>(SmithError(ErrorCategory::NotFound, 0,
+                "signal is not registered: " + member));
+        }
+    }
+
     if (!connection_) {
         return Result<void>(SmithError(ErrorCategory::Ipc, 0,
             "dbus connection is not open"));
