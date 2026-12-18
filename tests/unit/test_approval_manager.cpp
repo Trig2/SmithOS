@@ -77,10 +77,10 @@ TEST(ApprovalManagerTest, RejectsInvalidLifetime) {
 TEST(ApprovalManagerTest, RejectsExpiredRequest) {
     ApprovalManager manager;
     auto request = sampleRequest();
-    request.lifetime = std::chrono::milliseconds(1);
+    request.lifetime = std::chrono::seconds(1);
     auto id = manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1010));
     EXPECT_FALSE(manager.decide(id.value(), "user:1000", true).ok());
 }
 
