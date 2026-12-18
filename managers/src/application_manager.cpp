@@ -48,6 +48,16 @@ static Result<void> signalProcessWithPidFd(int pid, int signal) {
 }
 
 
+bool validDesktopId(const std::string& id) {
+    if (id.empty() || id.size() > 255 || id == "." || id == "..") return false;
+    for (unsigned char ch : id) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-'))
+            return false;
+    }
+    return true;
+}
+
 bool validPackageName(const std::string& packageName) {
     if (packageName.empty() || packageName.size() > 128) return false;
     const auto isLowerOrDigit = [](unsigned char ch) {
@@ -183,6 +193,10 @@ public:
     }
 
     Result<ApplicationInfo> getApplicationInfo(const std::string& id) {
+        if (!validDesktopId(id)) {
+            return Result<ApplicationInfo>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid desktop application ID"));
+        }
         for (const auto& dir : getDesktopDirs()) {
             fs::path path = fs::path(dir) / (id + ".desktop");
             if (fs::exists(path)) {
