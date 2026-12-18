@@ -76,6 +76,9 @@ public:
     DbusConnection(const DbusConnection&) = delete;
     DbusConnection& operator=(const DbusConnection&) = delete;
 
+    using AuthorizationHandler = std::function<Result<void>(const DBusCallContext&, const std::string&, const std::string&)>;
+    void setAuthorizationHandler(AuthorizationHandler handler);
+
     Result<void> connect(bool systemBus);
     void disconnect();
     bool isConnected() const { return connection_ != nullptr; }
@@ -126,6 +129,7 @@ private:
     };
     std::unique_ptr<void, ConnectionDeleter> connection_;
     bool systemBus_ = false;
+    AuthorizationHandler authorizationHandler_;
     std::unordered_map<std::string, ObjectVTable> objectRegistry_;
     std::mutex registryMutex_;
 };
