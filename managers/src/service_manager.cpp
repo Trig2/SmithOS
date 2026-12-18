@@ -7,6 +7,8 @@
 #include <vector>
 #include <string>
 #include <sstream>
+#include <algorithm>
+#include <cerrno>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -74,10 +76,17 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
 
     close(pipefd[1]);
     CommandResult result;
+    constexpr size_t maxCapturedOutput = 1024 * 1024;
     char buffer[4096];
     ssize_t count;
-    while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0)
-        result.output.append(buffer, static_cast<size_t>(count));
+    while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+        // Keep draining the pipe to avoid blocking the child, but bound memory
+        // use even when journalctl or systemctl emits unexpectedly large data.
+        const size_t available = maxCapturedOutput > result.output.size()
+            ? maxCapturedOutput - result.output.size() : 0;
+        const size_t captured = std::min(available, static_cast<size_t>(count));
+        if (captured > 0) result.output.append(buffer, captured);
+    }
     const int readErrno = count < 0 ? errno : 0;
     close(pipefd[0]);
 
