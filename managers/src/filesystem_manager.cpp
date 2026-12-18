@@ -606,7 +606,7 @@ public:
 
     Result<std::string> readFile(const std::string& path, uint32_t requiredOwner = UINT32_MAX) {
         constexpr std::size_t maximumFileSize = 16 * 1024 * 1024;
-        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0) return Result<std::string>(SmithError::fromErrno(errno));
 
         struct stat metadata{};
