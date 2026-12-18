@@ -189,11 +189,13 @@ Result<void> ManagerService::start() {
         };
         const std::string requestId = uniqueRequestId();
 
-        if (!context.hasUnixUser) {
-            auto audited = auditDecision(requestId, "denied: caller UID is unavailable", false);
+        if (!context.hasUnixUser || !context.hasUnixProcess || context.processId == 0) {
+            const std::string reason =
+                "denied: daemon-verified caller UID and PID are required";
+            auto audited = auditDecision(requestId, reason, false);
             if (!audited.ok()) return audited;
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                "caller UID is unavailable; refusing D-Bus operation"));
+                "verified caller UID and PID are unavailable; refusing D-Bus operation"));
         }
 
         if (policyName.empty()) {
@@ -225,7 +227,8 @@ Result<void> ManagerService::start() {
 
         if (decision.value().decision == PermissionDecision::RequireConfirmation ||
             decision.value().decision == PermissionDecision::RequireElevation) {
-            if (!securityRuntime_ || context.sender.empty()) {
+            if (!securityRuntime_ || context.sender.empty() ||
+                !context.hasUnixProcess || context.processId == 0) {
                 const std::string reason =
                     "denied: approval workflow is unavailable for this operation";
                 auto audited = auditDecision(requestId, reason, false);
@@ -233,8 +236,14 @@ Result<void> ManagerService::start() {
                 return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
             }
 
+            // Keep the UID marker last: ApprovalManager uses that authenticated
+            // component to prevent the same Unix user approving their own request.
+            // The PID and unique bus name additionally bind execution to the
+            // original daemon-verified process rather than a replacement caller.
             const std::string requesterPrincipal =
-                "dbus-sender:" + context.sender + "|unix-user:" + userId;
+                "dbus-sender:" + context.sender +
+                "|unix-process:" + std::to_string(context.processId) +
+                "|unix-user:" + userId;
             auto approval = securityRuntime_->requestApproval(
                 requesterPrincipal, policyName, arguments);
             if (!approval.ok()) {
