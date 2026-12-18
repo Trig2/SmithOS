@@ -218,7 +218,7 @@ public:
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "invalid DNS server address: " + dns));
             }
-            contents += "nameserver " + dns + "\\n";
+            contents += "nameserver " + dns + "\n";
         }
 
         // resolv.conf is commonly managed through a symlink by NetworkManager
