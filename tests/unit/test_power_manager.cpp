@@ -152,3 +152,17 @@ TEST(PowerManagerTest, RegistersApprovalExecutorsForMutations) {
     EXPECT_FALSE(security.registerApprovedOperation("power.profile", duplicateExecutor).ok());
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(PowerManagerTest, DirectPowerMutationsRequireApproval) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    EXPECT_EQ(mgr.suspend().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.hibernate().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.requestShutdown().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.reboot().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setBrightness(40).error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setPowerProfile("balanced").error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
