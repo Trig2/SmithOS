@@ -39,13 +39,15 @@ std::vector<std::string> encodeSummary(const ApprovalSummary& item) {
 } // namespace
 
 ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
-                                 PolkitAuthority& authority)
+                                 PolkitAuthority& authority,
+                                 ApprovedExecutionHandler executeApproved)
     : Service("approval"),
       manager_(manager),
       auditLogger_(auditLogger),
       authority_(authority),
       authenticator_(authority),
-      broker_(manager, authenticator_, auditLogger) {}
+      broker_(manager, authenticator_, auditLogger),
+      executeApproved_(std::move(executeApproved)) {}
 
 ApprovalService::~ApprovalService() {
     shutdown();
@@ -85,6 +87,11 @@ Result<void> ApprovalService::start() {
         DBusMethodInfo::TypedHandler{},
         [this](const smithos::ipc::DBusCallContext& caller,
                const std::vector<DBusValue>& args) { return decide(caller, args, false); });
+    methods.emplace_back(
+        "ExecuteApproved", "s", "", DBusMethodInfo::LegacyHandler{},
+        DBusMethodInfo::TypedHandler{},
+        [this](const smithos::ipc::DBusCallContext& caller,
+               const std::vector<DBusValue>& args) { return executeApproved(caller, args); });
 
     auto registered = dbus_.registerObject(
         "/org/smithos/Approval", "org.smithos.Approval", methods, {});
@@ -193,6 +200,30 @@ Result<std::vector<DBusValue>> ApprovalService::decide(
 
     auto result = broker_.decide(caller, requestId, approved);
     if (!result.ok()) return result.error();
+    return std::vector<DBusValue>{};
+}
+
+Result<std::vector<DBusValue>> ApprovalService::executeApproved(
+    const smithos::ipc::DBusCallContext& caller,
+    const std::vector<DBusValue>& arguments) {
+    if (arguments.size() != 1 ||
+        !std::holds_alternative<std::string>(arguments.front())) {
+        return serviceError(ErrorCategory::InvalidArgument,
+            "approved execution requires exactly one request ID");
+    }
+    if (!executeApproved_) {
+        return serviceError(ErrorCategory::Service,
+            "approved execution is unavailable");
+    }
+
+    const auto& requestId = std::get<std::string>(arguments.front());
+    if (requestId.empty() || requestId.size() > 128) {
+        return serviceError(ErrorCategory::InvalidArgument,
+            "invalid approval request ID");
+    }
+
+    auto executed = executeApproved_(caller, requestId);
+    if (!executed.ok()) return executed.error();
     return std::vector<DBusValue>{};
 }
 
