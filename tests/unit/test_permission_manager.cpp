@@ -192,3 +192,12 @@ TEST(PermissionManagerTest, ExplicitApprovalCannotBeOverriddenByAllowDecision) {
     EXPECT_EQ(result.value().decision, PermissionDecision::RequireConfirmation);
     EXPECT_TRUE(result.value().requiresConfirmation);
 }
+
+TEST(PermissionManagerTest, RejectsMalformedPolicyConfiguration) {
+    auto config = std::make_shared<Config>();
+    ASSERT_TRUE(config->set("security.policies", nlohmann::json::array()).ok());
+
+    PermissionManager pm;
+    auto result = pm.initialize(config);
+    EXPECT_FALSE(result.ok());
+}
