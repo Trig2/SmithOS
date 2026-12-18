@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <thread>
+
 #include "smithos/security/approval_dispatcher.hpp"
 #include "smithos/security/approval_broker.hpp"
 
@@ -192,4 +194,30 @@ TEST(ApprovalDispatcherTest, StoredExecutionRejectsDifferentRequester) {
     ASSERT_TRUE(id.ok());
     EXPECT_FALSE(dispatcher.executeStored(id.value(),
         "dbus-sender::1.99|unix-user:1000", "1000").ok());
+}
+
+
+TEST(ApprovalDispatcherTest, ExpiredExecutionRecordsArePrunedOnNewRequests) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [](const std::vector<smithos::ipc::DBusValue>&) {
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    auto expired = dispatcher.request("requester-one", "filesystem.delete",
+        {std::string("/tmp/expired")}, std::chrono::seconds{1});
+    ASSERT_TRUE(expired.ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+
+    auto live = dispatcher.request("requester-two", "filesystem.delete",
+        {std::string("/tmp/live")}, std::chrono::seconds{30});
+    ASSERT_TRUE(live.ok());
+
+    auto staleExecution = dispatcher.executeStored(expired.value(), "requester-one", "1000");
+    ASSERT_FALSE(staleExecution.ok());
+    EXPECT_EQ(staleExecution.error().category(), smithos::core::ErrorCategory::NotFound);
 }
