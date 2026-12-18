@@ -49,3 +49,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 The previous verified baseline was 103/103 tests passing before this authorization middleware batch. The new middleware regression test and integration changes require a fresh local build and test run; no success is claimed until the commands above complete.
+
+
+## Approval execution gate (new; not yet wired to managers)
+
+- Added an internal `ApprovalExecutionGate` that records an execution preflight before consuming an approval, checks the exact requester principal, operation, and canonical argument map through `ApprovalManager::consume`, then invokes the supplied executor only after successful one-time consumption.
+- The gate records executor success/failure. If the preflight audit write fails, the approval remains unconsumed and the executor is not called. If the executor fails, the approval remains consumed to prevent replay.
+- If the post-execution audit write fails, the gate reports the audit failure and explicitly does not imply that an already-run operation was rolled back.
+- Added unit tests for approved execution, missing approval, modified arguments, executor failure/replay prevention, and audit unavailability.
+- This is a security primitive, not a completed end-to-end workflow. No manager operation is wired to it yet. The trusted backend must construct the requester identity and canonical argument binding; neither may come from an untrusted D-Bus payload. Mutating operations remain fail-closed pending that integration and end-to-end validation.
