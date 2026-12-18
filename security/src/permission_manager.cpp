@@ -63,9 +63,9 @@ void PermissionManager::loadDefaultPolicies() {
 }
 
 Result<void> PermissionManager::loadPolicies() {
-    if (!config_) {
-        return Result<void>(SmithError(ErrorCategory::Config, 0, "config not initialized"));
-    }
+    // A null config intentionally means use built-in fail-safe policies only.
+    // Runtime policy overrides are loaded when a Config instance is supplied.
+    if (!config_) return Result<void>(SmithError::Ok());
 
     auto policiesJson = config_->get<nlohmann::json>("security.policies");
     if (!policiesJson.ok()) {
