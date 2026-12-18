@@ -5,6 +5,12 @@
 
 ## Changes in this audit batch
 
+- Added a D-Bus authorization middleware hook that resolves the caller UID through the bus daemon and runs before registered manager handlers.
+- Wired every `ManagerService` to its own `PermissionManager` instance using built-in policies. Known read-only manager operations are mapped to explicit policies; unknown methods fail closed.
+- Confirmation and elevation decisions are denied at the D-Bus boundary until a real approval/Polkit execution flow exists.
+- Added a transport regression test proving a denied authorization decision prevents the target handler from running.
+- Updated the security documentation to distinguish D-Bus enforcement from direct in-process capability access.
+
 - Corrected the `ProcessManager::StartProcess` D-Bus handler to decode its declared `as` argument as a string array and return an `int32` PID.
 - Rejected empty process executable names and unsafe termination inputs (PID 0/1/negative values, signal 0, and out-of-range signals) in both the manager and SystemAgent process capability implementations.
 - Validated D-Bus object paths, interface names, method names, signal names, and signatures during object registration.
@@ -20,11 +26,11 @@
 
 These are architectural gaps, not issues that should be hidden by passing unit tests:
 
-1. PermissionManager is not yet a mandatory authorization gateway for manager APIs or SystemAgent capabilities.
-2. Context-aware D-Bus handlers can receive the bus-authenticated sender name, UID, and PID. The identity is not yet connected to PermissionManager, and dispatch does not enforce a decision before invoking existing handlers.
+1. The new PermissionManager gateway protects manager D-Bus calls only. Direct in-process manager and SystemAgent capability calls are not yet guarded.
+2. D-Bus UID identity is required for authorization; PID resolution is best-effort. The gateway currently uses built-in policies only; runtime configuration injection is not yet wired.
 3. Confirmation has no complete approval/expiry/one-time-execution lifecycle bound to exact arguments.
 4. PolkitAuthority is not integrated into all privileged manager operations.
-5. Process creation, package installation/removal, service mutation, and network mutation need a common authorization boundary before exposure to an untrusted AI process.
+5. Mutating operations that require confirmation/elevation are currently denied at the D-Bus boundary. They need a secure approval lifecycle and Polkit integration before they can be enabled.
 6. Filesystem capabilities do not yet enforce a constrained root or protected-path policy.
 7. Audit logging is SQLite-backed but not tamper-evident or append-only.
 8. Filesystem directory watch methods remain unimplemented.
@@ -40,4 +46,4 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-The previous baseline was 98/98 tests passing. This audit batch adds regression coverage, but no updated test count or successful build is claimed until the commands above complete on the target build environment.
+The previous verified baseline was 103/103 tests passing before this authorization middleware batch. The new middleware regression test and integration changes require a fresh local build and test run; no success is claimed until the commands above complete.
