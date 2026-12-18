@@ -47,6 +47,38 @@ static std::vector<std::string> split(const std::string& s, char delim) {
     return result;
 }
 
+struct ProcStatFields {
+    char state = '?';
+    unsigned long userTicks = 0;
+    unsigned long systemTicks = 0;
+    unsigned long startTicks = 0;
+};
+
+// /proc/<pid>/stat wraps comm in parentheses, but comm itself may contain
+// spaces and closing parentheses. Parse from the final ')' rather than
+// splitting the entire record on spaces.
+static bool parseProcStat(const std::string& contents, ProcStatFields& fields) {
+    const auto close = contents.rfind(')');
+    if (close == std::string::npos || close + 1 >= contents.size()) return false;
+
+    std::istringstream stream(contents.substr(close + 1));
+    std::vector<std::string> values;
+    std::string value;
+    while (stream >> value) values.push_back(value);
+
+    // Values begin at field 3 (state). utime=14, stime=15, starttime=22.
+    if (values.size() <= 19 || values[0].size() != 1) return false;
+    try {
+        fields.state = values[0][0];
+        fields.userTicks = std::stoul(values[11]);
+        fields.systemTicks = std::stoul(values[12]);
+        fields.startTicks = std::stoul(values[19]);
+    } catch (const std::exception&) {
+        return false;
+    }
+    return true;
+}
+
 static Result<void> signalProcessWithPidFd(int pid, int signal) {
     if (pid <= 1 || signal <= 0 || signal >= NSIG) {
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
@@ -108,21 +140,18 @@ public:
     }
 
     double getCpuPercent(int pid) {
-        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
-        auto parts = split(stat, ' ');
-        if (parts.size() < 22) return 0.0;
-
-        unsigned long utime = std::stoul(parts[13]);
-        unsigned long stime = std::stoul(parts[14]);
-        unsigned long starttime = std::stoul(parts[21]);
+        ProcStatFields fields;
+        if (!parseProcStat(readFile("/proc/" + std::to_string(pid) + "/stat"), fields))
+            return 0.0;
 
         long clk_tck = sysconf(_SC_CLK_TCK);
         if (clk_tck <= 0) return 0.0;
 
         std::string uptimeStr = readFile("/proc/uptime");
+        if (uptimeStr.empty()) return 0.0;
         double uptime = std::stod(uptimeStr);
-        double total_time = (utime + stime) / (double)clk_tck;
-        double seconds = uptime - (starttime / (double)clk_tck);
+        double total_time = (fields.userTicks + fields.systemTicks) / (double)clk_tck;
+        double seconds = uptime - (fields.startTicks / (double)clk_tck);
         if (seconds <= 0) return 0.0;
 
         return (total_time / seconds) * 100.0;
@@ -142,10 +171,10 @@ public:
     }
 
     std::string getProcessState(int pid) {
-        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
-        auto parts = split(stat, ' ');
-        if (parts.size() < 3) return "unknown";
-        char state = parts[2][0];
+        ProcStatFields fields;
+        if (!parseProcStat(readFile("/proc/" + std::to_string(pid) + "/stat"), fields))
+            return "unknown";
+        char state = fields.state;
         switch (state) {
             case 'R': return "running";
             case 'S': return "sleeping";
@@ -163,15 +192,16 @@ public:
     }
 
     std::time_t getStartTime(int pid) {
-        std::string stat = readFile("/proc/" + std::to_string(pid) + "/stat");
-        auto parts = split(stat, ' ');
-        if (parts.size() < 22) return 0;
-        unsigned long starttime = std::stoul(parts[21]);
+        ProcStatFields fields;
+        if (!parseProcStat(readFile("/proc/" + std::to_string(pid) + "/stat"), fields))
+            return 0;
         long clk_tck = sysconf(_SC_CLK_TCK);
+        if (clk_tck <= 0) return 0;
         std::string uptimeStr = readFile("/proc/uptime");
+        if (uptimeStr.empty()) return 0;
         double uptime = std::stod(uptimeStr);
-        time_t bootTime = time(nullptr) - (time_t)uptime;
-        return bootTime + (starttime / clk_tck);
+        time_t bootTime = time(nullptr) - static_cast<time_t>(uptime);
+        return bootTime + static_cast<time_t>(fields.startTicks / clk_tck);
     }
 
     Result<std::vector<ProcessInfo>> listProcesses() {
