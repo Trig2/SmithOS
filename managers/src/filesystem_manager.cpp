@@ -76,7 +76,13 @@ public:
                     "path is not a directory: " + path));
             }
 
+            constexpr std::size_t maximumDirectoryEntries = 5000;
             for (const auto& entry : fs::directory_iterator(path)) {
+                if (result.size() >= maximumDirectoryEntries) {
+                    return Result<std::vector<FileInfo>>(SmithError(
+                        ErrorCategory::InvalidArgument, E2BIG,
+                        "directory contains more than 5000 entries; narrow the requested path"));
+                }
                 result.push_back(makeFileInfo(entry));
             }
             return Result<std::vector<FileInfo>>(std::move(result));
@@ -105,14 +111,32 @@ public:
     Result<std::vector<FileInfo>> searchFiles(const std::string& pattern, const std::string& rootPath) {
         std::vector<FileInfo> result;
         try {
+            constexpr std::size_t maximumVisitedEntries = 100000;
+            constexpr std::size_t maximumSearchResults = 5000;
+            if (pattern.size() > 256 || rootPath.empty() || rootPath.size() > 4096) {
+                return Result<std::vector<FileInfo>>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "search pattern or root path exceeds its allowed length"));
+            }
             if (!fs::exists(rootPath) || !fs::is_directory(rootPath)) {
                 return Result<std::vector<FileInfo>>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "invalid root path: " + rootPath));
             }
 
-            for (const auto& entry : fs::recursive_directory_iterator(rootPath)) {
-                if (entry.path().filename().string().find(pattern) != std::string::npos) {
-                    result.push_back(makeFileInfo(entry));
+            std::size_t visited = 0;
+            for (auto it = fs::recursive_directory_iterator(rootPath);
+                 it != fs::recursive_directory_iterator(); ++it) {
+                if (++visited > maximumVisitedEntries) {
+                    return Result<std::vector<FileInfo>>(SmithError(
+                        ErrorCategory::InvalidArgument, E2BIG,
+                        "search traversal exceeded the 100000-entry limit; narrow the search root"));
+                }
+                if (it->path().filename().string().find(pattern) != std::string::npos) {
+                    if (result.size() >= maximumSearchResults) {
+                        return Result<std::vector<FileInfo>>(SmithError(
+                            ErrorCategory::InvalidArgument, E2BIG,
+                            "search produced more than 5000 results; narrow the search"));
+                    }
+                    result.push_back(makeFileInfo(*it));
                 }
             }
             return Result<std::vector<FileInfo>>(std::move(result));
