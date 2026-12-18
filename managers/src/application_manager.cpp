@@ -364,8 +364,17 @@ public:
         constexpr size_t maximumPackageOutput = 8 * 1024 * 1024;
         bool outputTruncated = false;
         char buffer[4096];
-        ssize_t count;
-        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+        ssize_t count = 0;
+        int readError = 0;
+        for (;;) {
+            count = read(pipefd[0], buffer, sizeof(buffer));
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0) {
+                readError = errno;
+                break;
+            }
+            if (count == 0) break;
+
             // Drain all child output but bound memory consumption. A normal
             // dpkg-query package list is far smaller than this limit.
             const size_t available = maximumPackageOutput > output.size()
@@ -374,7 +383,6 @@ public:
             if (captured > 0) output.append(buffer, captured);
             if (captured < static_cast<size_t>(count)) outputTruncated = true;
         }
-        const int readError = count < 0 ? errno : 0;
         close(pipefd[0]);
 
         int status = 0;
