@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <csignal>
 #include <smithos/managers/process_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -151,4 +152,23 @@ TEST(ProcessManagerTest, RejectsInvalidProcessLaunchAndTerminationArguments) {
 
     auto invalidSignal = mgr.terminateProcess(12345, 0);
     EXPECT_FALSE(invalidSignal.ok());
+}
+
+TEST(ProcessManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    ProcessManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+
+    EXPECT_FALSE(security.registerApprovedOperation("process.start", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("process.terminate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("process.kill", duplicateExecutor).ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
