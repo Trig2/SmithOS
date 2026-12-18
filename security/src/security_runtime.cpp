@@ -129,7 +129,7 @@ Result<std::string> SecurityRuntime::requestApproval(
     const std::vector<smithos::ipc::DBusValue>& arguments,
     std::chrono::seconds lifetime) {
     if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
-        return Result<void>(runtimeError(ErrorCategory::Service,
+        return Result<std::string>(runtimeError(ErrorCategory::Service,
             "security runtime is not running"));
     }
 
@@ -146,8 +146,8 @@ Result<void> SecurityRuntime::executeApproved(
     const std::string& auditUserId,
     const std::function<Result<void>()>& executor) {
     if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
-        return runtimeError(ErrorCategory::Service,
-            "security runtime is not running");
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "security runtime is not running"));
     }
     if (!executor) {
         return Result<void>(runtimeError(ErrorCategory::InvalidArgument,
