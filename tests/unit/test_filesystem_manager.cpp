@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <smithos/managers/filesystem_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 #include <filesystem>
 #include <fstream>
 
@@ -153,4 +154,26 @@ TEST(FilesystemManagerTest, SearchFiles) {
 
     fs::remove_all(tmp);
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(FilesystemManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    FilesystemManager mgr;
+    mgr.setSecurityRuntime(&security);
+
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](const std::vector<smithos::ipc::DBusValue>&) {
+        return smithos::core::Result<void>{};
+    };
+    // Duplicate registration is rejected, proving these trusted executors
+    // were installed by FilesystemManager during initialization.
+    EXPECT_FALSE(security.registerApprovedOperation("filesystem.delete", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("filesystem.write", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("filesystem.copy", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("filesystem.move", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("filesystem.mkdir", duplicateExecutor).ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
