@@ -10,13 +10,23 @@ cmake --build build -j$(nproc)
 
 ## Running the Backend Daemon
 
-The backend daemon starts the default security and manager services, then waits for `SIGINT` or `SIGTERM` before shutting them down in reverse dependency order.
+The backend daemon starts the default security and manager services on the **system D-Bus**, then waits for `SIGINT` or `SIGTERM` before shutting them down in reverse dependency order.
+
+The system bus only permits explicitly authorized processes to own well-known service names. Install the SmithOS D-Bus policy once:
 
 ```bash
-./build/bin/smithos-daemon
+sudo install -D -m 0644 packaging/dbus-1/system.d/org.smithos.conf \
+  /etc/dbus-1/system.d/org.smithos.conf
+sudo systemctl reload dbus
 ```
 
-Stop it with `Ctrl+C` or send `SIGTERM` from another terminal. The current target runs in the foreground; service installation and systemd packaging are separate deployment work.
+Run the daemon with root privileges so it can own the SmithOS system service names:
+
+```bash
+sudo ./build/bin/smithos-daemon
+```
+
+Stop it with `Ctrl+C` or send `SIGTERM` from another terminal. The policy permits root to own `org.smithos.*` names and permits desktop clients to send requests to those names; individual manager methods remain subject to SmithOS caller-identity, permission, and audit checks. Do not run the daemon as an ordinary user on the system bus or broaden the `own` rule to all users. The current target runs in the foreground; systemd service installation remains separate deployment work.
 
 ## Running Tests
 
