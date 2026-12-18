@@ -4,8 +4,22 @@
 #include <filesystem>
 #include <fstream>
 #include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace smithos::managers;
+
+// Tests exercise the same trusted execution scope used by the registered
+// approval executor without requiring a live Polkit agent or system D-Bus.
+class FilesystemManagerTestHarness final : public FilesystemManager {
+public:
+    smithos::core::Result<void> writeApproved(
+        const std::string& path, const std::string& content) {
+        return executeApprovedMutation("filesystem.write", [&] {
+            return writeFile(path, content);
+        });
+    }
+};
 
 static void setupTest() {
     ManagerService::setUseSystemBus(false);
@@ -268,6 +282,126 @@ TEST(FilesystemManagerTest, RejectsOverlongSearchPatterns) {
     auto result = mgr.searchFiles(std::string(257, 'x'), directory.string());
     ASSERT_FALSE(result.ok());
     EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(FilesystemManagerTest, AtomicWriteCreatesAndReplacesRegularFiles) {
+    setupTest();
+    FilesystemManagerTestHarness mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_atomic_write_" + std::to_string(getpid()));
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path file = directory / "document.txt";
+
+    auto created = mgr.writeApproved(file.string(), "first version");
+    ASSERT_TRUE(created.ok()) << created.error().message();
+    EXPECT_EQ(std::ifstream(file).good(), true);
+
+    ASSERT_EQ(chmod(file.c_str(), 0640), 0);
+    auto replaced = mgr.writeApproved(file.string(), "second version");
+    ASSERT_TRUE(replaced.ok()) << replaced.error().message();
+
+    std::ifstream input(file);
+    std::string contents((std::istreambuf_iterator<char>(input)),
+                         std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "second version");
+
+    struct stat metadata{};
+    ASSERT_EQ(stat(file.c_str(), &metadata), 0);
+    EXPECT_EQ(metadata.st_mode & 0777, 0640);
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, AtomicWriteRejectsSymlinkedParentAndFinalTarget) {
+    setupTest();
+    FilesystemManagerTestHarness mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_atomic_symlink_" + std::to_string(getpid()));
+    const fs::path outside = directory / "outside";
+    fs::remove_all(directory);
+    fs::create_directories(outside);
+    fs::create_directory_symlink(outside, directory / "parent-link");
+    std::ofstream(outside / "target.txt") << "unchanged";
+    fs::create_symlink(outside / "target.txt", directory / "file-link");
+
+    auto parentResult = mgr.writeApproved(
+        (directory / "parent-link" / "new.txt").string(), "blocked");
+    ASSERT_FALSE(parentResult.ok());
+
+    auto leafResult = mgr.writeApproved(
+        (directory / "file-link").string(), "blocked");
+    ASSERT_FALSE(leafResult.ok());
+    std::ifstream input(outside / "target.txt");
+    std::string contents;
+    input >> contents;
+    EXPECT_EQ(contents, "unchanged");
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, AtomicWriteRejectsHardLinkedTargets) {
+    setupTest();
+    FilesystemManagerTestHarness mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_atomic_hardlink_" + std::to_string(getpid()));
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path original = directory / "original.txt";
+    const fs::path alias = directory / "alias.txt";
+    std::ofstream(original) << "protected";
+    ASSERT_EQ(link(original.c_str(), alias.c_str()), 0);
+
+    auto result = mgr.writeApproved(original.string(), "replacement");
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), EINVAL);
+
+    std::ifstream input(alias);
+    std::string contents;
+    input >> contents;
+    EXPECT_EQ(contents, "protected");
+
+    fs::remove_all(directory);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(FilesystemManagerTest, OversizedAtomicWriteLeavesExistingFileUntouched) {
+    setupTest();
+    FilesystemManagerTestHarness mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() /
+        ("smithos_fs_atomic_limit_" + std::to_string(getpid()));
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path file = directory / "existing.txt";
+    std::ofstream(file) << "preserve-me";
+
+    auto result = mgr.writeApproved(file.string(),
+        std::string(16 * 1024 * 1024 + 1, 'x'));
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), EFBIG);
+
+    std::ifstream input(file);
+    std::string contents;
+    input >> contents;
+    EXPECT_EQ(contents, "preserve-me");
 
     fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
