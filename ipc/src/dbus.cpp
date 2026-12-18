@@ -279,7 +279,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
             reply = dbus_message_new_error(msg, "org.smithos.Error.IdentityUnavailable",
                                            "D-Bus daemon could not authenticate the caller identity");
         } else if (authorizationHandler) {
-            auto authorization = authorizationHandler(callContext, interface, member);
+            auto authorization = authorizationHandler(callContext, interface, member, decoded);
             if (!authorization.ok()) {
                 reply = dbus_message_new_error(msg, "org.smithos.Error.AccessDenied",
                                                authorization.error().message().c_str());
