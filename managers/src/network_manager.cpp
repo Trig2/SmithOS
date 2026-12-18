@@ -138,9 +138,19 @@ static Result<bool> interfaceAlreadyHasAddress(const std::string& interface,
     return Result<bool>(found);
 }
 
+static bool validInterfaceNameSyntax(const std::string& name) {
+    if (name.empty() || name.size() >= IFNAMSIZ) return false;
+    for (unsigned char ch : name) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.')) {
+            return false;
+        }
+    }
+    return name != "." && name != "..";
+}
+
 static bool validInterfaceName(const std::string& name) {
-    return !name.empty() && name.size() < IFNAMSIZ &&
-           name.find('/') == std::string::npos && if_nametoindex(name.c_str()) != 0;
+    return validInterfaceNameSyntax(name) && if_nametoindex(name.c_str()) != 0;
 }
 
 class NetworkManager::NetworkCapabilityImpl {
