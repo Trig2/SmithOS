@@ -239,7 +239,11 @@ public:
                         }
                     }
                     entry.increment(directoryError);
-                    if (directoryError) break;
+                    if (directoryError) {
+                        return Result<std::vector<ApplicationInfo>>(SmithError(
+                            ErrorCategory::Io, directoryError.value(),
+                            "failed while enumerating " + dir + ": " + directoryError.message()));
+                    }
                 }
             }
             return Result<std::vector<ApplicationInfo>>(std::move(result));
@@ -255,9 +259,18 @@ public:
         }
         for (const auto& dir : getDesktopDirs()) {
             fs::path path = fs::path(dir) / (id + ".desktop");
-            if (fs::exists(path)) {
-                return Result<ApplicationInfo>(parseDesktopFile(path));
+            std::error_code statusError;
+            const fs::file_status status = fs::symlink_status(path, statusError);
+            if (statusError == std::errc::no_such_file_or_directory) continue;
+            if (statusError) {
+                return Result<ApplicationInfo>(SmithError(ErrorCategory::Io,
+                    statusError.value(), "failed to inspect desktop entry: " + statusError.message()));
             }
+            if (fs::is_symlink(status) || !fs::is_regular_file(status)) {
+                return Result<ApplicationInfo>(SmithError(ErrorCategory::Permission, ELOOP,
+                    "desktop entry must be a regular non-symlink file"));
+            }
+            return Result<ApplicationInfo>(parseDesktopFile(path));
         }
         return Result<ApplicationInfo>(SmithError(ErrorCategory::NotFound, 0,
             "application not found: " + id));
