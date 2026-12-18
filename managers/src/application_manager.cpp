@@ -220,24 +220,54 @@ public:
     }
 
     Result<std::vector<ApplicationInfo>> listApplications() {
+        constexpr std::size_t maximumApplications = 10000;
+        constexpr std::size_t maximumEntriesPerDirectory = 100000;
         std::vector<ApplicationInfo> result;
         try {
-            constexpr std::size_t maximumApplications = 10000;
             for (const auto& dir : getDesktopDirs()) {
                 std::error_code directoryError;
-                if (!fs::is_directory(dir, directoryError) || directoryError) continue;
+                const bool isDirectory = fs::is_directory(dir, directoryError);
+                if (directoryError) {
+                    if (directoryError == std::errc::no_such_file_or_directory) continue;
+                    return Result<std::vector<ApplicationInfo>>(SmithError(
+                        ErrorCategory::Io, directoryError.value(),
+                        "failed to inspect application directory " + dir + ": " +
+                            directoryError.message()));
+                }
+                if (!isDirectory) continue;
+
                 fs::directory_iterator entry(dir, directoryError);
                 const fs::directory_iterator end;
-                if (directoryError) continue;
+                if (directoryError) {
+                    return Result<std::vector<ApplicationInfo>>(SmithError(
+                        ErrorCategory::Io, directoryError.value(),
+                        "failed to enumerate application directory " + dir + ": " +
+                            directoryError.message()));
+                }
+
+                std::size_t entriesVisited = 0;
                 while (entry != end) {
+                    if (++entriesVisited > maximumEntriesPerDirectory) {
+                        return Result<std::vector<ApplicationInfo>>(SmithError(
+                            ErrorCategory::InvalidArgument, E2BIG,
+                            "application directory exceeds the 100000-entry safety limit: " + dir));
+                    }
+
                     std::error_code typeError;
                     if (entry->path().extension() == ".desktop" &&
                         !entry->is_symlink(typeError) && !typeError) {
-                        result.push_back(parseDesktopFile(entry->path()));
                         if (result.size() >= maximumApplications) {
-                            return Result<std::vector<ApplicationInfo>>(std::move(result));
+                            return Result<std::vector<ApplicationInfo>>(SmithError(
+                                ErrorCategory::InvalidArgument, E2BIG,
+                                "application discovery exceeds the 10000-application safety limit"));
                         }
+                        result.push_back(parseDesktopFile(entry->path()));
+                    } else if (typeError) {
+                        return Result<std::vector<ApplicationInfo>>(SmithError(
+                            ErrorCategory::Io, typeError.value(),
+                            "failed to inspect desktop entry: " + typeError.message()));
                     }
+
                     entry.increment(directoryError);
                     if (directoryError) {
                         return Result<std::vector<ApplicationInfo>>(SmithError(
