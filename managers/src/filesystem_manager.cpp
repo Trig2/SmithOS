@@ -237,7 +237,13 @@ Result<void> FilesystemManager::registerSecurityOperations() {
         return Result<void>(SmithError(ErrorCategory::Service, 0,
             "filesystem manager has no shared security runtime"));
     }
-    return securityRuntime()->registerApprovedOperation(
+    const auto registerOperation = [this](
+        const std::string& operation,
+        smithos::security::ApprovalDispatcher::Executor executor) -> Result<void> {
+        return securityRuntime()->registerApprovedOperation(operation, std::move(executor));
+    };
+
+    auto registered = registerOperation(
         "filesystem.delete",
         [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
             if (args.size() != 2 ||
@@ -247,6 +253,56 @@ Result<void> FilesystemManager::registerSecurityOperations() {
                     "filesystem.delete expects a path and recursive flag"));
             }
             return deleteFile(std::get<std::string>(args[0]), std::get<bool>(args[1]));
+        });
+    if (!registered.ok()) return registered;
+
+    registered = registerOperation(
+        "filesystem.write",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 2 ||
+                !std::holds_alternative<std::string>(args[0]) ||
+                !std::holds_alternative<std::string>(args[1])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "filesystem.write expects a path and content"));
+            }
+            return writeFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+        });
+    if (!registered.ok()) return registered;
+
+    registered = registerOperation(
+        "filesystem.copy",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 2 ||
+                !std::holds_alternative<std::string>(args[0]) ||
+                !std::holds_alternative<std::string>(args[1])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "filesystem.copy expects source and destination paths"));
+            }
+            return copyFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+        });
+    if (!registered.ok()) return registered;
+
+    registered = registerOperation(
+        "filesystem.move",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 2 ||
+                !std::holds_alternative<std::string>(args[0]) ||
+                !std::holds_alternative<std::string>(args[1])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "filesystem.move expects source and destination paths"));
+            }
+            return moveFile(std::get<std::string>(args[0]), std::get<std::string>(args[1]));
+        });
+    if (!registered.ok()) return registered;
+
+    return registerOperation(
+        "filesystem.mkdir",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "filesystem.mkdir expects a path"));
+            }
+            return createDirectory(std::get<std::string>(args[0]));
         });
 }
 
