@@ -32,6 +32,21 @@ Result<fs::path> validateCallerHomePath(uint32_t uid, const std::string& request
     if (requestedPath.empty() || requestedPath.size() > 4096)
         return Result<fs::path>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
             "filesystem path is empty or exceeds 4096 bytes"));
+
+    // The production SmithOS daemon runs with elevated privileges. Checking
+    // ownership after canonicalization is not a privilege boundary: a root
+    // process can still bypass mode bits, and path components can change
+    // between validation and use. Until descriptor-based traversal or a
+    // per-user unprivileged filesystem broker is available, only permit this
+    // D-Bus path when the manager itself is executing as the authenticated
+    // caller. This deliberately disables D-Bus read/list/search/info access
+    // from the root system daemon rather than exposing root filesystem access.
+    if (geteuid() != static_cast<uid_t>(uid)) {
+        return Result<fs::path>(SmithError(ErrorCategory::Permission, EACCES,
+            "filesystem read access requires an unprivileged user-session broker; "
+            "the privileged system daemon cannot access caller paths directly"));
+    }
+
     struct passwd pwd{};
     struct passwd* entry = nullptr;
     long size = sysconf(_SC_GETPW_R_SIZE_MAX);
