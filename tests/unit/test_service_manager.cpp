@@ -139,7 +139,7 @@ TEST(ServiceManagerTest, RegistersApprovalExecutorsForEveryMutation) {
     ASSERT_TRUE(mgr.shutdown().ok());
 }
 
-TEST(ServiceManagerTest, RejectsInvalidUnitNamesBeforeCommandExecution) {
+TEST(ServiceManagerTest, DirectServiceMutationsAreDeniedBeforeCommandExecution) {
     setupTest();
     ServiceManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
