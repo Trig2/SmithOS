@@ -189,3 +189,20 @@ TEST(ProcessManagerTest, ParsesProcStatWhenProcessNameContainsSpacesAndParenthes
     ASSERT_EQ(prctl(PR_SET_NAME, originalName), 0);
     ASSERT_TRUE(mgr.shutdown().ok());
 }
+
+
+TEST(ProcessManagerTest, RejectsNonPositiveProcessIdentifiers) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    auto zero = mgr.getProcessInfo(0);
+    ASSERT_FALSE(zero.ok());
+    EXPECT_EQ(zero.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    auto negative = mgr.getProcessInfo(-7);
+    ASSERT_FALSE(negative.ok());
+    EXPECT_EQ(negative.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
