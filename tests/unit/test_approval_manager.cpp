@@ -121,11 +121,12 @@ TEST(ApprovalManagerTest, RejectsSelfApprovalAcrossDbusAndPolicyKitIdentityForma
     ASSERT_TRUE(h.auditReady);
 
     auto request = sampleRequest();
-    request.requesterPrincipal = "dbus-sender::1.100|unix-user:1000";
+    request.requesterPrincipal = "dbus-sender::1.100|unix-process:4242|unix-user:1000";
     auto id = h.manager.requestApproval(request);
     ASSERT_TRUE(id.ok());
 
     // PolicyKit authenticates the same Unix user using a UID-only principal.
+    // The process-bound D-Bus principal must still prevent same-user approval.
     h.authenticator.principal = "unix-user:1000";
     EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
 
