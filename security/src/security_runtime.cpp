@@ -48,7 +48,8 @@ Result<std::filesystem::path> auditDatabasePath() {
 SecurityRuntime::SecurityRuntime()
     : Service("security"),
       approvalService_(approvalManager_, auditLogger_, polkitAuthority_),
-      executionGate_(approvalManager_, auditLogger_) {}
+      executionGate_(approvalManager_, auditLogger_),
+      approvalDispatcher_(approvalManager_, executionGate_) {}
 
 SecurityRuntime::~SecurityRuntime() {
     shutdown();
@@ -137,7 +138,30 @@ Result<std::string> SecurityRuntime::requestApproval(
         trustedRequesterPrincipal, operation, arguments, lifetime);
     if (!request.ok()) return request.error();
 
-    return approvalManager_.requestApproval(request.value());
+    return approvalDispatcher_.request(trustedRequesterPrincipal, operation, arguments, lifetime);
+}
+
+Result<void> SecurityRuntime::registerApprovedOperation(
+    const std::string& operation, ApprovalDispatcher::Executor executor) {
+    if (state() == smithos::core::ServiceState::Running) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved operation registration is closed after security runtime startup"));
+    }
+    return approvalDispatcher_.registerOperation(operation, std::move(executor));
+}
+
+Result<void> SecurityRuntime::executeRegisteredApproval(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& exactArguments,
+    const std::string& auditUserId) {
+    if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "security runtime is not running"));
+    }
+    return approvalDispatcher_.execute(requestId, trustedRequesterPrincipal,
+        operation, exactArguments, auditUserId);
 }
 
 Result<void> SecurityRuntime::executeApproved(
