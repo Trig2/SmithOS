@@ -30,10 +30,10 @@ template <typename Integer>
 static bool parseSysfsInteger(const std::string& raw, Integer& value) {
     const char* begin = raw.data();
     const char* end = begin + raw.size();
-    while (begin != end && (*begin == ' ' || *begin == '\\t' ||
-           *begin == '\\n' || *begin == '\\r')) ++begin;
-    while (end != begin && (end[-1] == ' ' || end[-1] == '\\t' ||
-           end[-1] == '\\n' || end[-1] == '\\r')) --end;
+    while (begin != end && (*begin == ' ' || *begin == '\${ch}' ||
+           *begin == '\${ch}' || *begin == '\${ch}')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\${ch}' ||
+           end[-1] == '\${ch}' || end[-1] == '\${ch}')) --end;
     if (begin == end) return false;
     const auto parsed = std::from_chars(begin, end, value, 10);
     return parsed.ec == std::errc{} && parsed.ptr == end;
@@ -43,7 +43,7 @@ static std::string readFile(const std::string& path) {
     constexpr std::size_t maximumSysfsRead = 64 * 1024;
     std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
-    std::string content(maximumSysfsRead + 1, '\\0');
+    std::string content(maximumSysfsRead + 1, '\${ch}');
     file.read(content.data(), static_cast<std::streamsize>(content.size()));
     const std::streamsize bytesRead = file.gcount();
     if (file.bad() || bytesRead < 0 ||
