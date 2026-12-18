@@ -3,6 +3,7 @@ add_library(smithos_security STATIC
     src/audit_logger.cpp
     src/approval_manager.cpp
     src/approval_broker.cpp
+    src/approval_execution_gate.cpp
     src/polkit_authority.cpp
     src/polkit_approval_authenticator.cpp
     src/approval_service.cpp
