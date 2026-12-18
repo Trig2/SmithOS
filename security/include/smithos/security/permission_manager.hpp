@@ -7,7 +7,6 @@
 #include <mutex>
 #include <deque>
 #include <chrono>
-#include <set>
 
 #include "smithos/core/error.hpp"
 #include "smithos/core/config.hpp"
