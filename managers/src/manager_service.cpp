@@ -151,9 +151,8 @@ Result<void> ManagerService::start() {
     dbus_.setAuthorizationHandler([this](const smithos::ipc::DBusCallContext& context,
                                          const std::string&, const std::string& member,
                                          const std::vector<smithos::ipc::DBusValue>& arguments) -> Result<void> {
-        // Typed arguments are available here for exact approval binding in the
-        // broker layer. Do not serialize arbitrary values into audit details. 
-        (void)arguments;
+        // Typed arguments are bound into approval requests without being
+        // serialized into the authorization audit details.
         static std::atomic<uint64_t> requestCounter{0};
         const std::string userId = context.hasUnixUser
             ? std::to_string(context.userId) : "unknown";
