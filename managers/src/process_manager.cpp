@@ -505,6 +505,7 @@ Result<void> ProcessManager::registerMethods() {
          }},
         {"GetProcessesByUser", "s", "as",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetProcessesByUser expects one username"));
              auto res = getProcessesByUser(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
@@ -513,6 +514,7 @@ Result<void> ProcessManager::registerMethods() {
          }},
         {"GetProcessesByName", "s", "as",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "GetProcessesByName expects one process name"));
              auto res = getProcessesByName(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
