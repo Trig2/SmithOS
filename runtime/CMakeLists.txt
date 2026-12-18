@@ -47,3 +47,6 @@ install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-backend.service
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/dbus-1/system.d/org.smithos.conf
     DESTINATION share/dbus-1/system.d
 )
+install(FILES ${CMAKE_SOURCE_DIR}/security/polkit/org.smithos.policy
+    DESTINATION share/polkit-1/actions
+)
