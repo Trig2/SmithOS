@@ -322,25 +322,47 @@ public:
                 "application has no exec command: " + id));
         }
 
+        // Implement a deliberately restricted subset of the Desktop Entry
+        // Exec grammar until a full spec-compliant parser is integrated.
+        // Quoting/escaping and embedded field codes must never be interpreted
+        // as ordinary argv text, and PATH lookup must not depend on daemon env.
+        if (app.exec.find_first_of("\\"'\\\\\\n\\r") != std::string::npos) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "desktop Exec quoting, escaping, or multiline commands are not supported"));
+        }
+
         std::vector<std::string> parts;
         std::stringstream ss(app.exec);
         std::string part;
+        std::size_t totalArgumentBytes = 0;
         while (ss >> part) {
-            if (part != "%f" && part != "%u" && part != "%F" && part != "%U") {
-                parts.push_back(part);
+            if (part == "%f" || part == "%u" || part == "%F" || part == "%U") {
+                continue;
             }
+            if (part.find('%') != std::string::npos) {
+                return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                    "unsupported or embedded desktop Exec field code"));
+            }
+            if (part.size() > 4096 ||
+                totalArgumentBytes > 64 * 1024 - part.size() ||
+                parts.size() >= 128) {
+                return Result<int>(SmithError(ErrorCategory::InvalidArgument, E2BIG,
+                    "desktop Exec arguments exceed safety limits"));
+            }
+            totalArgumentBytes += part.size();
+            parts.push_back(part);
         }
-        if (parts.empty()) {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "invalid exec command: " + app.exec));
+        if (parts.empty() || parts.front().empty() || parts.front().front() != '/') {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "desktop Exec must begin with an absolute executable path"));
         }
 
         // Allocate argv before fork; this daemon is multithreaded and the
         // child must not touch allocator state before exec.
         std::vector<char*> argv;
         argv.reserve(parts.size() + 1);
-        for (const auto& part : parts) {
-            argv.push_back(const_cast<char*>(part.c_str()));
+        for (const auto& argument : parts) {
+            argv.push_back(const_cast<char*>(argument.c_str()));
         }
         argv.push_back(nullptr);
 
@@ -349,7 +371,7 @@ public:
             return Result<int>(SmithError::fromErrno(errno));
         }
         if (pid == 0) {
-            execvp(parts[0].c_str(), argv.data());
+            execv(parts[0].c_str(), argv.data());
             _exit(127);
         }
         return Result<int>(pid);
