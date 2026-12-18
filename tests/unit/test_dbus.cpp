@@ -197,6 +197,28 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
                                            0, "deliberate handler failure"));
         }, {}});
 
+    EXPECT_FALSE(server.registerObject("not-an-object-path", "org.smithos.Test",
+                                         methods, {}).ok());
+    EXPECT_FALSE(server.registerObject("/org/smithos/Invalid", "invalid-interface",
+                                         methods, {}).ok());
+
+    std::vector<DBusMethodInfo> invalidMethods{
+        DBusMethodInfo{"invalid-method", "", "", {},
+            [](const std::vector<DBusValue>&)
+                -> smithos::core::Result<std::vector<DBusValue>> {
+                return smithos::core::Result<std::vector<DBusValue>>(
+                    std::vector<DBusValue>{});
+            }}
+    };
+    EXPECT_FALSE(server.registerObject("/org/smithos/Invalid", "org.smithos.Test",
+                                         invalidMethods, {}).ok());
+
+    std::vector<smithos::ipc::DBusSignalInfo> invalidSignals{
+        smithos::ipc::DBusSignalInfo{"invalid-signal", ""}
+    };
+    EXPECT_FALSE(server.registerObject("/org/smithos/Invalid", "org.smithos.Test",
+                                         {}, invalidSignals).ok());
+
     ASSERT_TRUE(server.registerObject("/org/smithos/Test", "org.smithos.Test",
                                       methods, {}).ok());
 
