@@ -1,0 +1,114 @@
+#include "smithos/security/approval_dispatcher.hpp"
+
+#include "smithos/security/approval_request_factory.hpp"
+
+namespace smithos::security {
+namespace {
+smithos::core::SmithError dispatcherError(
+    smithos::core::ErrorCategory category, const std::string& message) {
+    return smithos::core::SmithError(category, 0, message);
+}
+}
+
+ApprovalDispatcher::ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate)
+    : manager_(manager), gate_(gate) {}
+
+smithos::core::Result<void> ApprovalDispatcher::registerOperation(
+    const std::string& operation, Executor executor) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+
+    if (operation.empty() || !executor) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "trusted operation registration requires a name and executor"));
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executors_.find(operation) != executors_.end()) {
+        return Result<void>(dispatcherError(ErrorCategory::Conflict,
+            "trusted operation is already registered: " + operation));
+    }
+    executors_.emplace(operation, std::move(executor));
+    return {};
+}
+
+smithos::core::Result<std::string> ApprovalDispatcher::request(
+    const std::string& trustedRequesterPrincipal,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& arguments,
+    std::chrono::seconds lifetime) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (executors_.find(operation) == executors_.end()) {
+            return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
+                "no trusted executor is registered for operation: " + operation));
+        }
+    }
+
+    auto request = ApprovalRequestFactory::fromTypedCall(
+        trustedRequesterPrincipal, operation, arguments, lifetime);
+    if (!request.ok()) return request.error();
+
+    auto id = manager_.requestApproval(request.value());
+    if (!id.ok()) return id.error();
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        requests_.emplace(id.value(), PendingExecution{request.value(), arguments});
+    }
+    return id.value();
+}
+
+smithos::core::Result<void> ApprovalDispatcher::execute(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& exactArguments,
+    const std::string& auditUserId) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+
+    if (requestId.empty() || trustedRequesterPrincipal.empty() ||
+        operation.empty() || auditUserId.empty()) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "approved dispatch requires request ID, trusted requester, operation, and audit identity"));
+    }
+
+    Executor executor;
+    ApprovalRequest originalRequest;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto pending = requests_.find(requestId);
+        if (pending == requests_.end()) {
+            return Result<void>(dispatcherError(ErrorCategory::NotFound,
+                "approval request is unknown to this dispatcher"));
+        }
+        if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal ||
+            pending->second.request.operation != operation ||
+            pending->second.arguments != exactArguments) {
+            return Result<void>(dispatcherError(ErrorCategory::AccessDenied,
+                "approved dispatch does not match the original requester, operation, or arguments"));
+        }
+        const auto registered = executors_.find(operation);
+        if (registered == executors_.end()) {
+            return Result<void>(dispatcherError(ErrorCategory::NotFound,
+                "trusted executor is no longer registered for operation: " + operation));
+        }
+        originalRequest = pending->second.request;
+        executor = registered->second;
+    }
+
+    auto result = gate_.execute(requestId, originalRequest, auditUserId, [&]() {
+        return executor(exactArguments);
+    });
+    if (result.ok()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        requests_.erase(requestId);
+    }
+    return result;
+}
+
+} // namespace smithos::security
