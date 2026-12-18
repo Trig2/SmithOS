@@ -143,8 +143,12 @@ TEST(ServiceManagerTest, RejectsInvalidUnitNamesBeforeCommandExecution) {
     setupTest();
     ServiceManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
-    EXPECT_FALSE(mgr.startService("../../unexpected").ok());
-    EXPECT_FALSE(mgr.stopService("-dangerous.service").ok());
+    auto start = mgr.startService("../../unexpected");
+    ASSERT_FALSE(start.ok());
+    EXPECT_EQ(start.error().category(), smithos::core::ErrorCategory::Permission);
+    auto stop = mgr.stopService("-dangerous.service");
+    ASSERT_FALSE(stop.ok());
+    EXPECT_EQ(stop.error().category(), smithos::core::ErrorCategory::Permission);
     EXPECT_FALSE(mgr.getServiceStatus("../etc/passwd").ok());
     EXPECT_FALSE(mgr.getServiceLogs("bad/name.service", 10).ok());
     ASSERT_TRUE(mgr.shutdown().ok());
