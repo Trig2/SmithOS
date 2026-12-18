@@ -36,3 +36,11 @@ set_target_properties(smithos_runtime PROPERTIES
     CXX_EXTENSIONS OFF
     OUTPUT_NAME smithos_runtime
 )
+
+# Install the backend daemon and its system service definition.
+install(TARGETS smithos-daemon
+    RUNTIME DESTINATION lib/smithos
+)
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-backend.service
+    DESTINATION lib/systemd/system
+)
