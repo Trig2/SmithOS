@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <charconv>
 
 namespace smithos::managers {
 
@@ -84,7 +85,10 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
     constexpr size_t maxCapturedOutput = 1024 * 1024;
     char buffer[4096];
     ssize_t count;
-    while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0) {
+    while (true) {
+        count = read(pipefd[0], buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
         // Keep draining the pipe to avoid blocking the child, but bound memory
         // use even when journalctl or systemctl emits unexpectedly large data.
         const size_t available = maxCapturedOutput > result.output.size()
@@ -112,6 +116,13 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
         return Result<CommandResult>(SmithError(ErrorCategory::NotFound, ENOENT,
             "required system command was not found: " + arguments.front()));
     return Result<CommandResult>(std::move(result));
+}
+
+static bool parseLineCount(const std::string& raw, int& lines) {
+    if (raw.empty()) return false;
+    const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), lines, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == raw.data() + raw.size() &&
+           lines >= 1 && lines <= 10000;
 }
 
 static std::string trim(std::string value) {
@@ -345,7 +356,17 @@ Result<void> ServiceManager::registerMethods() {
          }},
         {"GetServiceLogs", "si", "s",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             int lines = args.size() > 1 ? std::stoi(args[1]) : 100;
+             if (args.empty() || args.size() > 2) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0,
+                     "GetServiceLogs expects a unit name and optional line count"));
+             }
+             int lines = 100;
+             if (args.size() == 2 && !parseLineCount(args[1], lines)) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0,
+                     "log line count must be an integer between 1 and 10000"));
+             }
              auto res = getServiceLogs(args[0], lines);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
