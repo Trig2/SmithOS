@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -230,6 +231,24 @@ public:
 FilesystemManager::FilesystemManager()
     : ManagerService("filesystem", "org.smithos.FilesystemManager", "/org/smithos/FilesystemManager"),
       impl_(std::make_unique<FileSystemCapabilityImpl>()) {}
+
+Result<void> FilesystemManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "filesystem manager has no shared security runtime"));
+    }
+    return securityRuntime()->registerApprovedOperation(
+        "filesystem.delete",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 2 ||
+                !std::holds_alternative<std::string>(args[0]) ||
+                !std::holds_alternative<bool>(args[1])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "filesystem.delete expects a path and recursive flag"));
+            }
+            return deleteFile(std::get<std::string>(args[0]), std::get<bool>(args[1]));
+        });
+}
 
 Result<void> FilesystemManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
