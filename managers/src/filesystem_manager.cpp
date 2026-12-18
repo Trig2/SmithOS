@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <cerrno>
 #include <linux/fs.h>
+#include <linux/openat2.h>
 #include <sys/syscall.h>
 
 namespace smithos::managers {
@@ -27,6 +28,52 @@ using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
 
 namespace fs = std::filesystem;
+
+namespace {
+int openParentDirectoryNoSymlinks(const std::string& requestedPath, std::string& leaf) {
+    if (requestedPath.empty() || requestedPath.size() > 4096) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const fs::path path(requestedPath);
+    leaf = path.filename().string();
+    if (leaf.empty() || leaf == "." || leaf == "..") {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const fs::path parent = path.parent_path();
+    const bool absolute = path.is_absolute();
+    std::string relativeParent = parent.empty() ? "." : parent.string();
+    if (absolute) {
+        while (!relativeParent.empty() && relativeParent.front() == '/')
+            relativeParent.erase(relativeParent.begin());
+        if (relativeParent.empty()) relativeParent = ".";
+    }
+
+    const int root = open(absolute ? "/" : ".",
+                         O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) return -1;
+
+#if defined(SYS_openat2)
+    struct open_how how{};
+    how.flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+    how.resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
+                  (absolute ? RESOLVE_IN_ROOT : RESOLVE_BENEATH);
+    const int directory = static_cast<int>(syscall(
+        SYS_openat2, root, relativeParent.c_str(), &how, sizeof(how)));
+    const int error = errno;
+    close(root);
+    errno = error;
+    return directory;
+#else
+    close(root);
+    errno = ENOTSUP;
+    return -1;
+#endif
+}
+}
 
 namespace {
 Result<fs::path> validateCallerHomePath(uint32_t uid, const std::string& requestedPath,
@@ -277,16 +324,33 @@ public:
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "source and destination paths must differ"));
         try {
-            // renameat2 with RENAME_NOREPLACE keeps the move atomic while
-            // refusing to silently replace a destination created after approval.
-#if defined(SYS_renameat2)
-            if (syscall(SYS_renameat2, AT_FDCWD, src.c_str(), AT_FDCWD,
-                        dst.c_str(), RENAME_NOREPLACE) != 0)
+            // Resolve both parent directories without following any symlink
+            // or procfs magic link, then operate relative to pinned dirfds.
+            std::string sourceLeaf;
+            std::string destinationLeaf;
+            const int sourceDirectory = openParentDirectoryNoSymlinks(src, sourceLeaf);
+            if (sourceDirectory < 0)
                 return Result<void>(SmithError::fromErrno(errno));
+            const int destinationDirectory =
+                openParentDirectoryNoSymlinks(dst, destinationLeaf);
+            if (destinationDirectory < 0) {
+                const int error = errno;
+                close(sourceDirectory);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+
+#if defined(SYS_renameat2)
+            const int result = static_cast<int>(syscall(
+                SYS_renameat2, sourceDirectory, sourceLeaf.c_str(),
+                destinationDirectory, destinationLeaf.c_str(), RENAME_NOREPLACE));
+            const int error = errno;
 #else
-            return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
-                "atomic no-replace moves are unavailable on this platform"));
+            const int result = -1;
+            const int error = ENOTSUP;
 #endif
+            close(sourceDirectory);
+            close(destinationDirectory);
+            if (result != 0) return Result<void>(SmithError::fromErrno(error));
             return Result<void>(SmithError::Ok());
         } catch (const fs::filesystem_error& ex) {
             return Result<void>(SmithError::fromErrno(ex.code().value()));
