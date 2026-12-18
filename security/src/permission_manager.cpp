@@ -4,12 +4,47 @@
 
 #include <chrono>
 #include <cstddef>
+#include <algorithm>
+#include <set>
 
 namespace smithos::security {
 
 using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
+
+namespace {
+int decisionStrength(PermissionDecision decision) {
+    switch (decision) {
+        case PermissionDecision::Allow: return 0;
+        case PermissionDecision::RequireConfirmation: return 1;
+        case PermissionDecision::RequireElevation: return 2;
+        case PermissionDecision::Deny: return 3;
+    }
+    return 3;
+}
+
+bool isAtLeastAsRestrictive(const PermissionPolicy& candidate,
+                            const PermissionPolicy& baseline) {
+    if (static_cast<int>(candidate.classification) < static_cast<int>(baseline.classification) ||
+        decisionStrength(candidate.defaultDecision) < decisionStrength(baseline.defaultDecision) ||
+        (baseline.requireExplicitApproval && !candidate.requireExplicitApproval)) {
+        return false;
+    }
+    if (!baseline.allowedUsers.empty()) {
+        if (candidate.allowedUsers.empty()) return false;
+        for (const auto& user : candidate.allowedUsers) {
+            if (std::find(baseline.allowedUsers.begin(), baseline.allowedUsers.end(), user) == baseline.allowedUsers.end())
+                return false;
+        }
+    }
+    for (const auto& user : baseline.deniedUsers) {
+        if (std::find(candidate.deniedUsers.begin(), candidate.deniedUsers.end(), user) == candidate.deniedUsers.end())
+            return false;
+    }
+    return true;
+}
+} // namespace
 
 Result<void> PermissionManager::initialize(const std::shared_ptr<smithos::core::Config>& config) {
     config_ = config;
@@ -68,6 +103,8 @@ void PermissionManager::loadDefaultPolicies() {
     policies_["power.brightness"] = {"power.brightness", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["power.profile"] = {"power.profile", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["uptime.info"] = {"uptime.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+
+    builtInPolicies_ = policies_;
 }
 
 Result<void> PermissionManager::loadPolicies() {
@@ -140,6 +177,12 @@ Result<void> PermissionManager::loadPolicies() {
 
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& [key, policy] : loadedPolicies) {
+        const auto baseline = builtInPolicies_.find(key);
+        if (baseline != builtInPolicies_.end() &&
+            !isAtLeastAsRestrictive(policy, baseline->second)) {
+            return Result<void>(SmithError(ErrorCategory::Permission, 0,
+                "configuration cannot weaken built-in security policy: " + key));
+        }
         policies_.insert_or_assign(key, std::move(policy));
     }
     return Result<void>(SmithError::Ok());
@@ -237,12 +280,22 @@ PermissionDecision PermissionManager::evaluatePolicy(const PermissionPolicy& pol
 
 Result<void> PermissionManager::addPolicy(const PermissionPolicy& policy) {
     std::lock_guard<std::mutex> lock(mutex_);
+    const auto baseline = builtInPolicies_.find(policy.toolName);
+    if (baseline != builtInPolicies_.end() &&
+        !isAtLeastAsRestrictive(policy, baseline->second)) {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "cannot weaken built-in security policy: " + policy.toolName));
+    }
     policies_[policy.toolName] = policy;
     return Result<void>(SmithError::Ok());
 }
 
 Result<void> PermissionManager::removePolicy(const std::string& toolName) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (builtInPolicies_.find(toolName) != builtInPolicies_.end()) {
+        return Result<void>(SmithError(ErrorCategory::Permission, 0,
+            "cannot remove built-in security policy: " + toolName));
+    }
     policies_.erase(toolName);
     return Result<void>(SmithError::Ok());
 }
