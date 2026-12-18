@@ -302,6 +302,9 @@ public:
             return Result<std::vector<std::string>>(std::move(profiles));
         }
 
+        const std::vector<std::string> supportedProfiles = {
+            "performance", "balanced", "power-saver"
+        };
         std::vector<std::string> detected;
         std::stringstream lines(output);
         std::string line;
@@ -314,7 +317,11 @@ public:
             line = line.substr(first);
             const auto last = line.find_first_of(": \\t");
             if (last != std::string::npos) line.resize(last);
-            if (!line.empty()) detected.push_back(line);
+            if (std::find(supportedProfiles.begin(), supportedProfiles.end(), line) !=
+                supportedProfiles.end() &&
+                std::find(detected.begin(), detected.end(), line) == detected.end()) {
+                detected.push_back(line);
+            }
         }
         if (!detected.empty()) profiles = std::move(detected);
         return Result<std::vector<std::string>>(std::move(profiles));
