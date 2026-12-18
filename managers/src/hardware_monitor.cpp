@@ -35,10 +35,10 @@ template <typename Integer>
 static bool parseInteger(const std::string& raw, Integer& value) {
     const char* begin = raw.data();
     const char* end = begin + raw.size();
-    while (begin != end && (*begin == ' ' || *begin == '\${ch}' ||
-           *begin == '\${ch}' || *begin == '\${ch}')) ++begin;
-    while (end != begin && (end[-1] == ' ' || end[-1] == '\${ch}' ||
-           end[-1] == '\${ch}' || end[-1] == '\${ch}')) --end;
+    while (begin != end && (*begin == ' ' || *begin == '\t' ||
+           *begin == '\n' || *begin == '\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\t' ||
+           end[-1] == '\n' || end[-1] == '\r')) --end;
     if (begin == end) return false;
     const auto parsed = std::from_chars(begin, end, value, 10);
     return parsed.ec == std::errc{} && parsed.ptr == end;
@@ -50,8 +50,8 @@ static bool parseUptimeSeconds(const std::string& raw, double& value) {
     errno = 0;
     value = std::strtod(begin, &end);
     return errno == 0 && end != begin && std::isfinite(value) &&
-           value >= 0.0 && (*end == ' ' || *end == '\${ch}' ||
-           *end == '\${ch}' || *end == '\${ch}' || *end == '\0');
+           value >= 0.0 && (*end == ' ' || *end == '\t' ||
+           *end == '\n' || *end == '\r' || *end == '\0');
 }
 
 static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntries(
@@ -100,7 +100,7 @@ static std::string readFile(const std::string& path) {
     std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
 
-    std::string content(kMaximumReadBytes + 1, '\${ch}');
+    std::string content(kMaximumReadBytes + 1, '\0');
     file.read(content.data(), static_cast<std::streamsize>(content.size()));
     const std::streamsize bytesRead = file.gcount();
     if (file.bad() || bytesRead < 0 ||
