@@ -232,17 +232,52 @@ public:
 
     Result<std::vector<std::string>> getInstalledPackages() {
         std::vector<std::string> packages;
-        FILE* pipe = popen("dpkg-query -f '${Package}\\n' -W", "r");
-        if (!pipe) {
+        int pipefd[2];
+        if (pipe(pipefd) != 0)
             return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
+
+        const pid_t pid = fork();
+        if (pid < 0) {
+            const int error = errno;
+            close(pipefd[0]);
+            close(pipefd[1]);
+            return Result<std::vector<std::string>>(SmithError::fromErrno(error));
         }
-        char buffer[1024];
-        while (fgets(buffer, sizeof(buffer), pipe)) {
-            std::string pkg = buffer;
-            if (!pkg.empty() && pkg.back() == '\n') pkg.pop_back();
-            if (!pkg.empty()) packages.push_back(pkg);
+        if (pid == 0) {
+            close(pipefd[0]);
+            if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
+            close(pipefd[1]);
+            execl("/usr/bin/dpkg-query", "dpkg-query", "-f=${Package}\\n", "-W",
+                  static_cast<char*>(nullptr));
+            _exit(errno == ENOENT ? 127 : 126);
         }
-        pclose(pipe);
+
+        close(pipefd[1]);
+        std::string output;
+        char buffer[4096];
+        ssize_t count;
+        while ((count = read(pipefd[0], buffer, sizeof(buffer))) > 0)
+            output.append(buffer, static_cast<size_t>(count));
+        const int readError = count < 0 ? errno : 0;
+        close(pipefd[0]);
+
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0) return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
+        if (readError != 0) return Result<std::vector<std::string>>(SmithError::fromErrno(readError));
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+            return Result<std::vector<std::string>>(SmithError(ErrorCategory::Service,
+                WIFEXITED(status) ? WEXITSTATUS(status) : 128,
+                "dpkg-query failed to list installed packages"));
+
+        std::stringstream lines(output);
+        std::string package;
+        while (std::getline(lines, package)) {
+            if (!package.empty()) packages.push_back(std::move(package));
+        }
         return Result<std::vector<std::string>>(std::move(packages));
     }
 };
