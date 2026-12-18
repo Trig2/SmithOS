@@ -26,25 +26,31 @@ namespace fs = std::filesystem;
 
 namespace {
 bool validPackageName(const std::string& packageName) {
-    if (packageName.empty() || packageName.size() > 128 || packageName.front() < 'a' ||
-        packageName.front() > 'z') return false;
+    if (packageName.empty() || packageName.size() > 128) return false;
+    const auto isLowerOrDigit = [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+    };
+    if (!isLowerOrDigit(static_cast<unsigned char>(packageName.front()))) return false;
+
     bool architecture = false;
+    bool architectureHasCharacter = false;
     for (unsigned char ch : packageName) {
         if (ch == ':') {
             if (architecture) return false;
             architecture = true;
             continue;
         }
-        const bool lower = ch >= 'a' && ch <= 'z';
-        const bool digit = ch >= '0' && ch <= '9';
         if (architecture) {
-            if (!lower && !digit && ch != '-') return false;
-        } else if (!lower && !digit && ch != '+' && ch != '.' && ch != '-') {
+            if (!isLowerOrDigit(ch) && ch != '-') return false;
+            if (!architectureHasCharacter && !isLowerOrDigit(ch)) return false;
+            architectureHasCharacter = true;
+        } else if (!isLowerOrDigit(ch) && ch != '+' && ch != '.' && ch != '-') {
             return false;
         }
     }
-    return packageName.back() != ':' && packageName.back() != '-' &&
-           packageName.back() != '.' && packageName.back() != '+';
+    if (architecture && !architectureHasCharacter) return false;
+    const unsigned char last = static_cast<unsigned char>(packageName.back());
+    return isLowerOrDigit(last);
 }
 
 Result<void> runAptPackageAction(const std::string& action, const std::string& packageName) {
