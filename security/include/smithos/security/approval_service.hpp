@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <thread>
 
@@ -17,8 +18,12 @@ namespace smithos::security {
 // PolicyKit action; decisions always pass through ApprovalBroker.
 class ApprovalService final : public smithos::core::Service {
 public:
+    using ApprovedExecutionHandler = std::function<smithos::core::Result<void>(
+        const smithos::ipc::DBusCallContext&, const std::string&)>;
+
     ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
-                    PolkitAuthority& authority);
+                    PolkitAuthority& authority,
+                    ApprovedExecutionHandler executeApproved);
     ~ApprovalService() override;
 
     ApprovalService(const ApprovalService&) = delete;
@@ -38,6 +43,9 @@ private:
         const smithos::ipc::DBusCallContext& caller,
         const std::vector<smithos::ipc::DBusValue>& arguments,
         bool approved);
+    smithos::core::Result<std::vector<smithos::ipc::DBusValue>> executeApproved(
+        const smithos::ipc::DBusCallContext& caller,
+        const std::vector<smithos::ipc::DBusValue>& arguments);
     void eventLoop();
 
     ApprovalManager& manager_;
@@ -45,6 +53,7 @@ private:
     PolkitAuthority& authority_;
     PolkitApprovalAuthenticator authenticator_;
     ApprovalBroker broker_;
+    ApprovedExecutionHandler executeApproved_;
     smithos::ipc::DbusConnection dbus_;
     std::atomic<bool> running_{false};
     std::thread eventThread_;
