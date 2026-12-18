@@ -244,7 +244,7 @@ Result<void> PowerManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "power.brightness expects one integer percentage"));
             }
-            return setBrightness(std::get<int32_t>(args[0]));
+            return executeApprovedMutation("power.brightness", [&] { return setBrightness(std::get<int32_t>(args[0])); });
         });
     if (!registered.ok()) return registered;
 
@@ -255,7 +255,7 @@ Result<void> PowerManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "power.profile expects one profile identifier"));
             }
-            return setPowerProfile(std::get<std::string>(args[0]));
+            return executeApprovedMutation("power.profile", [&] { return setPowerProfile(std::get<std::string>(args[0])); });
         });
 }
 
@@ -397,6 +397,7 @@ Result<void> PowerManager::reboot() {
 }
 
 Result<void> PowerManager::setBrightness(int percent) {
+    if (!isApprovedMutation("power.brightness")) return Result<void>(directMutationDenied("power.brightness"));
     return impl_->setBrightness(percent);
 }
 
@@ -409,6 +410,7 @@ Result<std::vector<std::string>> PowerManager::getPowerProfiles() {
 }
 
 Result<void> PowerManager::setPowerProfile(const std::string& profile) {
+    if (!isApprovedMutation("power.profile")) return Result<void>(directMutationDenied("power.profile"));
     return impl_->setPowerProfile(profile);
 }
 
