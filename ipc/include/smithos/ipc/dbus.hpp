@@ -76,7 +76,7 @@ public:
     DbusConnection(const DbusConnection&) = delete;
     DbusConnection& operator=(const DbusConnection&) = delete;
 
-    using AuthorizationHandler = std::function<Result<void>(const DBusCallContext&, const std::string&, const std::string&)>;
+    using AuthorizationHandler = std::function<Result<void>(const DBusCallContext&, const std::string&, const std::string&, const std::vector<DBusValue>&)>;
     void setAuthorizationHandler(AuthorizationHandler handler);
 
     Result<void> connect(bool systemBus);
