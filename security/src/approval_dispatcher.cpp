@@ -97,7 +97,6 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     {
         std::lock_guard<std::mutex> lock(mutex_);
         purgeExpiredLocked(std::chrono::system_clock::now());
-        purgeExpiredLocked(std::chrono::system_clock::now());
         const auto pending = requests_.find(requestId);
         if (pending == requests_.end()) {
             return Result<void>(dispatcherError(ErrorCategory::NotFound,
@@ -143,6 +142,7 @@ smithos::core::Result<void> ApprovalDispatcher::executeStored(
     std::vector<smithos::ipc::DBusValue> arguments;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        purgeExpiredLocked(std::chrono::system_clock::now());
         const auto pending = requests_.find(requestId);
         if (pending == requests_.end()) {
             return smithos::core::Result<void>(dispatcherError(
