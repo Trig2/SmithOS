@@ -18,6 +18,7 @@
 #include <linux/fs.h>
 #include <linux/openat2.h>
 #include <sys/syscall.h>
+#include <sys/random.h>
 
 namespace smithos::managers {
 
@@ -660,75 +661,128 @@ public:
                 "file content exceeds the 16 MiB filesystem manager write limit"));
         }
 
-        // Pin the parent directory without following any symlinked path
-        // component. Open the leaf without O_TRUNC so its type and link count
-        // can be checked before modifying existing data.
+        // Resolve and pin the parent without following symlinks. Write to a
+        // private sibling and rename only after the complete contents are
+        // durable, so an I/O failure never leaves an existing file truncated.
         std::string leaf;
         const int parentFd = openParentDirectoryNoSymlinks(path, leaf);
         if (parentFd < 0) return Result<void>(SmithError::fromErrno(errno));
 
-        int fd = openat(parentFd, leaf.c_str(),
-            O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-        if (fd < 0 && errno == ENOENT) {
-            fd = openat(parentFd, leaf.c_str(),
-                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-        }
-        if (fd < 0) {
+        struct stat existing{};
+        bool targetExists = false;
+        if (fstatat(parentFd, leaf.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+            targetExists = true;
+            if (!S_ISREG(existing.st_mode) || existing.st_nlink != 1) {
+                close(parentFd);
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                    "writes require a single-link regular file"));
+            }
+        } else if (errno != ENOENT) {
             const int error = errno;
             close(parentFd);
             return Result<void>(SmithError::fromErrno(error));
         }
 
-        struct stat metadata{};
-        if (fstat(fd, &metadata) != 0) {
-            const int error = errno;
-            close(fd);
+        std::string temporaryLeaf;
+        int temporaryFd = -1;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            std::uint64_t randomValue = 0;
+            const ssize_t randomBytes = getrandom(&randomValue, sizeof(randomValue), 0);
+            if (randomBytes != static_cast<ssize_t>(sizeof(randomValue))) {
+                const int error = randomBytes < 0 ? errno : EIO;
+                close(parentFd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+            temporaryLeaf = ".smithos-write-" + std::to_string(getpid()) + "-" +
+                            std::to_string(randomValue);
+            temporaryFd = openat(parentFd, temporaryLeaf.c_str(),
+                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (temporaryFd >= 0) break;
+            if (errno != EEXIST) {
+                const int error = errno;
+                close(parentFd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+        }
+        if (temporaryFd < 0) {
+            const int error = errno == EEXIST ? EEXIST : errno;
             close(parentFd);
             return Result<void>(SmithError::fromErrno(error));
         }
-        if (!S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) {
-            close(fd);
-            close(parentFd);
-            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                "writes require a single-link regular file"));
-        }
-        if (ftruncate(fd, 0) != 0) {
-            const int error = errno;
-            close(fd);
+
+        auto failAndCleanup = [&](int error) -> Result<void> {
+            close(temporaryFd);
+            unlinkat(parentFd, temporaryLeaf.c_str(), 0);
             close(parentFd);
             return Result<void>(SmithError::fromErrno(error));
+        };
+
+        if (targetExists) {
+            if (fchown(temporaryFd, existing.st_uid, existing.st_gid) != 0)
+                return failAndCleanup(errno);
+            if (fchmod(temporaryFd, existing.st_mode & 07777) != 0)
+                return failAndCleanup(errno);
         }
 
         std::size_t offset = 0;
         while (offset < content.size()) {
-            const ssize_t count = write(fd, content.data() + offset, content.size() - offset);
+            const ssize_t count = write(temporaryFd, content.data() + offset,
+                                        content.size() - offset);
             if (count < 0) {
                 if (errno == EINTR) continue;
+                return failAndCleanup(errno);
+            }
+            if (count == 0) return failAndCleanup(EIO);
+            offset += static_cast<std::size_t>(count);
+        }
+        if (fsync(temporaryFd) != 0) return failAndCleanup(errno);
+        if (close(temporaryFd) != 0) {
+            const int error = errno;
+            temporaryFd = -1;
+            unlinkat(parentFd, temporaryLeaf.c_str(), 0);
+            close(parentFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        temporaryFd = -1;
+
+        if (targetExists) {
+            struct stat current{};
+            if (fstatat(parentFd, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0) {
                 const int error = errno;
-                close(fd);
+                unlinkat(parentFd, temporaryLeaf.c_str(), 0);
                 close(parentFd);
                 return Result<void>(SmithError::fromErrno(error));
             }
-            if (count == 0) {
-                close(fd);
+            if (!S_ISREG(current.st_mode) || current.st_nlink != 1 ||
+                current.st_dev != existing.st_dev || current.st_ino != existing.st_ino) {
+                unlinkat(parentFd, temporaryLeaf.c_str(), 0);
                 close(parentFd);
-                return Result<void>(SmithError(ErrorCategory::Io, EIO,
-                    "filesystem write made no progress"));
+                return Result<void>(SmithError(ErrorCategory::Permission, ESTALE,
+                    "write target changed during the operation"));
             }
-            offset += static_cast<std::size_t>(count);
+            if (renameat(parentFd, temporaryLeaf.c_str(), parentFd, leaf.c_str()) != 0) {
+                const int error = errno;
+                unlinkat(parentFd, temporaryLeaf.c_str(), 0);
+                close(parentFd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+        } else {
+#if defined(SYS_renameat2)
+            if (syscall(SYS_renameat2, parentFd, temporaryLeaf.c_str(),
+                        parentFd, leaf.c_str(), RENAME_NOREPLACE) != 0) {
+                const int error = errno;
+                unlinkat(parentFd, temporaryLeaf.c_str(), 0);
+                close(parentFd);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+#else
+            unlinkat(parentFd, temporaryLeaf.c_str(), 0);
+            close(parentFd);
+            return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+                "atomic no-replace file creation is unavailable"));
+#endif
         }
 
-        if (fsync(fd) != 0) {
-            const int error = errno;
-            close(fd);
-            close(parentFd);
-            return Result<void>(SmithError::fromErrno(error));
-        }
-        if (close(fd) != 0) {
-            const int error = errno;
-            close(parentFd);
-            return Result<void>(SmithError::fromErrno(error));
-        }
         if (fsync(parentFd) != 0) {
             const int error = errno;
             close(parentFd);
