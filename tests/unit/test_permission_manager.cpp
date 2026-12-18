@@ -201,3 +201,37 @@ TEST(PermissionManagerTest, RejectsMalformedPolicyConfiguration) {
     auto result = pm.initialize(config);
     EXPECT_FALSE(result.ok());
 }
+
+
+TEST(PermissionManagerTest, RejectsConfigurationThatWeakensPrivilegedBuiltInPolicy) {
+    auto config = std::make_shared<Config>();
+    nlohmann::json policies = {
+        {"application.install", {
+            {"classification", static_cast<int>(OperationClass::Privileged)},
+            {"defaultDecision", static_cast<int>(PermissionDecision::Allow)},
+            {"requireExplicitApproval", false}
+        }}
+    };
+    ASSERT_TRUE(config->set("security.policies", policies).ok());
+
+    PermissionManager pm;
+    auto initialized = pm.initialize(config);
+    EXPECT_FALSE(initialized.ok());
+    EXPECT_EQ(initialized.error().category(), ErrorCategory::Permission);
+}
+
+TEST(PermissionManagerTest, RuntimePolicyApiCannotWeakenOrRemoveBuiltInPolicy) {
+    PermissionManager pm;
+    ASSERT_TRUE(pm.initialize(nullptr).ok());
+
+    PermissionPolicy weakened;
+    weakened.toolName = "service.stop";
+    weakened.classification = OperationClass::ReadOnly;
+    weakened.defaultDecision = PermissionDecision::Allow;
+    EXPECT_FALSE(pm.addPolicy(weakened).ok());
+    EXPECT_FALSE(pm.removePolicy("service.stop").ok());
+
+    auto policy = pm.getPolicy("service.stop");
+    ASSERT_TRUE(policy.ok());
+    EXPECT_EQ(policy.value().defaultDecision, PermissionDecision::RequireElevation);
+}
