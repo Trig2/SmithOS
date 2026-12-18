@@ -381,18 +381,22 @@ Result<bool> PowerManager::isOnBattery() {
 }
 
 Result<void> PowerManager::suspend() {
+    if (!isApprovedMutation("power.suspend")) return Result<void>(directMutationDenied("power.suspend"));
     return impl_->suspend();
 }
 
 Result<void> PowerManager::hibernate() {
+    if (!isApprovedMutation("power.hibernate")) return Result<void>(directMutationDenied("power.hibernate"));
     return impl_->hibernate();
 }
 
 Result<void> PowerManager::requestShutdown() {
+    if (!isApprovedMutation("power.shutdown")) return Result<void>(directMutationDenied("power.shutdown"));
     return impl_->shutdown();
 }
 
 Result<void> PowerManager::reboot() {
+    if (!isApprovedMutation("power.reboot")) return Result<void>(directMutationDenied("power.reboot"));
     return impl_->reboot();
 }
 
