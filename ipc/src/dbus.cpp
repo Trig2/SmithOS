@@ -531,7 +531,7 @@ Result<void> DbusConnection::callMethod(const std::string& destination,
     }
     DBusPendingCall* pending = nullptr;
     if (!dbus_connection_send_with_reply(static_cast<DBusConnection*>(connection_.get()),
-                                          msg, &pending, -1)) {
+                                          msg, &pending, 5000)) {
         dbus_message_unref(msg);
         return Result<void>(SmithError(ErrorCategory::Ipc, 0, "failed to send method call"));
     }
