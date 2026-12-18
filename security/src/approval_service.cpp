@@ -145,7 +145,25 @@ Result<std::vector<DBusValue>> ApprovalService::listPending(
         "org.smithos.approval.list", "unix-user", uid,
         "Authenticate to view pending SmithOS system operations",
         "View pending approval requests and their exact operation details");
-    if (!authorized.ok()) return authorized.error();
+    const auto auditListAttempt = [this, &uid](const std::string& reason, bool success) {
+        return auditLogger_.logAuthorizationRequest(
+            "", uid, "approval.list", "ListPending", reason, success);
+    };
+    if (!authorized.ok()) {
+        auto audited = auditListAttempt(
+            "pending approval listing authentication failed: " + authorized.error().message(),
+            false);
+        if (!audited.ok()) {
+            return serviceError(ErrorCategory::Database,
+                "audit log write failed; refusing to disclose pending approvals");
+        }
+        return authorized.error();
+    }
+    auto auditSuccess = auditListAttempt("authenticated pending approval listing", true);
+    if (!auditSuccess.ok()) {
+        return serviceError(ErrorCategory::Database,
+            "audit log write failed; refusing to disclose pending approvals");
+    }
 
     auto pending = manager_.listPending(100);
     if (!pending.ok()) return pending.error();
