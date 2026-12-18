@@ -267,12 +267,14 @@ Result<void> FilesystemManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
          }},
-        {"DeleteFile", "sb", "",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             bool recursive = args[1] == "true";
-             auto res = deleteFile(args[0], recursive);
-             if (!res.ok()) return Result<std::vector<std::string>>(res.error());
-             return Result<std::vector<std::string>>(std::vector<std::string>{});
+        {"DeleteFile", "sb", "", {},
+         [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 2 || !std::holds_alternative<std::string>(args[0]) ||
+                 !std::holds_alternative<bool>(args[1]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(ErrorCategory::InvalidArgument, 0, "DeleteFile expects a string and boolean"));
+             auto res = deleteFile(std::get<std::string>(args[0]), std::get<bool>(args[1]));
+             if (!res.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(res.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(std::vector<smithos::ipc::DBusValue>{});
          }},
         {"CreateDirectory", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
