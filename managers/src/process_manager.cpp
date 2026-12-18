@@ -36,10 +36,10 @@ template <typename Integer>
 static bool parseInteger(const std::string& raw, Integer& value) {
     const char* begin = raw.data();
     const char* end = begin + raw.size();
-    while (begin != end && (*begin == ' ' || *begin == '\${ch}' ||
-           *begin == '\${ch}' || *begin == '\${ch}')) ++begin;
-    while (end != begin && (end[-1] == ' ' || end[-1] == '\${ch}' ||
-           end[-1] == '\${ch}' || end[-1] == '\${ch}')) --end;
+    while (begin != end && (*begin == ' ' || *begin == '\t' ||
+           *begin == '\n' || *begin == '\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\t' ||
+           end[-1] == '\n' || end[-1] == '\r')) --end;
     if (begin == end) return false;
     const auto parsed = std::from_chars(begin, end, value, 10);
     return parsed.ec == std::errc{} && parsed.ptr == end;
@@ -50,8 +50,8 @@ static bool parseUptime(const std::string& raw, double& value) {
     errno = 0;
     value = std::strtod(raw.c_str(), &end);
     return errno == 0 && end != raw.c_str() && std::isfinite(value) &&
-           value >= 0.0 && (*end == ' ' || *end == '\${ch}' ||
-           *end == '\${ch}' || *end == '\${ch}' || *end == '\${ch}');
+           value >= 0.0 && (*end == ' ' || *end == '\t' ||
+           *end == '\n' || *end == '\r' || *end == '\0');
 }
 
 static std::string readFile(const std::string& path) {
