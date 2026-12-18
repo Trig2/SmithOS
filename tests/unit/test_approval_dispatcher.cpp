@@ -1,0 +1,96 @@
+#include <gtest/gtest.h>
+
+#include "smithos/security/approval_dispatcher.hpp"
+#include "smithos/security/approval_broker.hpp"
+
+using namespace smithos::security;
+
+namespace {
+class DispatcherAuthenticator final : public ApprovalAuthenticator {
+public:
+    smithos::core::Result<std::string> authenticate(
+        const smithos::ipc::DBusCallContext&, const ApprovalSummary&, bool) override {
+        return std::string("human:uid:1000");
+    }
+};
+}
+
+TEST(ApprovalDispatcherTest, ExecutesRegisteredTrustedOperationOnlyAfterApproval) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>& args) {
+            ++executions;
+            EXPECT_EQ(args.size(), 1u);
+            EXPECT_EQ(std::get<std::string>(args.at(0)), "/tmp/example");
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    const std::vector<smithos::ipc::DBusValue> args{std::string("/tmp/example")};
+    auto id = dispatcher.request("smithos-ai:session-1", "filesystem.delete", args);
+    ASSERT_TRUE(id.ok());
+    EXPECT_FALSE(dispatcher.execute(id.value(), "smithos-ai:session-1",
+        "filesystem.delete", args, "1000").ok());
+    EXPECT_EQ(executions, 0);
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    EXPECT_TRUE(dispatcher.execute(id.value(), "smithos-ai:session-1",
+        "filesystem.delete", args, "1000").ok());
+    EXPECT_EQ(executions, 1);
+    EXPECT_FALSE(dispatcher.execute(id.value(), "smithos-ai:session-1",
+        "filesystem.delete", args, "1000").ok());
+    EXPECT_EQ(executions, 1);
+}
+
+TEST(ApprovalDispatcherTest, RejectsUnregisteredAndDuplicateOperations) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+
+    EXPECT_FALSE(dispatcher.request("smithos-ai", "unknown.operation", {}).ok());
+    EXPECT_FALSE(dispatcher.registerOperation("operation", {}).ok());
+    auto executor = [](const std::vector<smithos::ipc::DBusValue>&) {
+        return smithos::core::Result<void>{};
+    };
+    ASSERT_TRUE(dispatcher.registerOperation("operation", executor).ok());
+    EXPECT_FALSE(dispatcher.registerOperation("operation", executor).ok());
+}
+
+TEST(ApprovalDispatcherTest, RejectsChangedIdentityOperationOrArguments) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>&) {
+            ++executions;
+            return smithos::core::Result<void>{};
+        }).ok());
+    const std::vector<smithos::ipc::DBusValue> args{std::string("/tmp/a")};
+    auto id = dispatcher.request("smithos-ai", "filesystem.delete", args);
+    ASSERT_TRUE(id.ok());
+
+    EXPECT_FALSE(dispatcher.execute(id.value(), "other-principal",
+        "filesystem.delete", args, "1000").ok());
+    EXPECT_FALSE(dispatcher.execute(id.value(), "smithos-ai",
+        "filesystem.delete", {std::string("/tmp/b")}, "1000").ok());
+    EXPECT_FALSE(dispatcher.execute(id.value(), "smithos-ai",
+        "other.operation", args, "1000").ok());
+    EXPECT_EQ(executions, 0);
+}
