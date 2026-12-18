@@ -445,6 +445,7 @@ Result<void> PowerManager::registerMethods() {
          }},
         {"SetPowerProfile", "s", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+             if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "SetPowerProfile expects one profile name"));
              auto res = setPowerProfile(args[0]);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
