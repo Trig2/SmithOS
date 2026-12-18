@@ -159,9 +159,12 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
     if (listenerSocket < 0 || shutdownFd < 0)
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, EBADF,
                           "session broker requires valid listener and shutdown descriptors"));
-    if (geteuid() == 0 || trustedBackendUid == 0 || geteuid() != trustedBackendUid)
+    // The broker runs as the logged-in user, while the system daemon that
+    // requests launches is root. Never permit a root broker or a non-root
+    // backend identity at this privileged boundary.
+    if (geteuid() == 0 || trustedBackendUid != 0)
         return Result<void>(SmithError(ErrorCategory::Permission, EPERM,
-                          "session broker loop must run as the trusted non-root user"));
+                          "session broker must be unprivileged and trust only the root backend"));
 
     int socketType = 0;
     socklen_t socketTypeSize = sizeof(socketType);
