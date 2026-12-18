@@ -8,6 +8,7 @@
 #include <mutex>
 #include <algorithm>
 #include <type_traits>
+#include <bit>
 #include <string>
 #include <charconv>
 #include <limits>
@@ -19,6 +20,56 @@ namespace smithos::ipc {
 using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
+
+namespace {
+std::string encodeLengthPrefixed(const std::string& value) {
+    return std::to_string(value.size()) + ":" + value;
+}
+
+std::string canonicalValue(const DBusValue& value) {
+    return std::visit([](const auto& item) -> std::string {
+        using T = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<T, std::string>) {
+            return "s:" + encodeLengthPrefixed(item);
+        } else if constexpr (std::is_same_v<T, bool>) {
+            return item ? "b:1" : "b:0";
+        } else if constexpr (std::is_same_v<T, int32_t>) {
+            return "i32:" + std::to_string(item);
+        } else if constexpr (std::is_same_v<T, uint32_t>) {
+            return "u32:" + std::to_string(item);
+        } else if constexpr (std::is_same_v<T, int64_t>) {
+            return "i64:" + std::to_string(item);
+        } else if constexpr (std::is_same_v<T, uint64_t>) {
+            return "u64:" + std::to_string(item);
+        } else if constexpr (std::is_same_v<T, double>) {
+            // Encode the IEEE-754 bits so -0, +0, infinities and NaN payloads
+            // cannot collapse into the same textual representation.
+            const uint64_t bits = std::bit_cast<uint64_t>(item);
+            static constexpr char hex[] = "0123456789abcdef";
+            std::string encoded(16, '0');
+            for (int index = 15; index >= 0; --index) {
+                encoded[static_cast<std::size_t>(index)] = hex[(bits >> ((15 - index) * 4)) & 0x0f];
+            }
+            return "f64:" + encoded;
+        } else {
+            std::string encoded = "as:" + std::to_string(item.size()) + ":";
+            for (const auto& element : item) {
+                encoded += encodeLengthPrefixed(element);
+            }
+            return encoded;
+        }
+    }, value);
+}
+} // namespace
+
+std::map<std::string, std::string> canonicalizeArguments(
+    const std::vector<DBusValue>& arguments) {
+    std::map<std::string, std::string> canonical;
+    for (std::size_t index = 0; index < arguments.size(); ++index) {
+        canonical.emplace("arg" + std::to_string(index), canonicalValue(arguments[index]));
+    }
+    return canonical;
+}
 
 
 static bool decodeValues(DBusMessage* msg, std::vector<DBusValue>& values) {
