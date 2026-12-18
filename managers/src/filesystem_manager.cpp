@@ -316,21 +316,52 @@ public:
     }
 
     Result<void> createDirectory(const std::string& path) {
-        try {
-            if (fs::exists(path)) {
-                if (!fs::is_directory(path)) {
-                    return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                        "path exists but is not a directory: " + path));
-                }
-                return Result<void>(SmithError::Ok());
+        if (path.empty() || path.size() > 4096)
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "directory path must be non-empty and no longer than 4096 bytes"));
+
+        // Walk from a trusted directory descriptor. O_NOFOLLOW on every
+        // component prevents an approved path from being redirected through
+        // a symbolic link between components.
+        const bool absolute = path.front() == '/';
+        int current = open(absolute ? "/" : ".",
+                           O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (current < 0) return Result<void>(SmithError::fromErrno(errno));
+
+        std::size_t offset = 0;
+        while (offset < path.size()) {
+            while (offset < path.size() && path[offset] == '/') ++offset;
+            if (offset == path.size()) break;
+
+            const std::size_t componentStart = offset;
+            while (offset < path.size() && path[offset] != '/') ++offset;
+            const std::string component = path.substr(componentStart, offset - componentStart);
+            if (component == ".") continue;
+            if (component == "..") {
+                close(current);
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                    "parent-directory components are not permitted"));
             }
-            fs::create_directories(path);
-            return Result<void>(SmithError::Ok());
-        } catch (const fs::filesystem_error& ex) {
-            return Result<void>(SmithError::fromErrno(ex.code().value()));
-        } catch (const std::exception& ex) {
-            return Result<void>(SmithError(ErrorCategory::Io, 0, ex.what()));
+
+            if (mkdirat(current, component.c_str(), 0755) != 0 && errno != EEXIST) {
+                const int error = errno;
+                close(current);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+
+            const int next = openat(current, component.c_str(),
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (next < 0) {
+                const int error = errno;
+                close(current);
+                return Result<void>(SmithError::fromErrno(error));
+            }
+            close(current);
+            current = next;
         }
+
+        close(current);
+        return Result<void>(SmithError::Ok());
     }
 
     Result<std::string> readFile(const std::string& path, uint32_t requiredOwner = UINT32_MAX) {
