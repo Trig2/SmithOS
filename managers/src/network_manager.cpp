@@ -12,6 +12,9 @@
 #include <string>
 #include <filesystem>
 #include <cstring>
+#include <cerrno>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace smithos::managers {
 
@@ -37,6 +40,41 @@ static std::vector<std::string> split(const std::string& s, char delim) {
         result.push_back(item);
     }
     return result;
+}
+
+static Result<void> runNetworkCommand(const std::vector<std::string>& arguments) {
+    if (arguments.empty()) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "network command cannot be empty"));
+    }
+    const pid_t pid = fork();
+    if (pid < 0) return Result<void>(SmithError::fromErrno(errno));
+    if (pid == 0) {
+        std::vector<char*> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const auto& argument : arguments)
+            argv.push_back(const_cast<char*>(argument.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv.front(), argv.data());
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return Result<void>(SmithError::fromErrno(errno));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+        return Result<void>(SmithError(ErrorCategory::Io, code,
+            "network command failed: " + arguments.front()));
+    }
+    return Result<void>(SmithError::Ok());
+}
+
+static bool validInterfaceName(const std::string& name) {
+    return !name.empty() && name.size() < IFNAMSIZ &&
+           name.find('/') == std::string::npos && if_nametoindex(name.c_str()) != 0;
 }
 
 class NetworkManager::NetworkCapabilityImpl {
@@ -99,46 +137,48 @@ public:
     }
 
     Result<void> setInterfaceUp(const std::string& interface) {
-        std::string cmd = "ip link set " + interface + " up";
-        int ret = system(cmd.c_str());
-        if (ret != 0) {
-            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set interface up"));
-        }
-        return Result<void>(SmithError::Ok());
+        if (!validInterfaceName(interface))
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid or unavailable network interface"));
+        return runNetworkCommand({"ip", "link", "set", "dev", interface, "up"});
     }
 
     Result<void> setInterfaceDown(const std::string& interface) {
-        std::string cmd = "ip link set " + interface + " down";
-        int ret = system(cmd.c_str());
-        if (ret != 0) {
-            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set interface down"));
-        }
-        return Result<void>(SmithError::Ok());
+        if (!validInterfaceName(interface))
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid or unavailable network interface"));
+        return runNetworkCommand({"ip", "link", "set", "dev", interface, "down"});
     }
 
-    Result<void> setStaticIP(const std::string& interface, const std::string& ip, const std::string& netmask, const std::string& gateway) {
-        std::string cmd = "ip addr add " + ip + "/" + netmask + " dev " + interface;
-        int ret = system(cmd.c_str());
-        if (ret != 0) {
-            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set static IP"));
+    Result<void> setStaticIP(const std::string& interface, const std::string& ip,
+                             const std::string& netmask, const std::string& gateway) {
+        if (!validInterfaceName(interface))
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid or unavailable network interface"));
+        in_addr parsedIp{}, parsedGateway{}, parsedMask{};
+        if (inet_pton(AF_INET, ip.c_str(), &parsedIp) != 1 ||
+            (netmask.find_first_not_of("0123456789") == std::string::npos
+                ? (std::stoi(netmask) < 0 || std::stoi(netmask) > 32)
+                : inet_pton(AF_INET, netmask.c_str(), &parsedMask) != 1) ||
+            (!gateway.empty() && inet_pton(AF_INET, gateway.c_str(), &parsedGateway) != 1)) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid IPv4 address, prefix/netmask, or gateway"));
         }
-        if (!gateway.empty()) {
-            cmd = "ip route add default via " + gateway + " dev " + interface;
-            ret = system(cmd.c_str());
-            if (ret != 0) {
-                return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set gateway"));
-            }
-        }
+        std::string address = ip + "/" + netmask;
+        auto configured = runNetworkCommand({"ip", "addr", "replace", address, "dev", interface});
+        if (!configured.ok()) return configured;
+        if (!gateway.empty())
+            return runNetworkCommand({"ip", "route", "replace", "default", "via", gateway, "dev", interface});
         return Result<void>(SmithError::Ok());
     }
 
     Result<void> setDHCP(const std::string& interface) {
-        int ret = system(("dhclient -r " + interface).c_str());
-        ret = system(("dhclient " + interface).c_str());
-        if (ret != 0) {
-            return Result<void>(SmithError(ErrorCategory::Io, ret, "failed to set DHCP"));
-        }
-        return Result<void>(SmithError::Ok());
+        if (!validInterfaceName(interface))
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid or unavailable network interface"));
+        auto release = runNetworkCommand({"dhclient", "-r", interface});
+        if (!release.ok()) return release;
+        return runNetworkCommand({"dhclient", interface});
     }
 
     Result<std::string> getDnsServers() {
