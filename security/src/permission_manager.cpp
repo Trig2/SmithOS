@@ -77,7 +77,7 @@ void PermissionManager::loadDefaultPolicies() {
     policies_["application.list"] = {"application.list", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["application.info"] = {"application.info", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["application.launch"] = {"application.launch", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-    policies_["application.terminate"] = {"application.terminate", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
+    policies_["application.terminate"] = {"application.terminate", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
 
     policies_["application.install"] = {"application.install", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
     policies_["application.remove"] = {"application.remove", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
