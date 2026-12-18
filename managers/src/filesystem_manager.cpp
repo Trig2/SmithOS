@@ -256,8 +256,15 @@ public:
             info.owner = (lookupResult == 0 && pw && pwd.pw_name)
                 ? pwd.pw_name : std::to_string(st.st_uid);
 
-            struct group* gr = getgrgid(st.st_gid);
-            info.group = gr ? gr->gr_name : std::to_string(st.st_gid);
+            struct group groupEntry{};
+            struct group* groupResult = nullptr;
+            long groupBufferSize = sysconf(_SC_GETGR_R_SIZE_MAX);
+            if (groupBufferSize < 1024) groupBufferSize = 16384;
+            std::vector<char> groupBuffer(static_cast<std::size_t>(groupBufferSize));
+            const int groupLookupResult = getgrgid_r(st.st_gid, &groupEntry,
+                groupBuffer.data(), groupBuffer.size(), &groupResult);
+            info.group = (groupLookupResult == 0 && groupResult && groupEntry.gr_name)
+                ? groupEntry.gr_name : std::to_string(st.st_gid);
         }
         return info;
     }
