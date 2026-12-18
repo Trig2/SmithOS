@@ -76,6 +76,22 @@ static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntrie
     return Result<std::vector<std::filesystem::directory_entry>>(std::move(entries));
 }
 
+static bool validInterfaceName(const char* name) {
+    if (!name) return false;
+    const std::size_t length = std::strlen(name);
+    if (length == 0 || length >= IFNAMSIZ) return false;
+    for (std::size_t i = 0; i < length; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(name[i]);
+        if (!((ch >= 'a' && ch <= 'z') ||
+              (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') ||
+              ch == '_' || ch == '-' || ch == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static std::string readFile(const std::string& path) {
     // procfs and sysfs expose kernel-generated data. Bound every read so an
     // unexpected or substituted source cannot cause unbounded memory growth.
@@ -179,21 +195,24 @@ public:
         }
 
         for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr) continue;
+            if (!ifa->ifa_addr || !validInterfaceName(ifa->ifa_name)) continue;
             if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
 
             NetworkInfo info;
             info.interface = ifa->ifa_name;
             info.isUp = (ifa->ifa_flags & IFF_UP) != 0;
 
-            char ip[INET6_ADDRSTRLEN];
-            if (ifa->ifa_addr->sa_family == AF_INET) {
-                struct sockaddr_in* sa = (struct sockaddr_in*)ifa->ifa_addr;
-                inet_ntop(AF_INET, &sa->sin_addr, ip, sizeof(ip));
+            char ip[INET6_ADDRSTRLEN] = {};
+            const void* address = nullptr;
+            int addressFamily = ifa->ifa_addr->sa_family;
+            if (addressFamily == AF_INET) {
+                const auto* sa = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr);
+                address = &sa->sin_addr;
             } else {
-                struct sockaddr_in6* sa = (struct sockaddr_in6*)ifa->ifa_addr;
-                inet_ntop(AF_INET6, &sa->sin6_addr, ip, sizeof(ip));
+                const auto* sa = reinterpret_cast<const struct sockaddr_in6*>(ifa->ifa_addr);
+                address = &sa->sin6_addr;
             }
+            if (!inet_ntop(addressFamily, address, ip, sizeof(ip))) continue;
             info.ipAddress = ip;
 
             std::string macPath = "/sys/class/net/" + info.interface + "/address";
