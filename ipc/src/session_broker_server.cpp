@@ -16,9 +16,6 @@ using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
 
-SmithError serverError(int code, const char* message) {
-    return SmithError(ErrorCategory::Ipc, code, message);
-}
 } // namespace
 
 Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
