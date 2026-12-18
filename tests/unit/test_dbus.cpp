@@ -22,6 +22,29 @@ using smithos::ipc::DBusCallContext;
 using smithos::ipc::DBusValue;
 using smithos::ipc::DbusConnection;
 
+TEST(DBusCallContextTest, BuildsPrincipalOnlyFromCompleteVerifiedIdentity) {
+    DBusCallContext context;
+    context.sender = ":1.42";
+    context.userId = 1000;
+    context.processId = 4242;
+    context.hasUnixUser = true;
+    context.hasUnixProcess = true;
+
+    auto principal = context.verifiedPrincipal();
+    ASSERT_TRUE(principal.ok());
+    EXPECT_EQ(principal.value(),
+        "dbus-sender::1.42|unix-process:4242|unix-user:1000");
+
+    context.hasUnixProcess = false;
+    EXPECT_FALSE(context.verifiedPrincipal().ok());
+    context.hasUnixProcess = true;
+    context.processId = 0;
+    EXPECT_FALSE(context.verifiedPrincipal().ok());
+    context.processId = 4242;
+    context.sender = "org.smithos.Forged";
+    EXPECT_FALSE(context.verifiedPrincipal().ok());
+}
+
 TEST(DBusValueTest, RepresentsSupportedScalarAndArrayTypes) {
     std::vector<DBusValue> values{
         std::string("smithos"), true, int32_t{42}, uint32_t{7},
