@@ -147,6 +147,17 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     ASSERT_TRUE(server.connect(false).ok());
     ASSERT_TRUE(client.connect(false).ok());
     ASSERT_TRUE(server.requestName("org.smithos.TestTransport").ok());
+    std::atomic<int> authorizationCalls{0};
+    server.setAuthorizationHandler([&authorizationCalls](
+        const DBusCallContext&, const std::string&, const std::string& member)
+            -> smithos::core::Result<void> {
+        ++authorizationCalls;
+        if (member == "DeniedEcho") {
+            return smithos::core::Result<void>(smithos::core::SmithError(
+                smithos::core::ErrorCategory::Permission, 0, "denied by test policy"));
+        }
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    });
 
     std::atomic<int> typedCalls{0};
     std::vector<DBusMethodInfo> methods;
@@ -208,6 +219,16 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
             return smithos::core::Result<std::vector<std::string>>(
                 smithos::core::SmithError(smithos::core::ErrorCategory::InvalidArgument,
                                            0, "deliberate handler failure"));
+        }, {}});
+
+    std::atomic<int> deniedHandlerCalls{0};
+    methods.push_back(DBusMethodInfo{
+        "DeniedEcho", "", "",
+        [&deniedHandlerCalls](const std::vector<std::string>&)
+            -> smithos::core::Result<std::vector<std::string>> {
+            ++deniedHandlerCalls;
+            return smithos::core::Result<std::vector<std::string>>(
+                std::vector<std::string>{});
         }, {}});
 
     EXPECT_FALSE(server.registerObject("not-an-object-path", "org.smithos.Test",
@@ -296,6 +317,14 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     EXPECT_FALSE(std::get<std::string>(typedReply[0]).empty());
     EXPECT_EQ(std::get<uint32_t>(typedReply[1]), static_cast<uint32_t>(getuid()));
     EXPECT_EQ(std::get<uint32_t>(typedReply[2]), static_cast<uint32_t>(getpid()));
+
+    typedReply.clear();
+    auto deniedCall = client.callMethod(destination, path, interface, "DeniedEcho",
+                                        std::vector<DBusValue>{}, typedReply);
+    EXPECT_FALSE(deniedCall.ok());
+    EXPECT_NE(deniedCall.error().message().find("denied by test policy"), std::string::npos);
+    EXPECT_EQ(deniedHandlerCalls.load(), 0);
+    EXPECT_GT(authorizationCalls.load(), 0);
 
     typedReply.clear();
     auto handlerError = client.callMethod(destination, path, interface, "Fail",
