@@ -82,8 +82,6 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
     return DBUS_HANDLER_RESULT_HANDLED;
 }
 
-}
-
 static void unregisterHandler(DBusConnection* conn, void* userData) {
     (void)conn;
     (void)userData;
