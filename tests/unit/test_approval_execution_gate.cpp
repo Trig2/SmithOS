@@ -105,7 +105,7 @@ TEST(ApprovalExecutionGateTest, ConsumesApprovalEvenWhenExecutorFails) {
 
     auto result = h.gate.execute(id.value(), request, "1000", [] {
         return smithos::core::Result<void>(smithos::core::SmithError(
-            smithos::core::ErrorCategory::System, 5, "simulated execution failure"));
+            smithos::core::ErrorCategory::Io, 5, "simulated execution failure"));
     });
     EXPECT_FALSE(result.ok());
     EXPECT_FALSE(h.manager.consume(id.value(), request).ok());
