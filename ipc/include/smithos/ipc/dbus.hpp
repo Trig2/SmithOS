@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <mutex>
 #include <variant>
+#include <utility>
 
 #include <dbus/dbus.h>
 
