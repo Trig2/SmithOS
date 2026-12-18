@@ -299,13 +299,18 @@ public:
         // Re-check the destination immediately before rename to reduce the
         // chance of replacing a file that changed while contents were written.
         struct stat current{};
-        if (fstatat(directoryFd, "resolv.conf", &current, AT_SYMLINK_NOFOLLOW) != 0 ||
-            current.st_dev != original.st_dev || current.st_ino != original.st_ino ||
-            !S_ISREG(current.st_mode) || current.st_nlink != 1) {
-            const int error = errno ? errno : ESTALE;
+        const int statResult = fstatat(directoryFd, "resolv.conf", &current, AT_SYMLINK_NOFOLLOW);
+        if (statResult != 0) {
+            const int error = errno;
             unlinkat(directoryFd, temporaryName.c_str(), 0);
             close(directoryFd);
-            return Result<void>(SmithError(ErrorCategory::Permission, error,
+            return Result<void>(SmithError::fromErrno(error));
+        }
+        if (current.st_dev != original.st_dev || current.st_ino != original.st_ino ||
+            !S_ISREG(current.st_mode) || current.st_nlink != 1) {
+            unlinkat(directoryFd, temporaryName.c_str(), 0);
+            close(directoryFd);
+            return Result<void>(SmithError(ErrorCategory::Permission, ESTALE,
                 "resolver configuration changed during update; refusing replacement"));
         }
 
