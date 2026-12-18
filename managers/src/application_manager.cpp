@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#include <cerrno>
 #include <signal.h>
 #include <pwd.h>
 
