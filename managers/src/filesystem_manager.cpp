@@ -75,17 +75,18 @@ public:
         FileInfo info;
         info.path = entry.path().string();
         info.name = entry.path().filename().string();
-        info.isDirectory = entry.is_directory();
-        info.size = entry.is_regular_file() ? entry.file_size() : 0;
 
-        auto ftime = entry.last_write_time();
-        auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-            ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-        info.modifiedTime = std::chrono::system_clock::to_time_t(sctp);
-
-        struct stat st;
-        if (stat(entry.path().c_str(), &st) == 0) {
-            char perm[11] = {0};
+        // Use lstat rather than directory_entry helpers/stat: those follow
+        // symlinks and could disclose metadata about an external target.
+        struct stat st{};
+        if (lstat(entry.path().c_str(), &st) != 0) {
+            return info;
+        }
+        info.isDirectory = S_ISDIR(st.st_mode);
+        info.size = S_ISREG(st.st_mode) && st.st_size > 0
+            ? static_cast<uint64_t>(st.st_size) : 0;
+        info.modifiedTime = st.st_mtime;
+        {
             perm[0] = S_ISDIR(st.st_mode) ? 'd' : '-';
             perm[1] = (st.st_mode & S_IRUSR) ? 'r' : '-';
             perm[2] = (st.st_mode & S_IWUSR) ? 'w' : '-';
@@ -107,7 +108,7 @@ public:
         return info;
     }
 
-    Result<std::vector<FileInfo>> listDirectory(const std::string& path) {
+    Result<std::vector<FileInfo>> listDirectory(const std::string& path, uint32_t requiredOwner = UINT32_MAX) {
         std::vector<FileInfo> result;
         try {
             if (!fs::exists(path)) {
@@ -121,6 +122,13 @@ public:
 
             constexpr std::size_t maximumDirectoryEntries = 5000;
             for (const auto& entry : fs::directory_iterator(path)) {
+                if (requiredOwner != UINT32_MAX) {
+                    struct stat entryStat{};
+                    if (lstat(entry.path().c_str(), &entryStat) != 0 ||
+                        entryStat.st_uid != static_cast<uid_t>(requiredOwner)) {
+                        continue;
+                    }
+                }
                 if (result.size() >= maximumDirectoryEntries) {
                     return Result<std::vector<FileInfo>>(SmithError(
                         ErrorCategory::InvalidArgument, E2BIG,
@@ -440,7 +448,7 @@ Result<void> FilesystemManager::registerMethods() {
              const auto& path=std::get<std::string>(args[0]);
              auto allowed=validateCallerHomePath(context.userId,path,true,false);
              if(!allowed.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             auto result=listDirectory(allowed.value().string());
+             auto result=impl_->listDirectory(allowed.value().string(), context.userId);
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              std::vector<smithos::ipc::DBusValue> out;
              for(const auto& item:result.value()) out.emplace_back(item.path);
