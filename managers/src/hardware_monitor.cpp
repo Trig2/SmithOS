@@ -65,13 +65,14 @@ static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntrie
             ErrorCategory::Io, error.value(),
             "failed to enumerate " + path + ": " + error.message()));
     }
-    for (; it != end; it.increment(error)) {
+    while (it != end) {
+        entries.push_back(*it);
+        it.increment(error);
         if (error) {
             return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
                 ErrorCategory::Io, error.value(),
                 "failed while enumerating " + path + ": " + error.message()));
         }
-        entries.push_back(*it);
     }
     return Result<std::vector<std::filesystem::directory_entry>>(std::move(entries));
 }
