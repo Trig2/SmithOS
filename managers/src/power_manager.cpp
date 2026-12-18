@@ -213,7 +213,7 @@ public:
     }
 
     Result<int> getBrightness() {
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/backlight")) {
+        for (const auto& entry : listSysfsEntries("/sys/class/backlight")) {
             std::string maxStr = readFile(entry.path() / "max_brightness");
             std::string curStr = readFile(entry.path() / "brightness");
             if (!maxStr.empty() && !curStr.empty()) {
