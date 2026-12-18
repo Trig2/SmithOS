@@ -8,6 +8,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <unordered_set>
 #include <cerrno>
 #include <signal.h>
 #include <sys/wait.h>
@@ -39,6 +40,7 @@ static bool validUnitName(const std::string& name) {
 struct CommandResult {
     std::string output;
     int exitCode{-1};
+    bool truncated{false};
 };
 
 static Result<CommandResult> runCommand(const std::vector<std::string>& arguments) {
@@ -86,6 +88,7 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
             ? maxCapturedOutput - result.output.size() : 0;
         const size_t captured = std::min(available, static_cast<size_t>(count));
         if (captured > 0) result.output.append(buffer, captured);
+        if (captured < static_cast<size_t>(count)) result.truncated = true;
     }
     const int readErrno = count < 0 ? errno : 0;
     close(pipefd[0]);
@@ -97,6 +100,9 @@ static Result<CommandResult> runCommand(const std::vector<std::string>& argument
     }
     if (readErrno != 0)
         return Result<CommandResult>(SmithError::fromErrno(readErrno));
+    if (result.truncated)
+        return Result<CommandResult>(SmithError(ErrorCategory::InvalidArgument, EFBIG,
+            "system command output exceeded the 1 MiB capture limit"));
 
     result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
     if (result.exitCode == 127)
@@ -124,6 +130,28 @@ public:
                 command.value().exitCode, "systemctl could not list services: " +
                 trim(command.value().output)));
 
+        // Query unit-file states once rather than spawning systemctl once
+        // per service. This keeps enumeration bounded in process creation cost.
+        auto unitFiles = runCommand({"systemctl", "list-unit-files", "--type=service",
+                                     "--no-legend", "--no-pager"});
+        if (!unitFiles.ok()) return Result<std::vector<ServiceInfo>>(unitFiles.error());
+        if (unitFiles.value().exitCode != 0)
+            return Result<std::vector<ServiceInfo>>(SmithError(ErrorCategory::Ipc,
+                unitFiles.value().exitCode, "systemctl could not list service unit files"));
+
+        std::unordered_set<std::string> enabledUnits;
+        std::istringstream unitInput(unitFiles.value().output);
+        std::string unitLine;
+        while (std::getline(unitInput, unitLine)) {
+            std::istringstream row(unitLine);
+            std::string unitName, state;
+            if (row >> unitName >> state &&
+                (state == "enabled" || state == "enabled-runtime")) {
+                enabledUnits.insert(std::move(unitName));
+            }
+        }
+
+        constexpr std::size_t maximumServices = 5000;
         std::vector<ServiceInfo> services;
         std::istringstream input(command.value().output);
         std::string line;
@@ -141,11 +169,12 @@ public:
             info.description = trim(description);
             info.state = active;
             info.subState = subState;
-            info.enabled = false;
-            auto enabled = runCommand({"systemctl", "show", "--property=UnitFileState",
-                                       "--value", name});
-            if (enabled.ok() && enabled.value().exitCode == 0)
-                info.enabled = trim(enabled.value().output) == "enabled";
+            info.enabled = enabledUnits.find(name) != enabledUnits.end();
+            if (services.size() >= maximumServices) {
+                return Result<std::vector<ServiceInfo>>(SmithError(
+                    ErrorCategory::InvalidArgument, E2BIG,
+                    "service enumeration exceeded the 5000-service limit"));
+            }
             services.push_back(std::move(info));
         }
         return Result<std::vector<ServiceInfo>>(std::move(services));
