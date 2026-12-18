@@ -10,6 +10,7 @@ add_executable(smithos_tests
     unit/test_approval_manager.cpp
     unit/test_approval_broker.cpp
     unit/test_approval_execution_gate.cpp
+    unit/test_approval_request_factory.cpp
     unit/test_polkit_approval_authenticator.cpp
     unit/test_system_agent.cpp
     unit/test_filesystem_manager.cpp
