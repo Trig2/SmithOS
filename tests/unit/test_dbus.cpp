@@ -41,6 +41,44 @@ TEST(DBusValueTest, RepresentsSupportedScalarAndArrayTypes) {
               (std::vector<std::string>{"one", "two"}));
 }
 
+TEST(DBusValueTest, CanonicalizesArgumentsWithTypesAndUnambiguousBoundaries) {
+    const std::vector<DBusValue> values{
+        std::string("a:1"), true, int32_t{7}, uint32_t{7},
+        int64_t{-7}, uint64_t{7}, 3.5,
+        std::vector<std::string>{"a", "bc"}
+    };
+    const auto canonical = smithos::ipc::canonicalizeArguments(values);
+
+    ASSERT_EQ(canonical.size(), values.size());
+    EXPECT_EQ(canonical.at("arg0"), "s:3:a:1");
+    EXPECT_EQ(canonical.at("arg1"), "b:1");
+    EXPECT_EQ(canonical.at("arg2"), "i32:7");
+    EXPECT_EQ(canonical.at("arg3"), "u32:7");
+    EXPECT_EQ(canonical.at("arg4"), "i64:-7");
+    EXPECT_EQ(canonical.at("arg5"), "u64:7");
+    EXPECT_EQ(canonical.at("arg6"), "f64:400c000000000000");
+    EXPECT_EQ(canonical.at("arg7"), "as:2:1:a2:bc");
+
+    const auto changedType = smithos::ipc::canonicalizeArguments(
+        {DBusValue{uint32_t{7}}});
+    const auto changedValue = smithos::ipc::canonicalizeArguments(
+        {DBusValue{int32_t{8}}});
+    EXPECT_NE(canonical.at("arg2"), changedType.at("arg0"));
+    EXPECT_NE(canonical.at("arg2"), changedValue.at("arg0"));
+
+    const auto ambiguousA = smithos::ipc::canonicalizeArguments(
+        {DBusValue{std::vector<std::string>{"ab", "c"}}});
+    const auto ambiguousB = smithos::ipc::canonicalizeArguments(
+        {DBusValue{std::vector<std::string>{"a", "bc"}}});
+    EXPECT_NE(ambiguousA.at("arg0"), ambiguousB.at("arg0"));
+}
+
+TEST(DBusValueTest, CanonicalizesFloatingPointNegativeZeroSeparately) {
+    const auto positiveZero = smithos::ipc::canonicalizeArguments({DBusValue{0.0}});
+    const auto negativeZero = smithos::ipc::canonicalizeArguments({DBusValue{-0.0}});
+    EXPECT_NE(positiveZero.at("arg0"), negativeZero.at("arg0"));
+}
+
 TEST(DBusValueTest, TypedMethodHandlerReceivesTypedArguments) {
     DBusMethodInfo method{
         "SetBrightness", "i", "",
