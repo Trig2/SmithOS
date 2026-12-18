@@ -148,10 +148,17 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     ASSERT_TRUE(client.connect(false).ok());
     ASSERT_TRUE(server.requestName("org.smithos.TestTransport").ok());
     std::atomic<int> authorizationCalls{0};
-    server.setAuthorizationHandler([&authorizationCalls](
-        const DBusCallContext&, const std::string&, const std::string& member)
+    std::atomic<bool> authorizationSawExactArguments{false};
+    server.setAuthorizationHandler([&authorizationCalls, &authorizationSawExactArguments](
+        const DBusCallContext&, const std::string&, const std::string& member,
+        const std::vector<DBusValue>& arguments)
             -> smithos::core::Result<void> {
         ++authorizationCalls;
+        if (member == "EchoInt" && arguments.size() == 1 &&
+            std::holds_alternative<int32_t>(arguments[0]) &&
+            std::get<int32_t>(arguments[0]) == 123) {
+            authorizationSawExactArguments.store(true);
+        }
         if (member == "DeniedEcho") {
             return smithos::core::Result<void>(smithos::core::SmithError(
                 smithos::core::ErrorCategory::Permission, 0, "denied by test policy"));
@@ -282,6 +289,8 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     if (typedReply.size() == 1) {
         EXPECT_EQ(std::get<int32_t>(typedReply[0]), 123);
     }
+    EXPECT_TRUE(authorizationSawExactArguments.load())
+        << "authorization middleware must receive the decoded method arguments";
 
     typedReply.clear();
     const std::vector<std::string> expectedArray{"alpha", "beta"};
