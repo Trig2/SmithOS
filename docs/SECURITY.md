@@ -106,7 +106,7 @@ AuditLogger.logToolExecution() → Audit record
 The following are known limitations of the current implementation. The architecture principles above describe the intended design, not guarantees that are already enforced end-to-end.
 
 - `PermissionManager` is not injected into `ManagerService`, manager methods, or `SystemAgent` capabilities. Calling these APIs does not automatically authorize the operation.
-- D-Bus dispatch validates object/interface/member/signatures, but does not authenticate the caller against an operation policy or require authorization before invoking a handler.
+- D-Bus now exposes a context-aware handler API with the caller's unique bus name and daemon-resolved Unix UID/PID. Existing handlers do not automatically receive or enforce this context, and no operation policy is checked before invocation.
 - `RequireConfirmation` and `RequireElevation` are decision results only. There is no secure confirmation lifecycle that binds approval to the exact user, operation, arguments, expiry, and one-time execution.
 - `PolkitAuthority` is not yet wired into each privileged manager operation.
 - `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
