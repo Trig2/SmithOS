@@ -660,23 +660,43 @@ public:
                 "file content exceeds the 16 MiB filesystem manager write limit"));
         }
 
-        // Never follow a final-component symlink during a privileged,
-        // approval-gated write. O_NONBLOCK prevents a FIFO from hanging the
-        // system daemon before fstat can reject the non-regular file.
-        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC |
-                            O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-        if (fd < 0) return Result<void>(SmithError::fromErrno(errno));
+        // Pin the parent directory without following any symlinked path
+        // component. Open the leaf without O_TRUNC so its type and link count
+        // can be checked before modifying existing data.
+        std::string leaf;
+        const int parentFd = openParentDirectoryNoSymlinks(path, leaf);
+        if (parentFd < 0) return Result<void>(SmithError::fromErrno(errno));
+
+        int fd = openat(parentFd, leaf.c_str(),
+            O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0 && errno == ENOENT) {
+            fd = openat(parentFd, leaf.c_str(),
+                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        }
+        if (fd < 0) {
+            const int error = errno;
+            close(parentFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
 
         struct stat metadata{};
         if (fstat(fd, &metadata) != 0) {
             const int error = errno;
             close(fd);
+            close(parentFd);
             return Result<void>(SmithError::fromErrno(error));
         }
-        if (!S_ISREG(metadata.st_mode)) {
+        if (!S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) {
             close(fd);
+            close(parentFd);
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                "only regular files can be written through the filesystem manager"));
+                "writes require a single-link regular file"));
+        }
+        if (ftruncate(fd, 0) != 0) {
+            const int error = errno;
+            close(fd);
+            close(parentFd);
+            return Result<void>(SmithError::fromErrno(error));
         }
 
         std::size_t offset = 0;
@@ -686,10 +706,12 @@ public:
                 if (errno == EINTR) continue;
                 const int error = errno;
                 close(fd);
+                close(parentFd);
                 return Result<void>(SmithError::fromErrno(error));
             }
             if (count == 0) {
                 close(fd);
+                close(parentFd);
                 return Result<void>(SmithError(ErrorCategory::Io, EIO,
                     "filesystem write made no progress"));
             }
