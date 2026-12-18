@@ -187,11 +187,19 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     ASSERT_TRUE(server.requestName("org.smithos.TestTransport").ok());
     std::atomic<int> authorizationCalls{0};
     std::atomic<bool> authorizationSawExactArguments{false};
-    server.setAuthorizationHandler([&authorizationCalls, &authorizationSawExactArguments](
-        const DBusCallContext&, const std::string&, const std::string& member,
+    std::atomic<bool> authorizationSawVerifiedIdentity{false};
+    server.setAuthorizationHandler([&authorizationCalls, &authorizationSawExactArguments,
+                                    &authorizationSawVerifiedIdentity](
+        const DBusCallContext& context, const std::string&, const std::string& member,
         const std::vector<DBusValue>& arguments)
             -> smithos::core::Result<void> {
         ++authorizationCalls;
+        if (context.hasUnixUser && context.hasUnixProcess &&
+            context.userId == static_cast<uint32_t>(getuid()) &&
+            context.processId == static_cast<uint32_t>(getpid()) &&
+            !context.sender.empty()) {
+            authorizationSawVerifiedIdentity.store(true);
+        }
         if (member == "EchoInt" && arguments.size() == 1 &&
             std::holds_alternative<int32_t>(arguments[0]) &&
             std::get<int32_t>(arguments[0]) == 123) {
@@ -329,6 +337,8 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     }
     EXPECT_TRUE(authorizationSawExactArguments.load())
         << "authorization middleware must receive the decoded method arguments";
+    EXPECT_TRUE(authorizationSawVerifiedIdentity.load())
+        << "authorization middleware must receive daemon-verified sender UID and PID";
 
     typedReply.clear();
     const std::vector<std::string> expectedArray{"alpha", "beta"};
