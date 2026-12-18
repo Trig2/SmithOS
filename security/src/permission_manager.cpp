@@ -71,8 +71,8 @@ void PermissionManager::loadDefaultPolicies() {
     policies_["process.info"] = {"process.info", OperationClass::ReadOnly, PermissionDecision::Allow};
 
     policies_["process.start"] = {"process.start", OperationClass::Reversible, PermissionDecision::RequireConfirmation};
-    policies_["process.terminate"] = {"process.terminate", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
-    policies_["process.kill"] = {"process.kill", OperationClass::Destructive, PermissionDecision::RequireConfirmation, {}, {}, true};
+    policies_["process.terminate"] = {"process.terminate", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["process.kill"] = {"process.kill", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
 
     policies_["application.list"] = {"application.list", OperationClass::ReadOnly, PermissionDecision::Allow};
     policies_["application.info"] = {"application.info", OperationClass::ReadOnly, PermissionDecision::Allow};
