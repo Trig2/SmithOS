@@ -100,6 +100,10 @@ void PermissionManager::loadDefaultPolicies() {
     policies_["network.dhcp"] = {"network.dhcp", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["network.dns"] = {"network.dns", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["power.info"] = {"power.info", OperationClass::ReadOnly, PermissionDecision::Allow};
+    policies_["power.suspend"] = {"power.suspend", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["power.hibernate"] = {"power.hibernate", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["power.shutdown"] = {"power.shutdown", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
+    policies_["power.reboot"] = {"power.reboot", OperationClass::Privileged, PermissionDecision::RequireElevation, {}, {}, true};
     policies_["power.brightness"] = {"power.brightness", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["power.profile"] = {"power.profile", OperationClass::Sensitive, PermissionDecision::RequireConfirmation};
     policies_["uptime.info"] = {"uptime.info", OperationClass::ReadOnly, PermissionDecision::Allow};
