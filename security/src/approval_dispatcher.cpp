@@ -111,4 +111,30 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     return result;
 }
 
+smithos::core::Result<void> ApprovalDispatcher::executeStored(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& auditUserId) {
+    std::string operation;
+    std::vector<smithos::ipc::DBusValue> arguments;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto pending = requests_.find(requestId);
+        if (pending == requests_.end()) {
+            return smithos::core::Result<void>(dispatcherError(
+                smithos::core::ErrorCategory::NotFound,
+                "approval request is unknown to this dispatcher"));
+        }
+        if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal) {
+            return smithos::core::Result<void>(dispatcherError(
+                smithos::core::ErrorCategory::Permission,
+                "approval request belongs to a different requester"));
+        }
+        operation = pending->second.request.operation;
+        arguments = pending->second.arguments;
+    }
+
+    return execute(requestId, trustedRequesterPrincipal, operation, arguments, auditUserId);
+}
+
 } // namespace smithos::security
