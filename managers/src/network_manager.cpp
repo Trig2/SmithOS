@@ -52,16 +52,20 @@ static Result<void> runNetworkCommand(const std::vector<std::string>& arguments)
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
             "network command cannot be empty"));
     }
+    // Prepare all dynamic storage before fork. The daemon is multithreaded;
+    // allocating in the child before exec can deadlock on inherited allocator
+    // locks held by threads that no longer exist after fork.
+    std::vector<char*> argv;
+    argv.reserve(arguments.size() + 1);
+    for (const auto& argument : arguments)
+        argv.push_back(const_cast<char*>(argument.c_str()));
+    argv.push_back(nullptr);
+    const std::string executable = arguments.front() == "ip"
+        ? "/usr/sbin/ip" : "/usr/sbin/dhclient";
+
     const pid_t pid = fork();
     if (pid < 0) return Result<void>(SmithError::fromErrno(errno));
     if (pid == 0) {
-        std::vector<char*> argv;
-        argv.reserve(arguments.size() + 1);
-        for (const auto& argument : arguments)
-            argv.push_back(const_cast<char*>(argument.c_str()));
-        argv.push_back(nullptr);
-        const std::string executable = arguments.front() == "ip"
-            ? "/usr/sbin/ip" : "/usr/sbin/dhclient";
         execv(executable.c_str(), argv.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
