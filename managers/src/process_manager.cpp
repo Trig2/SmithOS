@@ -2,6 +2,7 @@
 #include "smithos/core/error.hpp"
 #include "smithos/core/logging.hpp"
 #include "smithos/ipc/dbus.hpp"
+#include "smithos/security/security_runtime.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -271,6 +272,63 @@ public:
 ProcessManager::ProcessManager()
     : ManagerService("processes", "org.smithos.ProcessManager", "/org/smithos/ProcessManager"),
       impl_(std::make_unique<ProcessCapabilityImpl>()) {}
+
+Result<void> ProcessManager::registerSecurityOperations() {
+    if (!securityRuntime()) {
+        return Result<void>(SmithError(ErrorCategory::Service, 0,
+            "process manager has no shared security runtime"));
+    }
+
+    const auto registerOperation = [this](
+        const std::string& operation,
+        smithos::security::ApprovalDispatcher::Executor executor) -> Result<void> {
+        return securityRuntime()->registerApprovedOperation(operation, std::move(executor));
+    };
+
+    auto registered = registerOperation(
+        "process.start",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 ||
+                !std::holds_alternative<std::vector<std::string>>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "process.start expects one string-array argument"));
+            }
+            const auto& commandLine = std::get<std::vector<std::string>>(args[0]);
+            if (commandLine.empty() || commandLine.front().empty()) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "process.start requires a non-empty executable"));
+            }
+            std::vector<std::string> processArgs(commandLine.begin() + 1, commandLine.end());
+            auto result = startProcess(commandLine.front(), processArgs);
+            if (!result.ok()) return Result<void>(result.error());
+            return Result<void>(SmithError::Ok());
+        });
+    if (!registered.ok()) return registered;
+
+    registered = registerOperation(
+        "process.terminate",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 2 ||
+                !std::holds_alternative<int32_t>(args[0]) ||
+                !std::holds_alternative<int32_t>(args[1])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "process.terminate expects PID and signal integers"));
+            }
+            return terminateProcess(std::get<int32_t>(args[0]),
+                                    std::get<int32_t>(args[1]));
+        });
+    if (!registered.ok()) return registered;
+
+    return registerOperation(
+        "process.kill",
+        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0])) {
+                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                    "process.kill expects one PID integer"));
+            }
+            return killProcess(std::get<int32_t>(args[0]));
+        });
+}
 
 Result<void> ProcessManager::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
