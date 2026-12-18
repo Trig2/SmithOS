@@ -185,6 +185,10 @@ public:
         std::istringstream file(desktopContents);
         std::string line;
         bool inDesktopEntry = false;
+        bool hasApplicationType = false;
+        bool isApplicationType = false;
+        bool hidden = false;
+        bool noDisplay = false;
 
         while (std::getline(file, line)) {
             if (line == "[Desktop Entry]") {
@@ -202,7 +206,13 @@ public:
             std::string key = line.substr(0, eq);
             std::string value = line.substr(eq + 1);
 
-            if (key == "Name") info.name = value;
+            if (key == "Type") {
+                hasApplicationType = true;
+                isApplicationType = (value == "Application");
+            }
+            else if (key == "Hidden") hidden = (value == "true");
+            else if (key == "NoDisplay") noDisplay = (value == "true");
+            else if (key == "Name") info.name = value;
             else if (key == "Exec") info.exec = value;
             else if (key == "Icon") info.icon = value;
             else if (key == "Terminal") info.terminal = (value == "true");
@@ -214,6 +224,15 @@ public:
                 }
             }
             else if (key == "Comment") info.description = value;
+        }
+
+        // Desktop entries that are hidden, explicitly non-application
+        // types, or missing the required Type key must never be launchable.
+        // The full desktop-entry specification parser is intentionally not
+        // approximated here; unsupported entries remain discoverable by ID
+        // but have no executable action.
+        if (!hasApplicationType || !isApplicationType || hidden || noDisplay) {
+            info.exec.clear();
         }
 
         return info;
