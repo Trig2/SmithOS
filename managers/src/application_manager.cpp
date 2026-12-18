@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <signal.h>
 #include <pwd.h>
+#include <charconv>
 
 namespace smithos::managers {
 
@@ -29,6 +30,14 @@ using smithos::ipc::DBusSignalInfo;
 namespace fs = std::filesystem;
 
 namespace {
+static bool parseApplicationPid(const std::string& raw, int& pid) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    const auto parsed = std::from_chars(begin, end, pid, 10);
+    return !raw.empty() && parsed.ec == std::errc{} &&
+           parsed.ptr == end && pid > 0;
+}
+
 static Result<void> signalProcessWithPidFd(int pid, int signal) {
     if (pid <= 1 || signal <= 0 || signal >= NSIG) {
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
@@ -417,7 +426,12 @@ Result<void> ApplicationManager::registerMethods() {
          }},
         {"TerminateApplication", "i", "",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
-             int pid = std::stoi(args[0]);
+             int pid = 0;
+             if (args.size() != 1 || !parseApplicationPid(args[0], pid)) {
+                 return Result<std::vector<std::string>>(SmithError(
+                     ErrorCategory::InvalidArgument, 0,
+                     "TerminateApplication requires a valid positive PID"));
+             }
              auto res = terminateApplication(pid);
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>(std::vector<std::string>{});
