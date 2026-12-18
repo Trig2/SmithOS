@@ -347,12 +347,27 @@ Result<void> DbusConnection::registerObject(const std::string& path,
 
     DBusConnection* conn = static_cast<DBusConnection*>(connection_.get());
 
+    if (!dbus_validate_path(path.c_str(), nullptr) ||
+        !dbus_validate_interface(interface.c_str(), nullptr)) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "invalid D-Bus object path or interface name"));
+    }
+
     for (const auto& method : methods) {
-        if (!dbus_signature_validate(method.inArgs.c_str(), nullptr) ||
+        if (!dbus_validate_member(method.name.c_str(), nullptr) ||
+            !dbus_signature_validate(method.inArgs.c_str(), nullptr) ||
             !dbus_signature_validate(method.outArgs.c_str(), nullptr) ||
             (!method.handler && !method.typedHandler)) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "invalid D-Bus method signature or missing handler: " + method.name));
+                "invalid D-Bus method name/signature or missing handler: " + method.name));
+        }
+    }
+
+    for (const auto& signal : signals) {
+        if (!dbus_validate_member(signal.name.c_str(), nullptr) ||
+            !dbus_signature_validate(signal.args.c_str(), nullptr)) {
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "invalid D-Bus signal name or signature: " + signal.name));
         }
     }
 
