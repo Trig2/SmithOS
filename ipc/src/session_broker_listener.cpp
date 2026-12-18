@@ -65,7 +65,7 @@ Result<ListenerSocket> createUserSessionListener(
     }
 
     const std::string socketPath = runtimeDirectory + "/smithos/session-broker.sock";
-    if (socketPath.size() >= sizeof(sockaddr_un::sun_path)) {
+    if (socketPath.size() >= sizeof(((sockaddr_un*)nullptr)->sun_path)) {
         close(privateFd);
         return SmithError(ErrorCategory::InvalidArgument, ENAMETOOLONG, "session broker socket path is too long");
     }
