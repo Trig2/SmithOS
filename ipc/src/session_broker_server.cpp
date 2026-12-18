@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "smithos/ipc/session_broker_server.hpp"
 
 #include <array>
@@ -113,10 +117,27 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
         argv.push_back(const_cast<char*>(argument.c_str()));
     argv.push_back(nullptr);
 
+    // Keep the standard streams, but close every other descriptor in the
+    // child. The broker may hold D-Bus, audit, listener, or client descriptors;
+    // none of those capabilities should leak into a launched application.
+    posix_spawn_file_actions_t fileActions;
+    int spawnError = posix_spawn_file_actions_init(&fileActions);
+    if (spawnError != 0)
+        return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
+                                       "could not initialize session broker spawn actions"));
+
+    spawnError = posix_spawn_file_actions_addclosefrom_np(&fileActions, 3);
+    if (spawnError != 0) {
+        posix_spawn_file_actions_destroy(&fileActions);
+        return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
+                                       "could not restrict inherited file descriptors"));
+    }
+
     pid_t child = -1;
-    const int spawnError = posix_spawn(
-        &child, request.value().executable.c_str(), nullptr, nullptr,
+    spawnError = posix_spawn(
+        &child, request.value().executable.c_str(), &fileActions, nullptr,
         argv.data(), environment.data());
+    posix_spawn_file_actions_destroy(&fileActions);
 
     LaunchResponse response;
     response.requestId = request.value().requestId;
