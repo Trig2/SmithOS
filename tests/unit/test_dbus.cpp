@@ -215,8 +215,9 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
                                        std::vector<DBusValue>{int32_t{123}}, typedReply);
     EXPECT_TRUE(intResult.ok());
     EXPECT_EQ(typedReply.size(), 1u);
-    if (typedReply.size() == 1)
+    if (typedReply.size() == 1) {
         EXPECT_EQ(std::get<int32_t>(typedReply[0]), 123);
+    }
 
     typedReply.clear();
     const std::vector<std::string> expectedArray{"alpha", "beta"};
@@ -225,8 +226,9 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
         std::vector<DBusValue>{expectedArray}, typedReply);
     EXPECT_TRUE(arrayResult.ok());
     EXPECT_EQ(typedReply.size(), 1u);
-    if (typedReply.size() == 1)
+    if (typedReply.size() == 1) {
         EXPECT_EQ(std::get<std::vector<std::string>>(typedReply[0]), expectedArray);
+    }
 
     std::vector<std::string> legacyReply;
     auto legacyResult = client.callMethod(destination, path, interface, "LegacyEcho",
