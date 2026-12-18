@@ -25,11 +25,11 @@ Operations are classified by risk level:
 
 ## Permission Manager
 
-The `PermissionManager` enforces operation classification through policies:
+The `PermissionManager` evaluates operation policies and returns authorization decisions. It is not yet a universal enforcement boundary for manager APIs. Current capabilities include:
 
 - **Default policies** for all system tools (filesystem, process, application, service, hardware)
 - **User-specific permissions** via allow/deny lists
-- **Rate limiting** per tool per minute
+- **Rate limiting** per tool and user per rolling minute (enforced in `authorize()`)
 - **Explicit approval** flag for destructive/privileged operations
 - **Policy evaluation** checks: denied users → allowed users → user permissions → default decision
 
@@ -49,7 +49,7 @@ The `PermissionManager` enforces operation classification through policies:
 
 ## Audit Logger
 
-The `AuditLogger` provides tamper-evident audit trails:
+The `AuditLogger` provides a persistent SQLite audit trail (tamper-evidence and append-only protection are not yet implemented):
 
 - **Event types**: AuthorizationRequest, AuthorizationGranted, AuthorizationDenied, ToolExecution, ToolSuccess, ToolFailure, PolicyChange, UserLogin, UserLogout, SystemEvent
 - **Storage**: SQLite with indexed queries
@@ -101,17 +101,34 @@ AuditLogger.logToolExecution() → Audit record
 - Audit logs exclude sensitive parameters
 - Polkit handles authentication credentials securely
 
+## Current Security Gaps — Must Be Closed Before Production
+
+The following are known limitations of the current implementation. The architecture principles above describe the intended design, not guarantees that are already enforced end-to-end.
+
+- `PermissionManager` is not injected into `ManagerService`, manager methods, or `SystemAgent` capabilities. Calling these APIs does not automatically authorize the operation.
+- D-Bus dispatch validates object/interface/member/signatures, but does not authenticate the caller against an operation policy or require authorization before invoking a handler.
+- `RequireConfirmation` and `RequireElevation` are decision results only. There is no secure confirmation lifecycle that binds approval to the exact user, operation, arguments, expiry, and one-time execution.
+- `PolkitAuthority` is not yet wired into each privileged manager operation.
+- `ProcessManager::StartProcess` accepts an executable and arguments. It does not invoke a shell, but exposing arbitrary process creation without an authorization gate is still powerful and must remain unavailable to untrusted callers.
+- Filesystem capabilities accept arbitrary paths and do not yet enforce per-user roots, sandbox boundaries, or protected-path policy.
+- Package install/remove and service/network mutation paths do not yet share a mandatory authorization gateway.
+- Audit records are stored in SQLite, but tamper-evidence, append-only enforcement, retention controls, and fail-closed behavior are not implemented.
+- `FilesystemManager::watchDirectory()` and `unwatchDirectory()` are placeholders and return `not implemented`.
+- Power suspend/hibernate/shutdown/reboot currently fail closed with a permission error; a complete polkit-backed execution path is not implemented.
+
+Until these gaps are closed, do not describe the backend as securely enforcing AI system-operation permissions and do not expose mutation-capable manager interfaces to an untrusted AI process.
+
 ## Implementation Status
 
 | Phase | Component | Status |
 |-------|-----------|--------|
 | 1 | Error/Result types | ✅ Complete |
 | 1 | Structured logging | ✅ Complete |
-| 2 | Permission Manager | ✅ Complete |
-| 2 | Audit Logger | ✅ Complete |
-| 2 | Polkit Authority | ✅ Complete |
-| 3 | Filesystem Manager service | 🔄 Planned |
-| 3 | Application Manager service | 🔄 Planned |
-| 3 | Process Manager service | 🔄 Planned |
-| 3 | Service Manager service | 🔄 Planned |
+| 2 | Permission Manager | 🟡 Policy evaluation implemented; not wired as universal enforcement |
+| 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
+| 2 | Polkit Authority | 🟡 Wrapper implemented; manager integration incomplete |
+| 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
+| 3 | Application Manager service | 🟡 Implemented; authorization integration incomplete |
+| 3 | Process Manager service | 🟡 Implemented; authorization integration incomplete |
+| 3 | Service Manager service | 🟡 Implemented; authorization integration incomplete |
 | 4 | AI Engine integration | 🔄 Planned |
