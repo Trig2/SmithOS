@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <vector>
 #include <string>
 #include <filesystem>
@@ -145,18 +146,28 @@ static bool validInterfaceName(const std::string& name) {
 class NetworkManager::NetworkCapabilityImpl {
 public:
     Result<std::vector<std::string>> listInterfaces() {
+        constexpr std::size_t maximumInterfaces = 1024;
         std::vector<std::string> result;
+        std::set<std::string> seen;
 
-        struct ifaddrs* ifaddr;
+        struct ifaddrs* ifaddr = nullptr;
         if (getifaddrs(&ifaddr) != 0) {
             return Result<std::vector<std::string>>(SmithError::fromErrno(errno));
         }
 
         for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr) continue;
+            if (!ifa->ifa_addr || !ifa->ifa_name) continue;
             if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
 
-            result.push_back(ifa->ifa_name);
+            const std::string name(ifa->ifa_name);
+            if (!validInterfaceNameSyntax(name) || !seen.insert(name).second) continue;
+            if (result.size() >= maximumInterfaces) {
+                freeifaddrs(ifaddr);
+                return Result<std::vector<std::string>>(SmithError(
+                    ErrorCategory::InvalidArgument, E2BIG,
+                    "network interface enumeration exceeds the 1024-interface safety limit"));
+            }
+            result.push_back(name);
         }
 
         freeifaddrs(ifaddr);
@@ -164,6 +175,10 @@ public:
     }
 
     Result<std::string> getInterfaceInfo(const std::string& interface) {
+        if (!validInterfaceNameSyntax(interface)) {
+            return Result<std::string>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "invalid network interface name"));
+        }
         struct ifaddrs* ifaddr;
         if (getifaddrs(&ifaddr) != 0) {
             return Result<std::string>(SmithError::fromErrno(errno));
