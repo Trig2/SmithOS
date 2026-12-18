@@ -207,9 +207,48 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
         reply = dbus_message_new_error(msg, "org.smithos.Error.InvalidArgs",
                                        "D-Bus input signature or argument types do not match method declaration");
     } else {
+        DBusCallContext callContext;
+        bool contextResolved = true;
+        if (method.contextHandler) {
+            const char* sender = dbus_message_get_sender(msg);
+            if (!sender || !*sender) {
+                contextResolved = false;
+            } else {
+                callContext.sender = sender;
+                DBusError identityError;
+                dbus_error_init(&identityError);
+                const unsigned long uid = dbus_bus_get_unix_user(conn, sender, &identityError);
+                if (dbus_error_is_set(&identityError) || uid > UINT32_MAX) {
+                    contextResolved = false;
+                    if (dbus_error_is_set(&identityError)) dbus_error_free(&identityError);
+                } else {
+                    callContext.userId = static_cast<uint32_t>(uid);
+                    callContext.hasUnixUser = true;
+                }
+
+                if (contextResolved) {
+                    dbus_error_init(&identityError);
+                    const unsigned long pid = dbus_bus_get_unix_process_id(conn, sender, &identityError);
+                    if (!dbus_error_is_set(&identityError) && pid <= UINT32_MAX) {
+                        callContext.processId = static_cast<uint32_t>(pid);
+                        callContext.hasUnixProcess = true;
+                    }
+                    if (dbus_error_is_set(&identityError)) dbus_error_free(&identityError);
+                }
+            }
+        }
+
+        if (!contextResolved) {
+            reply = dbus_message_new_error(msg, "org.smithos.Error.IdentityUnavailable",
+                                           "D-Bus daemon could not authenticate the caller identity");
+        } else {
         std::vector<DBusValue> output;
         bool ok = false;
-        if (method.typedHandler) {
+        if (method.contextHandler) {
+            auto result = method.contextHandler(callContext, decoded);
+            if (result.ok()) { output = std::move(result.value()); ok = true; }
+            else reply = dbus_message_new_error(msg, "org.smithos.Error", result.error().message().c_str());
+        } else if (method.typedHandler) {
             auto result = method.typedHandler(decoded);
             if (result.ok()) { output = std::move(result.value()); ok = true; }
             else reply = dbus_message_new_error(msg, "org.smithos.Error", result.error().message().c_str());
@@ -241,6 +280,7 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                     }
                 }
             }
+        }
         }
     }
     if (reply) { dbus_connection_send(conn, reply, nullptr); dbus_message_unref(reply); }
@@ -357,7 +397,7 @@ Result<void> DbusConnection::registerObject(const std::string& path,
         if (!dbus_validate_member(method.name.c_str(), nullptr) ||
             !dbus_signature_validate(method.inArgs.c_str(), nullptr) ||
             !dbus_signature_validate(method.outArgs.c_str(), nullptr) ||
-            (!method.handler && !method.typedHandler)) {
+            (!method.handler && !method.typedHandler && !method.contextHandler)) {
             return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "invalid D-Bus method name/signature or missing handler: " + method.name));
         }
