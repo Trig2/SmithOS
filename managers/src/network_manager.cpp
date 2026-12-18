@@ -236,8 +236,12 @@ public:
         auto addressState = interfaceAlreadyHasAddress(interface, ip, addressPrefix);
         if (!addressState.ok()) return Result<void>(addressState.error());
         const bool addressExisted = addressState.value();
-        auto configured = runNetworkCommand({"ip", "addr", "replace", address, "dev", interface});
-        if (!configured.ok()) return configured;
+        if (!addressExisted) {
+            // Add rather than replace: never overwrite an existing address
+            // configuration that may use a different prefix or peer setting.
+            auto configured = runNetworkCommand({"ip", "addr", "add", address, "dev", interface});
+            if (!configured.ok()) return configured;
+        }
         if (gateway.empty()) return Result<void>(SmithError::Ok());
 
         auto route = runNetworkCommand({"ip", "route", "replace", "default",
