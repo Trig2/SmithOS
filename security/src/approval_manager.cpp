@@ -62,12 +62,9 @@ smithos::core::Result<std::string> ApprovalManager::requestApproval(const Approv
     const auto expiresAt = now + request.lifetime;
     std::lock_guard<std::mutex> lock(mutex_);
 
-    // Expired entries must not consume the bounded store indefinitely when
-    // requests arrive faster than the periodic approval-service sweep.
-    for (auto it = entries_.begin(); it != entries_.end();) {
-        if (now >= it->second.expiresAt) it = entries_.erase(it);
-        else ++it;
-    }
+    // Expiry removal is owned by purgeExpired(), which returns IDs to the
+    // runtime observer. Do not silently erase records here: doing so could
+    // leave their correlated execution handles permanently LaunchPending.
     if (entries_.size() >= kMaximumStoredRequests) {
         return approvalError("approval request capacity is full");
     }
@@ -167,8 +164,11 @@ smithos::core::Result<std::vector<ApprovalSummary>> ApprovalManager::listPending
     pending.reserve(std::min(limit, entries_.size()));
 
     for (auto it = entries_.begin(); it != entries_.end();) {
+        // Keep expired records until purgeExpired() can report their IDs
+        // to the runtime lifecycle observer. They are omitted from UI results
+        // but must not be silently consumed by a read operation.
         if (now >= it->second.expiresAt) {
-            it = entries_.erase(it);
+            ++it;
             continue;
         }
 
