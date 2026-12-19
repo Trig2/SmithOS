@@ -35,30 +35,40 @@ void requestShutdown(int descriptor) {
     }
 }
 
-bool stillInVerifiedSession(const std::string& expectedSession) {
+enum class SessionMonitorState { Active, Ended, Error };
+
+SessionMonitorState inspectVerifiedSession(const std::string& expectedSession) {
     char* rawSession = nullptr;
     const int result = sd_pid_get_session(getpid(), &rawSession);
     if (result < 0 || rawSession == nullptr) {
         std::free(rawSession);
-        return false;
+        // logind reports ENODATA/ENOENT when the process is no longer assigned
+        // to a session. Other errors may be transient and should be retried.
+        if (result == -ENODATA || result == -ENOENT)
+            return SessionMonitorState::Ended;
+        return SessionMonitorState::Error;
     }
     const std::string currentSession(rawSession);
     std::free(rawSession);
-    if (currentSession != expectedSession) return false;
+    if (currentSession != expectedSession) return SessionMonitorState::Ended;
 
     char* rawState = nullptr;
     const int stateResult = sd_session_get_state(expectedSession.c_str(), &rawState);
     if (stateResult < 0 || rawState == nullptr) {
         std::free(rawState);
-        return false;
+        if (stateResult == -ENOENT) return SessionMonitorState::Ended;
+        return SessionMonitorState::Error;
     }
     // Keep the broker alive while the user switches to another local session.
     // The backend independently requires the requester session to be active
-    // before routing a launch. "closing" (or any unknown state) means logout.
-    const bool sessionExists = std::strcmp(rawState, "active") == 0 ||
-                               std::strcmp(rawState, "online") == 0;
+    // before routing a launch. Only an explicit closing state is terminal.
+    const bool active = std::strcmp(rawState, "active") == 0 ||
+                        std::strcmp(rawState, "online") == 0;
+    const bool ended = std::strcmp(rawState, "closing") == 0;
     std::free(rawState);
-    return sessionExists;
+    if (active) return SessionMonitorState::Active;
+    if (ended) return SessionMonitorState::Ended;
+    return SessionMonitorState::Error;
 }
 } // namespace
 
@@ -129,6 +139,8 @@ int main() {
     // change so its listener is removed by inode-safe cleanup.
     std::atomic<bool> monitorStop{false};
     std::atomic<bool> interruptedBySignal{false};
+    std::atomic<bool> sessionEnded{false};
+    std::atomic<bool> monitorFailure{false};
     std::thread monitor([&] {
         while (!monitorStop.load(std::memory_order_relaxed)) {
             pollfd signal{signalFd, POLLIN, 0};
@@ -148,8 +160,16 @@ int main() {
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
-            if (!stillInVerifiedSession(sessionId)) {
-                SMITHOS_INFO("session-broker", "verified logind session ended or changed attribution; stopping broker");
+            const auto state = inspectVerifiedSession(sessionId);
+            if (state == SessionMonitorState::Ended) {
+                sessionEnded.store(true, std::memory_order_relaxed);
+                SMITHOS_INFO("session-broker", "verified logind session ended; stopping broker");
+                requestShutdown(shutdownPipe[1]);
+                return;
+            }
+            if (state == SessionMonitorState::Error) {
+                monitorFailure.store(true, std::memory_order_relaxed);
+                SMITHOS_ERROR("session-broker", "could not verify logind session lifecycle; stopping broker for supervisor recovery");
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
@@ -178,8 +198,10 @@ int main() {
     // the session supervisor can restart an unexpectedly interrupted broker.
     // When the supervisor itself is stopping, its own signal trap exits after
     // terminating this child, so this nonzero status cannot trigger a restart.
-    if (interruptedBySignal.load(std::memory_order_relaxed)) {
-        SMITHOS_INFO("session-broker", "broker interrupted; session supervisor may restart it");
+    if (interruptedBySignal.load(std::memory_order_relaxed) ||
+        monitorFailure.load(std::memory_order_relaxed) ||
+        !sessionEnded.load(std::memory_order_relaxed)) {
+        SMITHOS_INFO("session-broker", "broker stopped without confirmed logout; session supervisor may restart it");
         return 1;
     }
     SMITHOS_INFO("session-broker", "verified logind session ended; broker stopped cleanly");
