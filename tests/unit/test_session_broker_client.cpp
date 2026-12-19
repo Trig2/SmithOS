@@ -59,7 +59,7 @@ TEST(SessionBrokerClientTest, ExchangesTypedLaunchRequestAndReturnsPid) {
     auto result = requestLaunch(sockets[0],
         LaunchRequest{71, "/usr/bin/true", {"--help"}});
     EXPECT_TRUE(result.ok());
-    if (result.ok()) EXPECT_EQ(result.value(), 4242);
+    if (result.ok()) { EXPECT_EQ(result.value(), 4242); }
     close(sockets[0]);
     close(sockets[1]);
     broker.join();
@@ -79,7 +79,7 @@ TEST(SessionBrokerClientTest, RejectsMismatchedResponseRequestId) {
     auto result = requestLaunch(sockets[0],
         LaunchRequest{72, "/usr/bin/true", {}});
     EXPECT_FALSE(result.ok());
-    if (!result.ok()) EXPECT_EQ(result.error().code(), EPROTO);
+    if (!result.ok()) { EXPECT_EQ(result.error().code(), EPROTO); }
     close(sockets[0]);
     close(sockets[1]);
     broker.join();
@@ -99,7 +99,7 @@ TEST(SessionBrokerClientTest, ReportsBrokerExecError) {
     auto result = requestLaunch(sockets[0],
         LaunchRequest{73, "/does/not/exist", {}});
     EXPECT_FALSE(result.ok());
-    if (!result.ok()) EXPECT_EQ(result.error().code(), ENOENT);
+    if (!result.ok()) { EXPECT_EQ(result.error().code(), ENOENT); }
     close(sockets[0]);
     close(sockets[1]);
     broker.join();
@@ -126,7 +126,7 @@ TEST(SessionBrokerClientTest, RejectsInvalidResponseTimeout) {
     auto result = requestLaunch(sockets[0],
         LaunchRequest{75, "/usr/bin/true", {}}, 0);
     EXPECT_FALSE(result.ok());
-    if (!result.ok()) EXPECT_EQ(result.error().code(), EINVAL);
+    if (!result.ok()) { EXPECT_EQ(result.error().code(), EINVAL); }
     close(sockets[0]);
     close(sockets[1]);
 }
