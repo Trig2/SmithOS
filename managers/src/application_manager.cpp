@@ -192,6 +192,8 @@ public:
         bool isApplicationType = false;
         bool hidden = false;
         bool noDisplay = false;
+        bool dbusActivatable = false;
+        bool unsupportedWorkingDirectory = false;
 
         while (std::getline(file, line)) {
             if (line == "[Desktop Entry]") {
@@ -219,6 +221,8 @@ public:
             else if (key == "Exec") info.exec = value;
             else if (key == "Icon") info.icon = value;
             else if (key == "Terminal") info.terminal = (value == "true");
+            else if (key == "DBusActivatable") dbusActivatable = (value == "true");
+            else if (key == "Path") unsupportedWorkingDirectory = !value.empty();
             else if (key == "Categories") {
                 std::stringstream ss(value);
                 std::string cat;
@@ -234,7 +238,8 @@ public:
         // The full desktop-entry specification parser is intentionally not
         // approximated here; unsupported entries remain discoverable by ID
         // but have no executable action.
-        if (!hasApplicationType || !isApplicationType || hidden || noDisplay) {
+        if (!hasApplicationType || !isApplicationType || hidden || noDisplay ||
+            info.terminal || dbusActivatable || unsupportedWorkingDirectory) {
             info.exec.clear();
         }
 
