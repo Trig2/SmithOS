@@ -103,7 +103,8 @@ Result<int> connectToVerifiedSessionBroker(
         do {
             ready = poll(&pending, 1, 5000);
         } while (ready < 0 && errno == EINTR);
-        if (ready <= 0 || (pending.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        if (ready <= 0 || !(pending.revents & POLLOUT) ||
+            (pending.revents & (POLLERR | POLLHUP | POLLNVAL))) {
             const int error = ready == 0 ? ETIMEDOUT : (ready < 0 ? errno : ECONNREFUSED);
             close(descriptor);
             return Result<int>(denied("timed out connecting to the verified session broker", error));
