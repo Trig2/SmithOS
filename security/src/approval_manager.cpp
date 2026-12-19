@@ -171,13 +171,19 @@ smithos::core::Result<std::vector<ApprovalSummary>> ApprovalManager::listPending
     return pending;
 }
 
-void ApprovalManager::purgeExpired() {
+std::vector<std::string> ApprovalManager::purgeExpired() {
     const auto now = std::chrono::system_clock::now();
+    std::vector<std::string> expired;
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = entries_.begin(); it != entries_.end();) {
-        if (now >= it->second.expiresAt) it = entries_.erase(it);
-        else ++it;
+        if (now >= it->second.expiresAt) {
+            expired.push_back(it->first);
+            it = entries_.erase(it);
+        } else {
+            ++it;
+        }
     }
+    return expired;
 }
 
 } // namespace smithos::security
