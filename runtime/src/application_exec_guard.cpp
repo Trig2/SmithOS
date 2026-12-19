@@ -24,15 +24,14 @@ int main(int argc, char** argv) {
         return 126;
     }
 
-    // These conservative per-process limits are deliberately fixed in the
-    // trusted helper. The broker protocol cannot ask the helper to weaken them.
-    constexpr rlim_t kAddressSpaceBytes = 2ULL * 1024 * 1024 * 1024;
-    constexpr rlim_t kCpuSeconds = 600;
+    // These per-process limits are deliberately fixed in the trusted helper.
+    // The broker protocol cannot ask the helper to weaken them. CPU quota,
+    // cgroup task limits, namespaces, and private /tmp are not claimed here.
+    constexpr rlim_t kAddressSpaceBytes = 8ULL * 1024 * 1024 * 1024;
     constexpr rlim_t kFileBytes = 1ULL * 1024 * 1024 * 1024;
 
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
         !applyLimit(RLIMIT_AS, kAddressSpaceBytes, kAddressSpaceBytes) ||
-        !applyLimit(RLIMIT_CPU, kCpuSeconds, kCpuSeconds) ||
         !applyLimit(RLIMIT_FSIZE, kFileBytes, kFileBytes) ||
         !applyLimit(RLIMIT_CORE, 0, 0)) {
         const int error = errno;
