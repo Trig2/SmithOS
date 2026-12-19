@@ -405,6 +405,20 @@ DBusHandlerResult handleMessage(DBusConnection* conn, DBusMessage* msg, void* us
                     if (!callContext.hasUnixProcess || callContext.processId == 0) {
                         contextResolved = false;
                     }
+                    if (contextResolved) {
+                        // Bind this dispatch to the kernel process incarnation while
+                        // the D-Bus sender identity is being resolved. A PID alone is
+                        // insufficient because it may be recycled before an approved
+                        // operation is eventually executed.
+                        auto startTime = getProcessStartTimeTicks(
+                            static_cast<pid_t>(callContext.processId),
+                            static_cast<uid_t>(callContext.userId));
+                        if (!startTime.ok()) {
+                            contextResolved = false;
+                        } else {
+                            callContext.processStartTimeTicks = startTime.value();
+                        }
+                    }
                 }
             }
         }
