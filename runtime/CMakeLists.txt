@@ -32,6 +32,18 @@ add_executable(smithos-daemon
 add_executable(smithos-session-broker
     src/session_broker_main.cpp
 )
+
+# Fixed unprivileged pre-exec guard: applies no_new_privs and bounded
+# per-process resource limits before execve() of the desktop application.
+add_executable(smithos-app-exec-guard
+    src/application_exec_guard.cpp
+)
+set_target_properties(smithos-app-exec-guard PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME smithos-app-exec-guard
+)
 target_link_libraries(smithos-session-broker PRIVATE
     smithos_ipc
     Threads::Threads
@@ -66,6 +78,9 @@ install(TARGETS smithos-daemon
     RUNTIME DESTINATION lib/smithos
 )
 install(TARGETS smithos-session-broker
+    RUNTIME DESTINATION /usr/lib/smithos
+)
+install(TARGETS smithos-app-exec-guard
     RUNTIME DESTINATION /usr/lib/smithos
 )
 install(PROGRAMS ${CMAKE_SOURCE_DIR}/packaging/autostart/smithos-session-broker-supervisor
