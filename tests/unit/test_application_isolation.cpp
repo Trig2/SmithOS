@@ -5,6 +5,17 @@
 
 using namespace smithos::runtime;
 
+TEST(ApplicationIsolationTest, RejectsUnknownIsolationLevel) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "invalid-level";
+    profile.level = static_cast<ApplicationIsolationLevel>(0xff);
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+}
+
 TEST(ApplicationIsolationTest, AcceptsBoundedResourceConstrainedProfile) {
     ApplicationIsolationProfile profile;
     profile.profileId = "desktop.default";
