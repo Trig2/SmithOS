@@ -52,6 +52,23 @@ buildSystemdApplicationScopeConfiguration(
     std::uint32_t processId,
     std::uint64_t processStartTimeTicks);
 
+struct SystemdApplicationScopeResult {
+    SystemdApplicationScopeConfiguration configuration;
+    std::string controlGroupPath;
+};
+
+// Uses the system systemd manager. The PID must remain blocked from exec for
+// the entire call; this method never releases or starts the target process.
+class SystemdTransientScopeManager final {
+public:
+    smithos::core::Result<SystemdApplicationScopeResult> createForBlockedProcess(
+        const ApplicationIsolationProfile& profile,
+        std::uint32_t targetUid,
+        const std::string& sessionId,
+        std::uint32_t processId,
+        std::uint64_t processStartTimeTicks);
+};
+
 // A launch adapter must obtain a successful enforcement result before it
 // dispatches to the session broker. Merely selecting a profile is not proof
 // that a process is isolated.
