@@ -29,7 +29,7 @@ bool trustedBrokerExecutable(pid_t pid) {
     const ssize_t length = readlink(procPath, executable, sizeof(executable) - 1);
     if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(executable) - 1)
         return false;
-    executable[length] = '\\0';
+    executable[length] = '\0';
     if (std::string(executable) != "/usr/lib/smithos/smithos-session-broker")
         return false;
     struct stat metadata {};
@@ -53,7 +53,7 @@ Result<int> connectToVerifiedSessionBroker(
         session.sessionId.empty() || session.sessionId.size() > 128 ||
         (session.type != "wayland" && session.type != "x11") ||
         session.runtimePath != "/run/user/" + std::to_string(session.userId) ||
-        session.runtimePath.find('\\0') != std::string::npos ||
+        session.runtimePath.find('\0') != std::string::npos ||
         session.sessionId.find_first_not_of(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
         return Result<int>(denied("invalid verified session data for broker routing"));
