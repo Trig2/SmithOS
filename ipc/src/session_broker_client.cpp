@@ -36,7 +36,8 @@ bool trustedBrokerExecutable(pid_t pid) {
         return false;
     struct stat metadata {};
     return stat(procPath, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
-        metadata.st_uid == 0 && (metadata.st_mode & 0022) == 0;
+        metadata.st_uid == 0 &&
+        (metadata.st_mode & (S_ISUID | S_ISGID | 0022)) == 0;
 }
 
 bool secureDirectory(const std::string& path, uid_t owner) {
