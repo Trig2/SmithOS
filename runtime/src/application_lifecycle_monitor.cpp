@@ -1,5 +1,6 @@
 #include "smithos/runtime/application_lifecycle_monitor.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cerrno>
@@ -76,9 +77,25 @@ ApplicationLifecycleMonitor::ApplicationLifecycleMonitor(
     : coordinator_(coordinator), probe_(probe) {}
 
 std::size_t ApplicationLifecycleMonitor::reconcile() {
-    std::size_t reconciled = 0;
     const auto executions = coordinator_.snapshot();
-    for (const auto& execution : executions) {
+    if (executions.empty()) {
+        std::lock_guard<std::mutex> lock(cursorMutex_);
+        scanCursor_ = 0;
+        return 0;
+    }
+
+    std::size_t start = 0;
+    std::size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lock(cursorMutex_);
+        start = scanCursor_ % executions.size();
+        count = std::min(kMaximumInspectionsPerPass, executions.size());
+        scanCursor_ = (start + count) % executions.size();
+    }
+
+    std::size_t reconciled = 0;
+    for (std::size_t offset = 0; offset < count; ++offset) {
+        const auto& execution = executions[(start + offset) % executions.size()];
         if (execution.state != ApplicationExecutionState::Running &&
             execution.state != ApplicationExecutionState::StopPending)
             continue;
