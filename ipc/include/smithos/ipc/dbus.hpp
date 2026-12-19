@@ -112,6 +112,10 @@ public:
     Result<void> emitSignal(const std::string& interface,
                             const std::string& member,
                             const std::string& path);
+    Result<void> emitSignal(const std::string& interface,
+                            const std::string& member,
+                            const std::string& path,
+                            const std::vector<DBusValue>& args);
 
     Result<void> callMethod(const std::string& destination,
                             const std::string& path,
