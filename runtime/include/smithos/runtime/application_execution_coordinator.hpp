@@ -50,6 +50,11 @@ public:
     smithos::core::Result<ApplicationExecutionHandle> markRunning(
         std::uint64_t executionId, std::uint32_t brokerRequestId,
         ProcessIncarnation process);
+    // Decodes the private three-field receipt produced by the trusted
+    // application.launch executor: broker request ID, PID, start-time ticks.
+    smithos::core::Result<ApplicationExecutionHandle> applyLaunchReceipt(
+        std::uint64_t executionId,
+        const std::vector<smithos::ipc::DBusValue>& receipt);
     smithos::core::Result<ApplicationExecutionHandle> markFailed(
         std::uint64_t executionId);
     smithos::core::Result<ApplicationExecutionHandle> markStopPending(
