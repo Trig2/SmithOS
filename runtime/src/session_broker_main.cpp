@@ -123,6 +123,7 @@ int main() {
     // inactive (e.g. fast-user-switching), but stop on logout or attribution
     // change so its listener is removed by inode-safe cleanup.
     std::atomic<bool> monitorStop{false};
+    std::atomic<bool> interruptedBySignal{false};
     std::thread monitor([&] {
         while (!monitorStop.load(std::memory_order_relaxed)) {
             pollfd signal{signalFd, POLLIN, 0};
@@ -134,6 +135,7 @@ int main() {
                     requestShutdown(shutdownPipe[1]);
                     return;
                 }
+                interruptedBySignal.store(true, std::memory_order_relaxed);
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
@@ -166,5 +168,11 @@ int main() {
         SMITHOS_ERROR("session-broker", "listener cleanup failed: " + cleanup.error().message());
         return 1;
     }
+    // A clean logind logout is terminal for this session and returns success.
+    // A standalone SIGINT/SIGTERM is not proof of logout: report failure so
+    // the session supervisor can restart an unexpectedly interrupted broker.
+    // When the supervisor itself is stopping, its own signal trap exits after
+    // terminating this child, so this nonzero status cannot trigger a restart.
+    if (interruptedBySignal.load(std::memory_order_relaxed)) return 1;
     return 0;
 }
