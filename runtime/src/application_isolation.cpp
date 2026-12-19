@@ -230,6 +230,8 @@ SystemdTransientScopeManager::createForBlockedProcess(
     int r = sd_bus_open_system(&rawBus);
     if (r < 0) return systemdError(-r, "cannot connect to the system systemd manager");
     BusPtr bus(rawBus);
+    r = sd_bus_set_method_call_timeout(bus.get(), 250000);
+    if (r < 0) return systemdError(-r, "cannot configure bounded systemd D-Bus call timeout");
 
     sd_bus_message* rawRequest = nullptr;
     r = sd_bus_message_new_method_call(
