@@ -1251,6 +1251,14 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
                                 SMITHOS_INFO("filesystem-manager",
                                     "directory event mask=" + std::to_string(event->mask) +
                                     " path=" + detail);
+                                auto emitted = dbus().emitSignal(
+                                    dbusInterface(), "DirectoryChanged", dbusPath(),
+                                    std::vector<smithos::ipc::DBusValue>{detail});
+                                if (!emitted.ok()) {
+                                    SMITHOS_WARN("filesystem-manager",
+                                        "could not publish DirectoryChanged signal: " +
+                                        emitted.error().message());
+                                }
                             }
                             offset += sizeof(inotify_event) + event->len;
                         }
