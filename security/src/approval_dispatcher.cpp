@@ -137,7 +137,6 @@ smithos::core::Result<std::string> ApprovalDispatcher::requestInternal(
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = std::chrono::system_clock::now();
     purgeExpiredLocked(now);
-    manager_.purgeExpired();
 
     if (executors_.find(operation) == executors_.end() &&
         contextExecutors_.find(operation) == contextExecutors_.end() &&
