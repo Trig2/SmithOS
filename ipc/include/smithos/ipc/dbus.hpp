@@ -10,6 +10,7 @@
 #include <variant>
 #include <utility>
 #include <map>
+#include <sys/types.h>
 
 #include <dbus/dbus.h>
 
