@@ -489,6 +489,15 @@ DbusConnection::~DbusConnection() {
 }
 
 Result<void> DbusConnection::connect(bool systemBus) {
+    static std::once_flag dbusThreadInitialization;
+    static bool dbusThreadingReady = false;
+    std::call_once(dbusThreadInitialization, [] {
+        dbusThreadingReady = dbus_threads_init_default() != FALSE;
+    });
+    if (!dbusThreadingReady) {
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+            "could not initialize thread-safe D-Bus support"));
+    }
     if (connection_) {
         return Result<void>(SmithError::Ok());
     }
