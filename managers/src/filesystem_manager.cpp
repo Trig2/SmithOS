@@ -1028,6 +1028,42 @@ Result<void> FilesystemManager::registerMethods() {
              if(!result.ok()) return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>({result.value()});
          }},
+        {"WatchDirectory", "s", "", {}, {},
+         [this](const smithos::ipc::DBusCallContext& context,
+                const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (!context.hasUnixUser || args.size() != 1 ||
+                 !std::holds_alternative<std::string>(args[0]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::Permission, EACCES, "verified caller identity is required"));
+             auto allowed = validateCallerHomePath(
+                 context.userId, std::get<std::string>(args[0]), true, false);
+             if (!allowed.ok())
+                 return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
+             auto result = watchDirectory(allowed.value().string());
+             if (!result.ok())
+                 return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(
+                 std::vector<smithos::ipc::DBusValue>{});
+         }},
+        {"UnwatchDirectory", "s", "", {}, {},
+         [this](const smithos::ipc::DBusCallContext& context,
+                const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (!context.hasUnixUser || args.size() != 1 ||
+                 !std::holds_alternative<std::string>(args[0]))
+                 return Result<std::vector<smithos::ipc::DBusValue>>(SmithError(
+                     ErrorCategory::Permission, EACCES, "verified caller identity is required"));
+             auto allowed = validateCallerHomePath(
+                 context.userId, std::get<std::string>(args[0]), true, false);
+             if (!allowed.ok())
+                 return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
+             auto result = unwatchDirectory(allowed.value().string());
+             if (!result.ok())
+                 return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
+             return Result<std::vector<smithos::ipc::DBusValue>>(
+                 std::vector<smithos::ipc::DBusValue>{});
+         }},
         {"WriteFile", "ss", "", {},
          [this](const std::vector<smithos::ipc::DBusValue>& args)
              -> Result<std::vector<smithos::ipc::DBusValue>> {
