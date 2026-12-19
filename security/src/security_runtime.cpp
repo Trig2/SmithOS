@@ -282,35 +282,27 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
             "approved execution requires a complete daemon-verified requester identity"));
     }
     const std::string userId = std::to_string(caller.userId);
-    auto hasResult = approvalDispatcher_.storedExecutionHasResult(
-        requestId, requesterPrincipal.value());
-    if (!hasResult.ok()) return Result<void>(hasResult.error());
-
-    // Select the registered executor type explicitly before consuming the
-    // one-shot approval. Do not infer dispatch type from error-message text.
-    if (hasResult.value()) {
-        // A typed result represents backend-owned runtime state (for example,
-        // a launched process incarnation). Never consume approval and execute
-        // such an operation unless its reconciliation observer is installed.
-        if (!approvedExecutionResultObserver_) {
-            return Result<void>(runtimeError(ErrorCategory::Service,
-                "typed approved execution is unavailable because runtime reconciliation is not configured"));
-        }
-        auto withResult = approvalDispatcher_.executeStoredWithResult(
-            requestId, requesterPrincipal.value(), userId);
-        if (!withResult.ok()) return Result<void>(withResult.error());
-        if (approvedExecutionResultObserver_) {
-            auto observed = approvedExecutionResultObserver_(requestId, withResult.value());
-            if (!observed.ok()) {
-                return Result<void>(runtimeError(ErrorCategory::Service,
-                    "approved operation completed, but runtime result reconciliation failed: " +
-                    observed.error().message()));
-            }
-        }
-        return {};
-    }
-    return approvalDispatcher_.executeStored(
+    // Executor selection and one-shot approval consumption are performed by
+    // one dispatcher operation, so a concurrent consumer cannot change the
+    // executor type between inspection and execution.
+    auto dispatched = approvalDispatcher_.executeStoredWithOptionalResult(
         requestId, requesterPrincipal.value(), userId);
+    if (!dispatched.ok()) return Result<void>(dispatched.error());
+    if (!dispatched.value()) return {};
+
+    // A typed receipt represents backend-owned runtime state. Reconciliation
+    // must be installed before such an executor can consume approval.
+    if (!approvedExecutionResultObserver_) {
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "typed approved execution is unavailable because runtime reconciliation is not configured"));
+    }
+    auto observed = approvedExecutionResultObserver_(requestId, *dispatched.value());
+    if (!observed.ok()) {
+        return Result<void>(runtimeError(ErrorCategory::Service,
+            "approved operation completed, but runtime result reconciliation failed: " +
+            observed.error().message()));
+    }
+    return {};
 }
 
 } // namespace smithos::security
