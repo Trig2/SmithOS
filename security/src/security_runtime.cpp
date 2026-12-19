@@ -51,7 +51,10 @@ SecurityRuntime::SecurityRuntime()
           [this](const smithos::ipc::DBusCallContext& caller, const std::string& requestId) {
               return executeApprovalForCaller(caller, requestId);
           },
-          ApprovalService::DecisionObserver{},
+          [this](const std::string& requestId, bool approved) -> Result<void> {
+              if (decisionObserver_) return decisionObserver_(requestId, approved);
+              return {};
+          },
           [this](const std::string& requestId) -> Result<void> {
               if (expirationObserver_) return expirationObserver_(requestId);
               return {};
@@ -130,6 +133,17 @@ Result<void> SecurityRuntime::shutdown() {
 bool SecurityRuntime::isHealthy() const {
     return auditInitialized_ && approvalService_.isHealthy() &&
            state() == smithos::core::ServiceState::Running;
+}
+
+Result<void> SecurityRuntime::setApprovalDecisionObserver(
+    ApprovalService::DecisionObserver observer) {
+    if (state() == smithos::core::ServiceState::Running ||
+        approvalService_.isHealthy()) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approval decision observer must be configured before security runtime startup"));
+    }
+    decisionObserver_ = std::move(observer);
+    return {};
 }
 
 Result<void> SecurityRuntime::setApprovalExpirationObserver(
