@@ -28,6 +28,7 @@ jobs:
 
       - name: Configure
         run: |
+          # The repository may contain a developer-local CMake cache.
           rm -rf build
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 
