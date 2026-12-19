@@ -40,6 +40,20 @@ TEST(ApplicationIsolationTest, RejectsIncompleteOrOutOfRangeLimits) {
     profile.limits.memoryMaxBytes = 1;
     EXPECT_FALSE(validateIsolationProfile(profile).ok());
 }
+TEST(ApplicationIsolationTest, ResourceConstrainedProfileRequiresNoNewPrivileges) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.default";
+    profile.level = ApplicationIsolationLevel::ResourceConstrained;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+    profile.requireNoNewPrivileges = false;
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+    profile.requireNoNewPrivileges = true;
+    EXPECT_TRUE(validateIsolationProfile(profile).ok());
+}
+
 TEST(ApplicationIsolationTest, RestrictedProfileRequiresHardeningFlags) {
     ApplicationIsolationProfile profile;
     profile.profileId = "restricted";
