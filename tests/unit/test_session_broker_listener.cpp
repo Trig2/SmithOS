@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -91,6 +92,46 @@ TEST_F(RuntimeDirectoryFixture, CleanupDoesNotUnlinkAReplacedSocket) {
 
     close(replacement);
     unlink(socketPath.c_str());
+}
+
+TEST_F(RuntimeDirectoryFixture, RemovesOnlyOwnedMode0600StaleSocketForSupervisorRecovery) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
+    std::filesystem::create_directories(path + "/smithos/sessions/c42");
+    chmod((path + "/smithos").c_str(), 0700);
+    chmod((path + "/smithos/sessions").c_str(), 0700);
+    chmod((path + "/smithos/sessions/c42").c_str(), 0700);
+    const auto socketPath = path + "/smithos/sessions/c42/broker.sock";
+
+    const int stale = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    ASSERT_GE(stale, 0);
+    sockaddr_un address {};
+    address.sun_family = AF_UNIX;
+    ASSERT_LT(socketPath.size(), sizeof(address.sun_path));
+    std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    const mode_t previousMask = umask(0177);
+    const int bindResult = bind(stale, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    umask(previousMask);
+    ASSERT_EQ(bindResult, 0);
+    close(stale); // Simulate a broker crash without pathname cleanup.
+
+    auto recovered = createUserSessionListener(path, kSession, geteuid());
+    ASSERT_TRUE(recovered.ok()) << recovered.error().message();
+    struct stat status {};
+    ASSERT_EQ(lstat(socketPath.c_str(), &status), 0);
+    EXPECT_TRUE(S_ISSOCK(status.st_mode));
+    EXPECT_EQ(status.st_uid, geteuid());
+    EXPECT_EQ(status.st_mode & 0777, 0600);
+    EXPECT_TRUE(closeUserSessionListener(recovered.value()).ok());
+}
+
+TEST_F(RuntimeDirectoryFixture, DoesNotReplaceAnActiveSessionBroker) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
+    auto active = createUserSessionListener(path, kSession, geteuid());
+    ASSERT_TRUE(active.ok()) << active.error().message();
+    auto duplicate = createUserSessionListener(path, kSession, geteuid());
+    EXPECT_FALSE(duplicate.ok());
+    EXPECT_EQ(duplicate.error().code(), EADDRINUSE);
+    EXPECT_TRUE(closeUserSessionListener(active.value()).ok());
 }
 
 TEST_F(RuntimeDirectoryFixture, RefusesExistingSocketPathWithoutReplacingIt) {
