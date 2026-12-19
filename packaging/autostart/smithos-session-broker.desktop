@@ -2,7 +2,7 @@
 Type=Application
 Name=SmithOS Session Launch Broker
 Comment=Start the SmithOS launch broker for this graphical session
-Exec=/usr/lib/smithos/smithos-session-broker
+Exec=/usr/lib/smithos/smithos-session-broker-supervisor
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
