@@ -35,6 +35,7 @@ Run live-build as root from this directory:
 
 ```sh
 cd iso
+sudo chmod +x auto/config
 sudo lb config
 sudo lb build
 ```
