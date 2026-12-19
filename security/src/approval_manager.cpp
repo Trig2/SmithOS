@@ -98,7 +98,8 @@ smithos::core::Result<void> ApprovalManager::decideAuthenticated(
 
     auto& entry = it->second;
     if (std::chrono::system_clock::now() >= entry.expiresAt) {
-        entries_.erase(it);
+        // Keep the record until purgeExpired() reports its ID to the runtime
+        // lifecycle observer; an attempted decision must not consume the event.
         return smithos::core::Result<void>(approvalError("approval request expired"));
     }
     if (entry.state != State::Pending) return smithos::core::Result<void>(approvalError("approval request already decided"));
