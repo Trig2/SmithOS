@@ -47,8 +47,15 @@ public:
 
 private:
     class FileSystemCapabilityImpl;
+    struct DirectoryWatch {
+        int descriptor = -1;
+        // Empty only for trusted in-process watches with no D-Bus subscriber.
+        std::string owner;
+    };
+    Result<void> watchDirectoryForOwner(const std::string& path, const std::string& owner);
+    Result<void> unwatchDirectoryForOwner(const std::string& path, const std::string& owner);
     std::unique_ptr<FileSystemCapabilityImpl> impl_;
-    std::map<std::string, int> watchDescriptors_;
+    std::map<std::string, DirectoryWatch> watchDescriptors_;
     int watchFd_ = -1;
     std::atomic<bool> watchRunning_{false};
     std::thread watchThread_;
