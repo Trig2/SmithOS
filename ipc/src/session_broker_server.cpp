@@ -128,11 +128,15 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
         return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
                                        "could not initialize session broker spawn actions"));
 
-    spawnError = posix_spawn_file_actions_addclosefrom_np(&fileActions, 3);
+    // Give every launched application a deterministic, non-sensitive
+    // working directory rather than inheriting the broker's launch context.
+    spawnError = posix_spawn_file_actions_addchdir_np(&fileActions, "/");
+    if (spawnError == 0)
+        spawnError = posix_spawn_file_actions_addclosefrom_np(&fileActions, 3);
     if (spawnError != 0) {
         posix_spawn_file_actions_destroy(&fileActions);
         return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
-                                       "could not restrict inherited file descriptors"));
+                                       "could not configure application working directory and descriptors"));
     }
 
     // The broker blocks SIGINT/SIGTERM and consumes them through signalfd.
