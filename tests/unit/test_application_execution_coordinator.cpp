@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include "smithos/runtime/application_execution_coordinator.hpp"
 
@@ -29,10 +30,13 @@ void populateRegistry(ApplicationRegistry& registry) {
 smithos::ipc::DBusCallContext verifiedCaller() {
     smithos::ipc::DBusCallContext context;
     context.sender = ":1.42";
-    context.userId = 1000;
-    context.processId = 4242;
+    context.userId = static_cast<std::uint32_t>(getuid());
+    context.processId = static_cast<std::uint32_t>(getpid());
     context.hasUnixUser = true;
     context.hasUnixProcess = true;
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    EXPECT_TRUE(startTime.ok());
+    if (startTime.ok()) context.processStartTimeTicks = startTime.value();
     return context;
 }
 }
