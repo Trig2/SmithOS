@@ -21,6 +21,7 @@ target_link_libraries(smithos_runtime PUBLIC
     smithos_core
     smithos_managers
     smithos_security
+    PkgConfig::SYSTEMD
 )
 
 add_executable(smithos-daemon
