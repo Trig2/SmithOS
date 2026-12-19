@@ -1041,7 +1041,7 @@ Result<void> FilesystemManager::registerMethods() {
                  context.userId, std::get<std::string>(args[0]), true, false);
              if (!allowed.ok())
                  return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             auto result = watchDirectory(allowed.value().string());
+             auto result = watchDirectoryForOwner(allowed.value().string(), context.sender);
              if (!result.ok())
                  return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>(
@@ -1059,7 +1059,7 @@ Result<void> FilesystemManager::registerMethods() {
                  context.userId, std::get<std::string>(args[0]), true, false);
              if (!allowed.ok())
                  return Result<std::vector<smithos::ipc::DBusValue>>(allowed.error());
-             auto result = unwatchDirectory(allowed.value().string());
+             auto result = unwatchDirectoryForOwner(allowed.value().string(), context.sender);
              if (!result.ok())
                  return Result<std::vector<smithos::ipc::DBusValue>>(result.error());
              return Result<std::vector<smithos::ipc::DBusValue>>(
@@ -1136,9 +1136,9 @@ FilesystemManager::~FilesystemManager() {
     if (watchThread_.joinable()) watchThread_.join();
     std::lock_guard<std::mutex> lock(watchMutex_);
     if (watchFd_ >= 0) {
-        for (const auto& [path, descriptor] : watchDescriptors_) {
+        for (const auto& [path, watch] : watchDescriptors_) {
             (void)path;
-            inotify_rm_watch(watchFd_, descriptor);
+            if (watch.descriptor >= 0) inotify_rm_watch(watchFd_, watch.descriptor);
         }
         close(watchFd_);
         watchFd_ = -1;
@@ -1147,6 +1147,16 @@ FilesystemManager::~FilesystemManager() {
 }
 
 Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath) {
+    return watchDirectoryForOwner(requestedPath, {});
+}
+
+Result<void> FilesystemManager::watchDirectoryForOwner(
+    const std::string& requestedPath, const std::string& owner) {
+    if (!owner.empty() && (owner.front() != ':' ||
+        !dbus_validate_bus_name(owner.c_str(), nullptr))) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+            "directory watch owner must be an authenticated unique D-Bus name"));
+    }
     if (requestedPath.empty() || requestedPath.size() > 4096) {
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
             "directory watch path is empty or too long"));
@@ -1220,7 +1230,7 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
     const int watchError = errno;
     close(directoryFd);
     if (descriptor < 0) return Result<void>(SmithError::fromErrno(watchError));
-    watchDescriptors_.emplace(path, descriptor);
+    watchDescriptors_.emplace(path, DirectoryWatch{descriptor, owner});
 
     if (!watchRunning_.exchange(true, std::memory_order_acq_rel)) {
         if (watchThread_.joinable()) watchThread_.join();
@@ -1261,9 +1271,11 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
                             std::string watchedPath;
                             {
                                 std::lock_guard<std::mutex> eventLock(watchMutex_);
-                                for (const auto& [candidate, wd] : watchDescriptors_) {
-                                    if (wd == event->wd) {
+                                std::string watchOwner;
+                                for (const auto& [candidate, watch] : watchDescriptors_) {
+                                    if (watch.descriptor == event->wd) {
                                         watchedPath = candidate;
+                                        watchOwner = watch.owner;
                                         break;
                                     }
                                 }
@@ -1274,16 +1286,21 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
                                     const std::size_t nameLength = strnlen(event->name, event->len);
                                     if (nameLength > 0) detail += "/" + std::string(event->name, nameLength);
                                 }
-                                SMITHOS_INFO("filesystem-manager",
-                                    "directory event mask=" + std::to_string(event->mask) +
-                                    " path=" + detail);
-                                auto emitted = dbus().emitSignal(
-                                    dbusInterface(), "DirectoryChanged", dbusPath(),
-                                    std::vector<smithos::ipc::DBusValue>{detail});
-                                if (!emitted.ok()) {
-                                    SMITHOS_WARN("filesystem-manager",
-                                        "could not publish DirectoryChanged signal: " +
-                                        emitted.error().message());
+                                SMITHOS_DEBUG("filesystem-manager",
+                                    "directory watch event received (mask=" +
+                                    std::to_string(event->mask) + ")");
+                                // Filesystem paths and activity are private to the
+                                // requester that registered this watch. Never emit
+                                // a broadcast signal on the shared system bus.
+                                if (!watchOwner.empty()) {
+                                    auto emitted = dbus().emitSignalTo(
+                                        watchOwner, dbusInterface(), "DirectoryChanged", dbusPath(),
+                                        std::vector<smithos::ipc::DBusValue>{detail});
+                                    if (!emitted.ok()) {
+                                        SMITHOS_WARN("filesystem-manager",
+                                            "could not publish directory event to its owner: " +
+                                            emitted.error().message());
+                                    }
                                 }
                             }
                             offset += sizeof(inotify_event) + event->len;
@@ -1304,6 +1321,11 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
 }
 
 Result<void> FilesystemManager::unwatchDirectory(const std::string& requestedPath) {
+    return unwatchDirectoryForOwner(requestedPath, {});
+}
+
+Result<void> FilesystemManager::unwatchDirectoryForOwner(
+    const std::string& requestedPath, const std::string& owner) {
     if (requestedPath.empty() || requestedPath.size() > 4096) {
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
             "directory unwatch path is empty or too long"));
@@ -1322,7 +1344,10 @@ Result<void> FilesystemManager::unwatchDirectory(const std::string& requestedPat
     if (found == watchDescriptors_.end())
         return Result<void>(SmithError(ErrorCategory::NotFound, ENOENT,
             "directory is not being watched"));
-    if (inotify_rm_watch(watchFd_, found->second) != 0 && errno != EINVAL)
+    if (found->second.owner != owner)
+        return Result<void>(SmithError(ErrorCategory::Permission, EACCES,
+            "directory watch belongs to a different requester"));
+    if (inotify_rm_watch(watchFd_, found->second.descriptor) != 0 && errno != EINVAL)
         return Result<void>(SmithError::fromErrno(errno));
     watchDescriptors_.erase(found);
     return Result<void>(SmithError::Ok());
