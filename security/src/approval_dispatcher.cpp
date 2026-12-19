@@ -385,7 +385,7 @@ ApprovalDispatcher::executeStoredWithOptionalResult(
                 observer = executionFailureObserver_;
             }
             if (observer) {
-                auto reconciled = observer(requestId, gated.error().message());
+                auto reconciled = observer(originalRequest.operation, requestId, gated.error().message());
                 if (!reconciled.ok()) {
                     return dispatcherError(ErrorCategory::Service,
                         "approved executor failed and execution failure reconciliation also failed: " +
