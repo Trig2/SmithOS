@@ -8,6 +8,14 @@
 using namespace smithos::security;
 
 namespace {
+class OtherUserDispatcherAuthenticator final : public ApprovalAuthenticator {
+public:
+    smithos::core::Result<std::string> authenticate(
+        const smithos::ipc::DBusCallContext&, const ApprovalSummary&, bool) override {
+        return std::string("human:uid:1001");
+    }
+};
+
 class DispatcherAuthenticator final : public ApprovalAuthenticator {
 public:
     smithos::core::Result<std::string> authenticate(
@@ -229,7 +237,7 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     ASSERT_TRUE(audit.initialize(":memory:").ok());
     ApprovalExecutionGate gate(manager, audit);
     ApprovalDispatcher dispatcher(manager, gate);
-    DispatcherAuthenticator authenticator;
+    OtherUserDispatcherAuthenticator authenticator;
     ApprovalBroker broker(manager, authenticator, audit);
 
     smithos::ipc::DBusCallContext captured;
