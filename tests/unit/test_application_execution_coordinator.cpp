@@ -334,3 +334,52 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsAmbiguousApprovalRequestIdLooku
     EXPECT_EQ(ambiguous.error().category(), smithos::core::ErrorCategory::Service);
 }
 
+
+TEST(ApplicationExecutionCoordinatorTest, MarksPendingExecutionFailedByApprovalId) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-denied");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto failed = coordinator.markFailedByApprovalRequestId("approval-123");
+    ASSERT_TRUE(failed.ok()) << failed.error().message();
+    EXPECT_EQ(failed.value().executionId, created.value().executionId);
+    EXPECT_EQ(failed.value().state, ApplicationExecutionState::Failed);
+    EXPECT_FALSE(coordinator.markFailedByApprovalRequestId("approval-123").ok());
+    EXPECT_FALSE(coordinator.markFailedByApprovalRequestId("missing").ok());
+    EXPECT_FALSE(coordinator.markFailedByApprovalRequestId("").ok());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, ApprovalFailureCannotFailRunningExecution) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-already-running");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    ASSERT_TRUE(coordinator.markRunning(
+        created.value().executionId, std::uint32_t{105},
+        ProcessIncarnation{getpid(),
+            smithos::ipc::getProcessStartTimeTicks(getpid(), getuid()).value()}).ok());
+
+    auto rejected = coordinator.markFailedByApprovalRequestId("approval-123");
+    EXPECT_FALSE(rejected.ok());
+    auto unchanged = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(unchanged.ok());
+    EXPECT_EQ(unchanged.value().state, ApplicationExecutionState::Running);
+}
+
