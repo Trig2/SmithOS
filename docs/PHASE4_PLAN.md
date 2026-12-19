@@ -85,6 +85,11 @@ Phase 4 is complete only when:
 - Unit, integration, and clean-install tests pass.
 - Documentation accurately describes implemented guarantees and remaining limitations.
 
-## Current status
+## Current implementation notes
 
-Phase 4 has started with architecture and contract definition. No runtime or sandbox guarantees are implied by this plan alone.
+- Runtime contracts, bounded registry, application catalog, execution-coordinator foundation, procfs incarnation monitoring, and pidfd-based termination controller have been added on the Phase 4 branch.
+- Isolation profile validation and an enforcement interface are defined. The current production placeholder deliberately returns `ENOTSUP`; it does not enforce cgroups, namespaces, seccomp, or private temporary storage. Callers must fail closed rather than launch under a requested profile.
+- The isolation interface is not yet wired into the approved launch path. Therefore SmithOS must not claim that application launches are sandboxed.
+- Production approval-to-broker completion wiring and full audit correlation remain outstanding; the coordinator currently uses an injected launcher abstraction.
+
+Phase 4 remains in progress. These foundations do not imply that the completion gates below have passed.
