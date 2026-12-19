@@ -10,6 +10,7 @@ lb config noauto \
   --binary-images iso-hybrid \
   --bootloader grub \
   --archive-areas "main contrib non-free-firmware" \
+  --security false \
   --debian-installer false \
   --apt-recommends false \
   --iso-application "SmithOS" \
