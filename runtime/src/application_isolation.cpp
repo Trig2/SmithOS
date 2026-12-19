@@ -15,6 +15,12 @@ smithos::core::Result<void> validateIsolationProfile(
     if (profile.profileId.empty() || profile.profileId.size() > 128)
         return isolationError(smithos::core::ErrorCategory::InvalidArgument,
             EINVAL, "isolation profile ID must contain 1..128 bytes");
+    if (profile.level != ApplicationIsolationLevel::None &&
+        profile.level != ApplicationIsolationLevel::ResourceConstrained &&
+        profile.level != ApplicationIsolationLevel::Restricted) {
+        return isolationError(smithos::core::ErrorCategory::InvalidArgument,
+            EINVAL, "isolation profile has an unsupported isolation level");
+    }
     for (unsigned char ch : profile.profileId) {
         if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
               (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-'))
