@@ -400,7 +400,10 @@ ApplicationExecutionCoordinator::markFailedByApprovalRequestId(
         return coordinatorError(ErrorCategory::NotFound,
             "no application execution is bound to the approval request ID");
     }
-    if (!canTransition(match->second.state, ApplicationExecutionState::Failed)) {
+    // Approval denial/expiry is authoritative only before execution has
+    // advanced beyond the approval-pending phase. Once the broker has begun
+    // or a process is running, a delayed approval event must not terminate it.
+    if (match->second.state != ApplicationExecutionState::LaunchPending) {
         return coordinatorError(ErrorCategory::InvalidArgument,
             "approval failure cannot change an execution that has already advanced");
     }
