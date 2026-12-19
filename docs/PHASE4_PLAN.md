@@ -93,5 +93,6 @@ Phase 4 is complete only when:
 - The isolation interface is not yet wired into the approved launch path. Therefore SmithOS must not claim that application launches are sandboxed.
 - The coordinator now retains the daemon-verified requester UID and validates each trusted launch receipt against the live PID owner and exact kernel start-time before publishing `Running`. Unit regressions cover valid receipts, stale process incarnations, and malformed receipt shapes; these tests are committed but have not yet been run locally.
 - Production approval-to-broker completion wiring and full audit correlation remain outstanding; the coordinator currently uses an injected launcher abstraction. The typed result executor exists, but the production backend composition does not yet provide an adapter or connect approval completion to the coordinator.
+- The coordinator can now resolve an execution by its opaque approval request ID. Lookup is bounded by the 10,000-record registry, rejects empty/oversized IDs, and fails closed if an ID is unexpectedly associated with multiple records. This is a correlation primitive for the pending approval-completion adapter; it does not itself execute approvals or apply launch receipts.
 
 Phase 4 remains in progress. These foundations do not imply that the completion gates below have passed.
