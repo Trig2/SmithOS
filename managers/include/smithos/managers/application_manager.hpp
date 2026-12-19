@@ -24,6 +24,8 @@ public:
     using ExecutionLaunchHandler = std::function<Result<std::uint64_t>(
         const std::string&, const std::string&,
         const smithos::ipc::DBusCallContext&)>;
+    using ExecutionTerminateHandler = std::function<Result<void>(
+        std::uint64_t, const smithos::ipc::DBusCallContext&)>;
 
     ApplicationManager();
     ~ApplicationManager() override;
@@ -41,6 +43,9 @@ public:
     void setExecutionLaunchHandler(ExecutionLaunchHandler handler) {
         executionLaunchHandler_ = std::move(handler);
     }
+    void setExecutionTerminateHandler(ExecutionTerminateHandler handler) {
+        executionTerminateHandler_ = std::move(handler);
+    }
 
     Result<std::vector<ApplicationInfo>> listApplications();
     Result<ApplicationInfo> getApplicationInfo(const std::string& id);
@@ -54,6 +59,7 @@ private:
     class ApplicationCapabilityImpl;
     std::unique_ptr<ApplicationCapabilityImpl> impl_;
     ExecutionLaunchHandler executionLaunchHandler_;
+    ExecutionTerminateHandler executionTerminateHandler_;
 };
 
 }
