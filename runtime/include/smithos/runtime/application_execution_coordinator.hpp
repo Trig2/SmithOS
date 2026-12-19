@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cstdint>
-#include <deque>
-#include <unordered_set>
+#include <list>
+#include <unordered_map>
 #include <map>
 #include <mutex>
 #include <string>
@@ -94,8 +94,9 @@ private:
     std::map<std::uint64_t, ApplicationExecutionHandle> executions_;
     // Bounded tombstones close the narrow race where a decision/expiry event
     // arrives before the launcher returns the approval ID to requestLaunch().
-    std::deque<std::string> earlyApprovalFailuresOrder_;
-    std::unordered_set<std::string> earlyApprovalFailures_;
+    std::list<std::string> earlyApprovalFailuresOrder_;
+    std::unordered_map<std::string, std::list<std::string>::iterator>
+        earlyApprovalFailures_;
     std::uint64_t nextExecutionId_ = 1;
 };
 
