@@ -74,6 +74,15 @@ public:
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal);
 
+    // Atomically selects the stored executor type and consumes the approved
+    // operation. An empty optional denotes a void executor; a value carries
+    // the typed receipt. This avoids inspect-then-execute races.
+    smithos::core::Result<std::optional<std::vector<smithos::ipc::DBusValue>>>
+    executeStoredWithOptionalResult(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
+        const std::string& auditUserId);
+
     smithos::core::Result<std::vector<smithos::ipc::DBusValue>> executeStoredWithResult(
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal,
