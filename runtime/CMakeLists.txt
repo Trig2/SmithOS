@@ -3,6 +3,7 @@ add_library(smithos_runtime STATIC
     src/application_catalog.cpp
     src/application_execution_coordinator.cpp
     src/security_runtime_application_launcher.cpp
+    src/application_execution_runtime_service.cpp
     src/application_execution_approval_observer.cpp
     src/application_lifecycle_monitor.cpp
     src/application_termination_controller.cpp
