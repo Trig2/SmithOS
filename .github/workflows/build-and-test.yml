@@ -27,7 +27,9 @@ jobs:
             nlohmann-json3-dev libpolkit-gobject-1-dev libsystemd-dev
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+        run: |
+          rm -rf build
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 
       - name: Build
         run: cmake --build build --parallel
