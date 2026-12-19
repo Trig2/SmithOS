@@ -1,0 +1,124 @@
+#include <gtest/gtest.h>
+
+#include "smithos/runtime/application_execution_coordinator.hpp"
+
+using namespace smithos::runtime;
+
+namespace {
+class FakeApprovedLauncher final : public IApprovedApplicationLauncher {
+public:
+    smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
+        const ApplicationLaunchRequest&,
+        const smithos::ipc::DBusCallContext&) override {
+        ++calls;
+        if (fail) return smithos::core::SmithError(
+            smithos::core::ErrorCategory::Permission, 0, "approval request denied");
+        return ApprovedLaunchSubmission{"approval-123"};
+    }
+    bool fail = false;
+    int calls = 0;
+};
+
+ApplicationRegistry makeRegistry() {
+    ApplicationRegistry registry;
+    auto id = ApplicationId::parse("org.example.Editor");
+    EXPECT_TRUE(id.ok());
+    ApplicationMetadata metadata{id.value(), "Editor", "/usr/share/applications/editor.desktop", true, 0};
+    EXPECT_TRUE(registry.replaceSnapshot({metadata}).ok());
+    return registry;
+}
+
+smithos::ipc::DBusCallContext verifiedCaller() {
+    smithos::ipc::DBusCallContext context;
+    context.sender = ":1.42";
+    context.userId = 1000;
+    context.processId = 4242;
+    context.hasUnixUser = true;
+    context.hasUnixProcess = true;
+    return context;
+}
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RequestsApprovalAndTracksPendingExecution) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("launch-1");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    auto registry = makeRegistry();
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto result = coordinator.requestLaunch({id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    EXPECT_EQ(result.value().state, ApplicationExecutionState::LaunchPending);
+    EXPECT_EQ(result.value().approvalRequestId, "approval-123");
+    EXPECT_EQ(result.value().executionId, 1u);
+    EXPECT_EQ(launcher.calls, 1);
+    EXPECT_EQ(coordinator.snapshot().size(), 1u);
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsUnverifiedCallerAndNonLaunchableApps) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("launch-2");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    auto registry = makeRegistry();
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto caller = verifiedCaller();
+    caller.hasUnixProcess = false;
+    EXPECT_FALSE(coordinator.requestLaunch({id.value(), correlation.value()}, caller).ok());
+    EXPECT_EQ(launcher.calls, 0);
+
+    ApplicationRegistry disabledRegistry;
+    auto disabled = ApplicationMetadata{id.value(), "Editor",
+        "/usr/share/applications/editor.desktop", false, 0};
+    ASSERT_TRUE(disabledRegistry.replaceSnapshot({disabled}).ok());
+    ApplicationExecutionCoordinator disabledCoordinator(disabledRegistry, launcher);
+    EXPECT_FALSE(disabledCoordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller()).ok());
+    EXPECT_EQ(launcher.calls, 0);
+}
+
+TEST(ApplicationExecutionCoordinatorTest, FailedApprovalLeavesTerminalFailure) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("launch-3");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    auto registry = makeRegistry();
+    FakeApprovedLauncher launcher;
+    launcher.fail = true;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto result = coordinator.requestLaunch({id.value(), correlation.value()}, verifiedCaller());
+    EXPECT_FALSE(result.ok());
+    auto tracked = coordinator.find(1);
+    ASSERT_TRUE(tracked.ok());
+    EXPECT_EQ(tracked.value().state, ApplicationExecutionState::Failed);
+    EXPECT_FALSE(coordinator.markStarting(1, 7).ok());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, EnforcesBrokerAndProcessIdentityTransitions) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("launch-4");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    auto registry = makeRegistry();
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+    auto created = coordinator.requestLaunch({id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    EXPECT_FALSE(coordinator.markStarting(created.value().executionId, 0).ok());
+    ASSERT_TRUE(coordinator.markStarting(created.value().executionId, 77).ok());
+    EXPECT_FALSE(coordinator.markRunning(created.value().executionId, {4242, 0}).ok());
+    auto running = coordinator.markRunning(created.value().executionId, {4242, 987654});
+    ASSERT_TRUE(running.ok());
+    EXPECT_EQ(running.value().state, ApplicationExecutionState::Running);
+    EXPECT_TRUE(running.value().process.valid());
+
+    ASSERT_TRUE(coordinator.markStopPending(created.value().executionId).ok());
+    ASSERT_TRUE(coordinator.markExited(created.value().executionId).ok());
+    EXPECT_FALSE(coordinator.markRunning(created.value().executionId, {4242, 987654}).ok());
+}
