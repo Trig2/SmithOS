@@ -71,6 +71,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
         sigaddset(&brokerSignalMask, SIGINT);
         sigaddset(&brokerSignalMask, SIGTERM);
         signalMaskSetupResult = pthread_sigmask(SIG_BLOCK, &brokerSignalMask, nullptr);
+        umask(0077);
         serverResult = handleLaunchConnection(sockets[1], getuid());
         close(sockets[1]);
     });
@@ -95,6 +96,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     bool foundUid = false;
     bool foundGid = false;
     bool foundSignalMask = false;
+    bool foundUmask = false;
     while (std::getline(statusFile, line)) {
         if (line.rfind("Uid:", 0) == 0) {
             std::istringstream values(line.substr(4));
@@ -117,11 +119,19 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
             EXPECT_EQ(blockedSignals, 0u)
                 << "desktop applications must not inherit broker-blocked signals";
             foundSignalMask = true;
+        } else if (line.rfind("Umask:", 0) == 0) {
+            std::istringstream values(line.substr(6));
+            unsigned int childUmask = 0;
+            ASSERT_TRUE(static_cast<bool>(values >> std::oct >> childUmask));
+            EXPECT_EQ(childUmask, 0077u)
+                << "desktop applications must inherit the broker's restrictive umask";
+            foundUmask = true;
         }
     }
     EXPECT_TRUE(foundUid);
     EXPECT_TRUE(foundGid);
     EXPECT_TRUE(foundSignalMask);
+    EXPECT_TRUE(foundUmask);
 
     int status = 0;
     EXPECT_EQ(waitpid(response.value().processId, &status, 0), response.value().processId);
