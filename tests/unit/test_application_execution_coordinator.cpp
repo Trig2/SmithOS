@@ -217,9 +217,9 @@ TEST(ApplicationExecutionCoordinatorTest, AppliesReceiptOnlyForVerifiedLiveProce
     EXPECT_EQ(applied.value().process.startTimeTicks, startTime.value());
 }
 
-TEST(ApplicationExecutionCoordinatorTest, RejectsReceiptForDifferentProcessOwner) {
+TEST(ApplicationExecutionCoordinatorTest, RejectsStaleProcessIncarnationInReceipt) {
     auto id = ApplicationId::parse("org.example.Editor");
-    auto correlation = LaunchCorrelationId::parse("receipt-owner");
+    auto correlation = LaunchCorrelationId::parse("receipt-stale");
     ASSERT_TRUE(id.ok());
     ASSERT_TRUE(correlation.ok());
     ApplicationRegistry registry;
@@ -233,22 +233,31 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsReceiptForDifferentProcessOwner
     auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
     ASSERT_TRUE(startTime.ok());
 
-    const auto differentUid = static_cast<std::uint32_t>(
-        getuid() == 0 ? 1 : 0);
-    // The target is the current test process, whose owner is not differentUid.
-    auto caller = verifiedCaller();
-    caller.userId = differentUid;
-    // A forged context is rejected before a record can be created; instead,
-    // use the existing record and a PID owned by the actual requester to
-    // prove that a mismatched recorded UID cannot accept the receipt.
-    (void)caller;
-    const std::vector<smithos::ipc::DBusValue> receipt{
-        std::uint32_t{92}, static_cast<std::int32_t>(getpid()),
-        static_cast<std::uint64_t>(startTime.value())};
-    // The recorded UID is the real test UID, so this receipt is valid. A
-    // mismatched-owner case is exercised with a non-existent UID.
-    const auto impossibleUid = static_cast<std::uint32_t>(getuid() + 100000);
-    (void)impossibleUid;
-    auto applied = coordinator.applyLaunchReceipt(created.value().executionId, receipt);
-    ASSERT_TRUE(applied.ok()) << applied.error().message();
+    const std::vector<smithos::ipc::DBusValue> staleReceipt{
+        std::uint32_t{93}, static_cast<std::int32_t>(getpid()),
+        static_cast<std::uint64_t>(startTime.value() + 1)};
+    EXPECT_FALSE(coordinator.applyLaunchReceipt(
+        created.value().executionId, staleReceipt).ok());
+    auto unchanged = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(unchanged.ok());
+    EXPECT_EQ(unchanged.value().state, ApplicationExecutionState::LaunchPending);
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsMalformedLaunchReceipt) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("receipt-malformed");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    const std::vector<smithos::ipc::DBusValue> malformed{
+        std::uint32_t{94}, static_cast<std::int32_t>(getpid())};
+    EXPECT_FALSE(coordinator.applyLaunchReceipt(
+        created.value().executionId, malformed).ok());
 }
