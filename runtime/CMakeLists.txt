@@ -1,5 +1,6 @@
 add_library(smithos_runtime STATIC
     src/backend_composition.cpp
+    src/application_catalog.cpp
 )
 
 target_include_directories(smithos_runtime PUBLIC
