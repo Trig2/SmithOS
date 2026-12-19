@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,9 @@ class ApprovalDispatcher {
 public:
     using Executor = std::function<smithos::core::Result<void>(
         const std::vector<smithos::ipc::DBusValue>&)>;
+    using ContextExecutor = std::function<smithos::core::Result<void>(
+        const smithos::ipc::DBusCallContext&,
+        const std::vector<smithos::ipc::DBusValue>&)>;
 
     ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate);
     ApprovalDispatcher(const ApprovalDispatcher&) = delete;
@@ -30,6 +34,14 @@ public:
 
     smithos::core::Result<void> registerOperation(
         const std::string& operation, Executor executor);
+    smithos::core::Result<void> registerContextOperation(
+        const std::string& operation, ContextExecutor executor);
+
+    smithos::core::Result<std::string> request(
+        const smithos::ipc::DBusCallContext& verifiedRequester,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& arguments,
+        std::chrono::seconds lifetime = std::chrono::seconds{60});
 
     smithos::core::Result<std::string> request(
         const std::string& trustedRequesterPrincipal,
@@ -55,6 +67,7 @@ private:
     struct PendingExecution {
         ApprovalRequest request;
         std::vector<smithos::ipc::DBusValue> arguments;
+        std::optional<smithos::ipc::DBusCallContext> requesterContext;
         std::chrono::system_clock::time_point expiresAt;
     };
 
@@ -64,6 +77,7 @@ private:
     ApprovalExecutionGate& gate_;
     std::mutex mutex_;
     std::unordered_map<std::string, Executor> executors_;
+    std::unordered_map<std::string, ContextExecutor> contextExecutors_;
     std::unordered_map<std::string, PendingExecution> requests_;
 };
 
