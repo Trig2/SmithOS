@@ -1,0 +1,161 @@
+#include "smithos/runtime/application_execution_coordinator.hpp"
+
+#include <limits>
+#include <utility>
+
+namespace smithos::runtime {
+namespace {
+smithos::core::SmithError coordinatorError(
+    smithos::core::ErrorCategory category, const std::string& message) {
+    return smithos::core::SmithError(category, 0, message);
+}
+}
+
+ApplicationExecutionCoordinator::ApplicationExecutionCoordinator(
+    ApplicationRegistry& registry, IApprovedApplicationLauncher& launcher)
+    : registry_(registry), launcher_(launcher) {}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::requestLaunch(
+    const ApplicationLaunchRequest& request,
+    const smithos::ipc::DBusCallContext& requester) {
+    using smithos::core::ErrorCategory;
+    if (requester.sender.empty() || !requester.hasUnixUser ||
+        !requester.hasUnixProcess || requester.userId == 0 ||
+        requester.processId <= 1) {
+        return coordinatorError(ErrorCategory::Permission,
+            "launch requires a daemon-verified D-Bus sender, UID, and PID");
+    }
+    auto principal = requester.verifiedPrincipal();
+    if (!principal.ok()) return principal.error();
+
+    auto metadata = registry_.find(request.applicationId);
+    if (!metadata.ok()) return metadata.error();
+    if (!metadata.value().launchable) {
+        return coordinatorError(ErrorCategory::Permission,
+            "application is discoverable but not launchable");
+    }
+
+    ApplicationExecutionHandle handle;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (executions_.size() >= kMaximumTrackedExecutions) {
+            return coordinatorError(ErrorCategory::Service,
+                "application execution tracking capacity is full");
+        }
+        if (nextExecutionId_ == 0 ||
+            nextExecutionId_ == std::numeric_limits<std::uint64_t>::max()) {
+            return coordinatorError(ErrorCategory::Service,
+                "application execution ID space is exhausted");
+        }
+        handle.executionId = nextExecutionId_++;
+        handle.applicationId = request.applicationId;
+        handle.correlationId = request.correlationId;
+        handle.state = ApplicationExecutionState::LaunchPending;
+        executions_.emplace(handle.executionId, handle);
+    }
+
+    // Never hold the coordinator lock across security/IPC operations.
+    auto submitted = launcher_.requestLaunch(request, requester);
+    if (!submitted.ok()) {
+        auto failed = markFailed(handle.executionId);
+        if (!failed.ok()) return failed.error();
+        return submitted.error();
+    }
+    if (submitted.value().approvalRequestId.empty() ||
+        submitted.value().approvalRequestId.size() > kMaximumApprovalIdBytes) {
+        auto failed = markFailed(handle.executionId);
+        if (!failed.ok()) return failed.error();
+        return coordinatorError(ErrorCategory::Service,
+            "trusted launcher returned an invalid approval request ID");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto found = executions_.find(handle.executionId);
+        if (found == executions_.end() ||
+            found->second.state != ApplicationExecutionState::LaunchPending) {
+            return coordinatorError(ErrorCategory::Service,
+                "execution state changed before approval request could be recorded");
+        }
+        found->second.approvalRequestId = submitted.value().approvalRequestId;
+        handle = found->second;
+    }
+    return handle;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::transition(
+    std::uint64_t id, ApplicationExecutionState next) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) {
+        return coordinatorError(smithos::core::ErrorCategory::NotFound,
+            "application execution was not found");
+    }
+    if (!canTransition(found->second.state, next)) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "invalid application execution state transition");
+    }
+    found->second.state = next;
+    return found->second;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markStarting(std::uint64_t id, std::uint32_t brokerId) {
+    if (brokerId == 0) return coordinatorError(
+        smithos::core::ErrorCategory::InvalidArgument,
+        "broker request ID must be nonzero");
+    auto changed = transition(id, ApplicationExecutionState::Starting);
+    if (!changed.ok()) return changed.error();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& handle = executions_.at(id);
+    handle.brokerRequestId = brokerId;
+    return handle;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markRunning(std::uint64_t id, ProcessIncarnation process) {
+    if (!process.valid()) return coordinatorError(
+        smithos::core::ErrorCategory::InvalidArgument,
+        "running execution requires a valid PID and kernel start-time incarnation");
+    auto changed = transition(id, ApplicationExecutionState::Running);
+    if (!changed.ok()) return changed.error();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& handle = executions_.at(id);
+    handle.process = process;
+    return handle;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markFailed(std::uint64_t id) {
+    return transition(id, ApplicationExecutionState::Failed);
+}
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markStopPending(std::uint64_t id) {
+    return transition(id, ApplicationExecutionState::StopPending);
+}
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markExited(std::uint64_t id) {
+    return transition(id, ApplicationExecutionState::Exited);
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::find(std::uint64_t id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        smithos::core::ErrorCategory::NotFound,
+        "application execution was not found");
+    return found->second;
+}
+
+std::vector<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<ApplicationExecutionHandle> result;
+    result.reserve(executions_.size());
+    for (const auto& [id, handle] : executions_) result.push_back(handle);
+    return result;
+}
+} // namespace smithos::runtime
