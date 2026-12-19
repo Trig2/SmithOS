@@ -66,6 +66,13 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     std::chrono::seconds lifetime) {
     auto principal = verifiedRequester.verifiedPrincipal();
     if (!principal.ok()) return principal.error();
+
+    // Capture the kernel process incarnation before creating the approval.
+    // If it cannot be inspected, do not leave an orphaned approval record.
+    auto processStart = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(verifiedRequester.processId));
+    if (!processStart.ok()) return processStart.error();
+
     auto requestId = request(principal.value(), operation, arguments, lifetime);
     if (!requestId.ok()) return requestId.error();
     std::lock_guard<std::mutex> lock(mutex_);
@@ -75,12 +82,6 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
             "approval request disappeared before requester context could be bound");
     }
     auto capturedContext = verifiedRequester;
-    auto processStart = smithos::ipc::getProcessStartTimeTicks(
-        static_cast<pid_t>(verifiedRequester.processId));
-    if (!processStart.ok()) {
-        requests_.erase(pending);
-        return processStart.error();
-    }
     capturedContext.processStartTimeTicks = processStart.value();
     pending->second.requesterContext = std::move(capturedContext);
     return requestId.value();
