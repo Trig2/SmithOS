@@ -32,5 +32,6 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      # Includes unit tests and environment-aware logind integration smoke tests.
       - name: Run tests
         run: ctest --test-dir build --output-on-failure
