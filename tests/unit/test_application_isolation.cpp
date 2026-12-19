@@ -88,3 +88,44 @@ TEST(ApplicationIsolationTest, RejectsRootAndMissingSession) {
     EXPECT_FALSE(enforcer.enforceForLaunch(profile, 0, "session-1").ok());
     EXPECT_FALSE(enforcer.enforceForLaunch(profile, 1000, "").ok());
 }
+
+TEST(ApplicationIsolationTest, RejectsInvalidProfileIdentifiers) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "";
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+
+    profile.profileId = std::string(129, 'a');
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+
+    profile.profileId = "desktop/unsafe";
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+
+    profile.profileId = "desktop.default_v2";
+    EXPECT_TRUE(validateIsolationProfile(profile).ok());
+}
+
+TEST(ApplicationIsolationTest, UnisolatedProfileCannotDeclareResourceLimits) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.unisolated";
+    profile.level = ApplicationIsolationLevel::None;
+    EXPECT_TRUE(validateIsolationProfile(profile).ok());
+
+    profile.limits.tasksMax = 1;
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+}
+
+TEST(ApplicationIsolationTest, RestrictedProfileRequiresPrivateTmp) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.restricted";
+    profile.level = ApplicationIsolationLevel::Restricted;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.cpuPeriodMicros = 100000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+    profile.requireNoNewPrivileges = true;
+    EXPECT_FALSE(validateIsolationProfile(profile).ok());
+
+    profile.requirePrivateTmp = true;
+    EXPECT_TRUE(validateIsolationProfile(profile).ok());
+}
