@@ -55,7 +55,8 @@ static std::string permissionToolFor(const std::string& service, const std::stri
             if (starts("List")) return "application.list";
             if (starts("Get")) return "application.info";
             if (method == "LaunchApplication" || method == "RequestApplicationLaunch") return "application.launch";
-            if (method == "TerminateApplication") return "application.terminate";
+            if (method == "RequestApplicationTermination") return "application.terminate";
+            if (method == "TerminateApplication") return "application.terminate.legacy";
             if (method == "InstallPackage") return "application.install";
             if (method == "RemovePackage") return "application.remove";
         } else if (domain == "service") {
