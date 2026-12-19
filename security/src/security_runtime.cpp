@@ -307,5 +307,3 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
 }
 
 } // namespace smithos::security
-
-} // namespace smithos::security
