@@ -158,6 +158,7 @@ public:
         if (desktopFd < 0) return info;
         struct stat metadata{};
         if (fstat(desktopFd, &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+            metadata.st_uid != 0 || (metadata.st_mode & 0022) != 0 ||
             metadata.st_size < 0 ||
             static_cast<uint64_t>(metadata.st_size) > maximumDesktopFileSize) {
             close(desktopFd);
