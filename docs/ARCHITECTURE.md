@@ -179,6 +179,7 @@ smithos/
 
 Phase 3 implementation now includes:
 - Filesystem, Application, Process, Service, Hardware Monitor, Network, and Power Manager services
+- Bounded inotify directory watches using pinned no-follow directory descriptors; D-Bus change notifications are unicast to the authenticated requesting client and never broadcast private paths
 - D-Bus caller identity verification, authorization middleware, explicit approval dispatch, and audit integration
 - Session-scoped desktop launch broker with versioned IPC, logind session routing, peer credential/executable verification, approval-bound application launch, and XDG autostart supervision
 - Bounded broker recovery, stale endpoint cleanup, child signal/descriptor hygiene, deterministic launch working directory, and exited-child reaping
