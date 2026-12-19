@@ -36,7 +36,9 @@ ApplicationExecutionCoordinator::requestLaunch(
             "application is discoverable but not launchable");
     }
 
-    ApplicationExecutionHandle handle;
+    ApplicationExecutionHandle handle{
+        0, request.applicationId, request.correlationId,
+        ApplicationExecutionState::LaunchPending, {}, 0, {}};
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (executions_.size() >= kMaximumTrackedExecutions) {
