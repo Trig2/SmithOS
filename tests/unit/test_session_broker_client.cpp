@@ -5,6 +5,8 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <thread>
 
 #include "smithos/ipc/session_broker_client.hpp"
 
@@ -34,4 +36,70 @@ TEST(SessionBrokerClientTest, RefusesMissingOrUnsafeSessionEndpoint) {
     EXPECT_FALSE(connectToVerifiedSessionBroker(session, geteuid()).ok());
     std::error_code error;
     std::filesystem::remove_all(runtime, error);
+}
+
+
+TEST(SessionBrokerClientTest, ExchangesTypedLaunchRequestAndReturnsPid) {
+    int sockets[2]{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    std::thread broker([&] {
+        auto packet = receivePacket(sockets[1]);
+        ASSERT_TRUE(packet.ok());
+        auto request = decodeLaunchRequest(packet.value());
+        ASSERT_TRUE(request.ok());
+        EXPECT_EQ(request.value().requestId, 71u);
+        EXPECT_EQ(request.value().executable, "/usr/bin/true");
+        EXPECT_EQ(request.value().arguments, (std::vector<std::string>{"--help"}));
+        auto response = encodeLaunchResponse(LaunchResponse{71, 0, 4242});
+        ASSERT_TRUE(response.ok());
+        EXPECT_TRUE(sendPacket(sockets[1], response.value()).ok());
+    });
+
+    auto result = requestLaunch(sockets[0],
+        LaunchRequest{71, "/usr/bin/true", {"--help"}});
+    EXPECT_TRUE(result.ok());
+    if (result.ok()) EXPECT_EQ(result.value(), 4242);
+    close(sockets[0]);
+    close(sockets[1]);
+    broker.join();
+}
+
+TEST(SessionBrokerClientTest, RejectsMismatchedResponseRequestId) {
+    int sockets[2]{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    std::thread broker([&] {
+        auto packet = receivePacket(sockets[1]);
+        ASSERT_TRUE(packet.ok());
+        auto response = encodeLaunchResponse(LaunchResponse{99, 0, 4242});
+        ASSERT_TRUE(response.ok());
+        EXPECT_TRUE(sendPacket(sockets[1], response.value()).ok());
+    });
+
+    auto result = requestLaunch(sockets[0],
+        LaunchRequest{72, "/usr/bin/true", {}});
+    EXPECT_FALSE(result.ok());
+    if (!result.ok()) EXPECT_EQ(result.error().code(), EPROTO);
+    close(sockets[0]);
+    close(sockets[1]);
+    broker.join();
+}
+
+TEST(SessionBrokerClientTest, ReportsBrokerExecError) {
+    int sockets[2]{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    std::thread broker([&] {
+        auto packet = receivePacket(sockets[1]);
+        ASSERT_TRUE(packet.ok());
+        auto response = encodeLaunchResponse(LaunchResponse{73, ENOENT, -1});
+        ASSERT_TRUE(response.ok());
+        EXPECT_TRUE(sendPacket(sockets[1], response.value()).ok());
+    });
+
+    auto result = requestLaunch(sockets[0],
+        LaunchRequest{73, "/does/not/exist", {}});
+    EXPECT_FALSE(result.ok());
+    if (!result.ok()) EXPECT_EQ(result.error().code(), ENOENT);
+    close(sockets[0]);
+    close(sockets[1]);
+    broker.join();
 }
