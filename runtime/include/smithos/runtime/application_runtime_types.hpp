@@ -131,6 +131,9 @@ struct ApplicationExecutionHandle {
     ProcessIncarnation process;
     std::uint32_t brokerRequestId = 0;
     std::string approvalRequestId;
+    // UID of the daemon-verified requester; used to validate broker receipts
+    // against the actual process owner before publishing Running state.
+    std::uint32_t requesterUserId = 0;
 };
 
 // State changes are explicit. In particular, terminal states cannot be
