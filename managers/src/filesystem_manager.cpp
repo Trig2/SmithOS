@@ -16,6 +16,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <cstring>
+#include <cstdio>
 #include <fcntl.h>
 #include <cerrno>
 #include <linux/fs.h>
@@ -1172,10 +1173,14 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
     if (directoryFd < 0) return Result<void>(SmithError::fromErrno(openError));
 
     struct stat directoryStatus{};
-    if (fstat(directoryFd, &directoryStatus) != 0 || !S_ISDIR(directoryStatus.st_mode)) {
-        const int error = errno ? errno : ENOTDIR;
+    if (fstat(directoryFd, &directoryStatus) != 0) {
+        const int error = errno;
         close(directoryFd);
         return Result<void>(SmithError::fromErrno(error));
+    }
+    if (!S_ISDIR(directoryStatus.st_mode)) {
+        close(directoryFd);
+        return Result<void>(SmithError::fromErrno(ENOTDIR));
     }
     char descriptorPath[64]{};
     std::snprintf(descriptorPath, sizeof(descriptorPath), "/proc/self/fd/%d", directoryFd);
