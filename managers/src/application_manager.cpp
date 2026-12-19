@@ -328,7 +328,9 @@ public:
     }
 
     Result<int> launchApplicationInSession(
-        const std::string& id, const smithos::ipc::VerifiedUserSession& session) {
+        const std::string& id,
+        const smithos::ipc::VerifiedUserSession& session,
+        const smithos::ipc::DBusCallContext& requester) {
         auto appResult = getApplicationInfo(id);
         if (!appResult.ok()) return Result<int>(appResult.error());
 
@@ -363,6 +365,22 @@ public:
         if (parts.empty() || parts.front().empty() || parts.front().front() != '/')
             return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "desktop Exec must begin with an absolute executable path"));
+
+        // Desktop-entry parsing can take time. Recheck the original PID
+        // incarnation and its logind session immediately before opening the
+        // broker connection, so a reused PID cannot redirect an approval.
+        auto finalStart = smithos::ipc::getProcessStartTimeTicks(
+            static_cast<pid_t>(requester.processId),
+            static_cast<uid_t>(requester.userId));
+        if (!finalStart.ok() || finalStart.value() != requester.processStartTimeTicks)
+            return Result<int>(SmithError(ErrorCategory::Permission, 0,
+                "original requester process changed before broker launch"));
+        auto finalSession = smithos::ipc::resolveGraphicalSession(
+            static_cast<pid_t>(requester.processId),
+            static_cast<uid_t>(requester.userId));
+        if (!finalSession.ok() || finalSession.value().sessionId != session.sessionId)
+            return Result<int>(SmithError(ErrorCategory::Permission, 0,
+                "original requester graphical session changed before broker launch"));
 
         std::vector<std::string> arguments(parts.begin() + 1, parts.end());
         return smithos::ipc::session_broker::launchInVerifiedSession(
@@ -564,7 +582,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
             }
             auto launched = executeApprovedMutation("application.launch", [&]() -> Result<void> {
                 auto process = impl_->launchApplicationInSession(
-                    std::get<std::string>(args[0]), session.value());
+                    std::get<std::string>(args[0]), session.value(), requester);
                 if (!process.ok()) return Result<void>(process.error());
                 return Result<void>(SmithError::Ok());
             });
