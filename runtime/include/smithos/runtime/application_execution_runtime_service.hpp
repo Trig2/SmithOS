@@ -1,6 +1,9 @@
 #pragma once
 
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 #include "smithos/core/service.hpp"
 #include "smithos/managers/application_manager.hpp"
@@ -49,6 +52,10 @@ private:
     smithos::core::Result<void> observerConfiguration_;
     bool initialized_ = false;
     bool running_ = false;
+    std::mutex lifecycleMutex_;
+    std::condition_variable lifecycleCondition_;
+    bool lifecycleStopRequested_ = true;
+    std::thread lifecycleThread_;
 };
 
 } // namespace smithos::runtime
