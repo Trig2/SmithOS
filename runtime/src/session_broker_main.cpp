@@ -24,10 +24,12 @@ namespace {
 void requestShutdown(int descriptor) {
     const unsigned char byte = 1;
     // The pipe is nonblocking. EAGAIN means shutdown is already pending.
-    const ssize_t written = write(descriptor, &byte, sizeof(byte));
-    if (written < 0 && errno != EAGAIN && errno != EINTR) {
-        // The accept loop will also observe descriptor errors and terminate.
-    }
+    ssize_t written;
+    do {
+        written = write(descriptor, &byte, sizeof(byte));
+    } while (written < 0 && errno == EINTR);
+    // EAGAIN means shutdown is already pending; other errors are observed by
+    // the accept loop as a closed or invalid shutdown descriptor.
 }
 
 bool stillInVerifiedSession(const std::string& expectedSession) {
@@ -41,18 +43,19 @@ bool stillInVerifiedSession(const std::string& expectedSession) {
     std::free(rawSession);
     if (currentSession != expectedSession) return false;
 
-    const int active = sd_session_is_active(expectedSession.c_str());
-    if (active <= 0) return false;
-
     char* rawState = nullptr;
     const int stateResult = sd_session_get_state(expectedSession.c_str(), &rawState);
     if (stateResult < 0 || rawState == nullptr) {
         std::free(rawState);
         return false;
     }
-    const bool sessionActive = std::strcmp(rawState, "active") == 0;
+    // Keep the broker alive while the user switches to another local session.
+    // The backend independently requires the requester session to be active
+    // before routing a launch. "closing" (or any unknown state) means logout.
+    const bool sessionExists = std::strcmp(rawState, "active") == 0 ||
+                               std::strcmp(rawState, "online") == 0;
     std::free(rawState);
-    return sessionActive;
+    return sessionExists;
 }
 } // namespace
 
@@ -114,8 +117,9 @@ int main() {
 
     // A session-scoped autostart process must not outlive the logind session
     // that authorized its socket. Check both PID-to-session attribution and
-    // the live active/state flags; on logout or session replacement, stop the
-    // accept loop so its listener is removed by the normal inode-safe cleanup.
+    // the live logind state; retain the broker while this session is merely
+    // inactive (e.g. fast-user-switching), but stop on logout or attribution
+    // change so its listener is removed by inode-safe cleanup.
     std::atomic<bool> monitorStop{false};
     std::thread monitor([&] {
         while (!monitorStop.load(std::memory_order_relaxed)) {
@@ -136,7 +140,7 @@ int main() {
                 return;
             }
             if (!stillInVerifiedSession(sessionId)) {
-                SMITHOS_INFO("session-broker", "verified logind session ended or became inactive; stopping broker");
+                SMITHOS_INFO("session-broker", "verified logind session ended or changed attribution; stopping broker");
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
