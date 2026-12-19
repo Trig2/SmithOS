@@ -28,6 +28,7 @@ add_executable(smithos_tests
     unit/test_application_catalog.cpp
     unit/test_application_execution_coordinator.cpp
     unit/test_application_lifecycle_monitor.cpp
+    unit/test_application_termination_controller.cpp
     unit/test_process_manager.cpp
     unit/test_service_manager.cpp
     unit/test_hardware_monitor.cpp
