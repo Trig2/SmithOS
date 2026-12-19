@@ -282,12 +282,16 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
             "approved execution requires a complete daemon-verified requester identity"));
     }
     const std::string userId = std::to_string(caller.userId);
-    // Prefer the typed trusted-result path. Non-result operations retain
-    // their existing void dispatch behavior. The receipt is consumed only by
-    // this backend callback and is never placed in the D-Bus response.
-    auto withResult = approvalDispatcher_.executeStoredWithResult(
-        requestId, requesterPrincipal.value(), userId);
-    if (withResult.ok()) {
+    auto hasResult = approvalDispatcher_.storedExecutionHasResult(
+        requestId, requesterPrincipal.value());
+    if (!hasResult.ok()) return Result<void>(hasResult.error());
+
+    // Select the registered executor type explicitly before consuming the
+    // one-shot approval. Do not infer dispatch type from error-message text.
+    if (hasResult.value()) {
+        auto withResult = approvalDispatcher_.executeStoredWithResult(
+            requestId, requesterPrincipal.value(), userId);
+        if (!withResult.ok()) return Result<void>(withResult.error());
         if (approvedExecutionResultObserver_) {
             auto observed = approvedExecutionResultObserver_(requestId, withResult.value());
             if (!observed.ok()) {
@@ -298,13 +302,10 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
         }
         return {};
     }
-    if (withResult.error().category() != ErrorCategory::InvalidArgument ||
-        withResult.error().message() !=
-            "approved operation does not provide a typed execution result") {
-        return Result<void>(withResult.error());
-    }
     return approvalDispatcher_.executeStored(
         requestId, requesterPrincipal.value(), userId);
 }
+
+} // namespace smithos::security
 
 } // namespace smithos::security
