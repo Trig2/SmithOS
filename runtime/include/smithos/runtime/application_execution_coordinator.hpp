@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
+#include <unordered_set>
 #include <map>
 #include <mutex>
 #include <string>
@@ -76,6 +78,10 @@ public:
     // expires, or cannot be executed. Never changes an already-running record.
     smithos::core::Result<ApplicationExecutionHandle> markFailedByApprovalRequestId(
         const std::string& approvalRequestId);
+    // Records denial/expiry even if it races ahead of requestLaunch() binding
+    // the newly-created approval ID to its execution record.
+    smithos::core::Result<void> reconcileApprovalFailureByRequestId(
+        const std::string& approvalRequestId);
     std::vector<ApplicationExecutionHandle> snapshot() const;
 
 private:
@@ -86,6 +92,10 @@ private:
     IApprovedApplicationLauncher& launcher_;
     mutable std::mutex mutex_;
     std::map<std::uint64_t, ApplicationExecutionHandle> executions_;
+    // Bounded tombstones close the narrow race where a decision/expiry event
+    // arrives before the launcher returns the approval ID to requestLaunch().
+    std::deque<std::string> earlyApprovalFailuresOrder_;
+    std::unordered_set<std::string> earlyApprovalFailures_;
     std::uint64_t nextExecutionId_ = 1;
 };
 
