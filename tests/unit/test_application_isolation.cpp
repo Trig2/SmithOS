@@ -129,3 +129,67 @@ TEST(ApplicationIsolationTest, RestrictedProfileRequiresPrivateTmp) {
     profile.requirePrivateTmp = true;
     EXPECT_TRUE(validateIsolationProfile(profile).ok());
 }
+
+TEST(ApplicationIsolationTest, BuildsTypedSystemdScopeConfigurationFromValidatedProfile) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.default";
+    profile.level = ApplicationIsolationLevel::ResourceConstrained;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.cpuPeriodMicros = 100000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+
+    auto config = buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "c2", 4321, 987654);
+    ASSERT_TRUE(config.ok()) << config.error().message();
+    EXPECT_EQ(config.value().unitName, "smithos-app-4321-987654.scope");
+    EXPECT_EQ(config.value().processId, 4321U);
+    EXPECT_EQ(config.value().memoryMaxBytes, 512ULL * 1024 * 1024);
+    EXPECT_EQ(config.value().cpuQuotaPerSecondMicros, 500000ULL);
+    EXPECT_EQ(config.value().tasksMax, 128U);
+    EXPECT_NE(config.value().description.find("desktop.default"), std::string::npos);
+}
+
+TEST(ApplicationIsolationTest, ScopeConfigurationRejectsUnverifiedOrUnsafeIdentity) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.default";
+    profile.level = ApplicationIsolationLevel::ResourceConstrained;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.cpuPeriodMicros = 100000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+
+    EXPECT_FALSE(buildSystemdApplicationScopeConfiguration(
+        profile, 0, "c2", 4321, 987654).ok());
+    EXPECT_FALSE(buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "bad/session", 4321, 987654).ok());
+    EXPECT_FALSE(buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "c2", 1, 987654).ok());
+    EXPECT_FALSE(buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "c2", 4321, 0).ok());
+}
+
+TEST(ApplicationIsolationTest, ScopeConfigurationRejectsUnsupportedIsolationLevels) {
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.none";
+    profile.level = ApplicationIsolationLevel::None;
+    auto none = buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "c2", 4321, 987654);
+    ASSERT_FALSE(none.ok());
+    EXPECT_EQ(none.error().code(), ENOTSUP);
+
+    profile.profileId = "desktop.restricted";
+    profile.level = ApplicationIsolationLevel::Restricted;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.cpuPeriodMicros = 100000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+    profile.requirePrivateTmp = true;
+    auto restricted = buildSystemdApplicationScopeConfiguration(
+        profile, 1000, "c2", 4321, 987654);
+    ASSERT_FALSE(restricted.ok());
+    EXPECT_EQ(restricted.error().code(), ENOTSUP);
+}
