@@ -125,9 +125,14 @@ ApplicationExecutionCoordinator::requestLaunch(
         // A denial/expiry may have been observed synchronously while the
         // launcher was creating the approval request. Consume its tombstone
         // before publishing the returned handle.
-        if (earlyApprovalFailures_.erase(submitted.value().approvalRequestId) != 0 &&
-            canTransition(found->second.state, ApplicationExecutionState::Failed)) {
-            found->second.state = ApplicationExecutionState::Failed;
+        const auto earlyFailure = earlyApprovalFailures_.find(
+            submitted.value().approvalRequestId);
+        if (earlyFailure != earlyApprovalFailures_.end()) {
+            earlyApprovalFailuresOrder_.erase(earlyFailure->second);
+            earlyApprovalFailures_.erase(earlyFailure);
+            if (canTransition(found->second.state, ApplicationExecutionState::Failed)) {
+                found->second.state = ApplicationExecutionState::Failed;
+            }
         }
         handle = found->second;
     }
@@ -437,13 +442,14 @@ ApplicationExecutionCoordinator::reconcileApprovalFailureByRequestId(
         return {};
     }
     constexpr std::size_t kMaximumEarlyApprovalFailures = 10000;
-    while (earlyApprovalFailuresOrder_.size() >= kMaximumEarlyApprovalFailures) {
-        auto oldest = std::move(earlyApprovalFailuresOrder_.front());
-        earlyApprovalFailuresOrder_.pop_front();
-        earlyApprovalFailures_.erase(oldest);
+    while (earlyApprovalFailures_.size() >= kMaximumEarlyApprovalFailures) {
+        const auto oldest = earlyApprovalFailuresOrder_.begin();
+        earlyApprovalFailures_.erase(*oldest);
+        earlyApprovalFailuresOrder_.erase(oldest);
     }
     earlyApprovalFailuresOrder_.push_back(approvalRequestId);
-    earlyApprovalFailures_.insert(approvalRequestId);
+    auto position = std::prev(earlyApprovalFailuresOrder_.end());
+    earlyApprovalFailures_.emplace(approvalRequestId, position);
     return {};
 }
 
