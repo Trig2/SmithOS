@@ -519,3 +519,46 @@ TEST(ApprovalDispatcherTest, AtomicOptionalResultDispatchDistinguishesVoidExecut
         id.value(), principal, "1000").ok());
     EXPECT_EQ(executions, 1);
 }
+
+
+TEST(ApprovalDispatcherTest, ConcurrentOptionalDispatchExecutesApprovedOperationAtMostOnce) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    std::atomic<int> executions{0};
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>&) {
+            ++executions;
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    const std::string principal = "concurrent-requester";
+    auto id = dispatcher.request(principal, "filesystem.delete",
+        {std::string("/tmp/concurrent-target")});
+    ASSERT_TRUE(id.ok());
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    std::atomic<int> successes{0};
+    auto attempt = [&] {
+        auto result = dispatcher.executeStoredWithOptionalResult(
+            id.value(), principal, "1000");
+        if (result.ok()) ++successes;
+    };
+    std::thread first(attempt);
+    std::thread second(attempt);
+    first.join();
+    second.join();
+
+    EXPECT_EQ(executions.load(), 1);
+    EXPECT_EQ(successes.load(), 1);
+}
