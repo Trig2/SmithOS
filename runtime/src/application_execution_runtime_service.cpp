@@ -34,6 +34,44 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
             return execution.value().executionId;
         });
 
+    applications_.setExecutionQueryHandler(
+        [this](std::uint64_t executionId,
+               const smithos::ipc::DBusCallContext& caller)
+            -> smithos::core::Result<std::vector<smithos::ipc::DBusValue>> {
+            using smithos::core::ErrorCategory;
+            using smithos::core::SmithError;
+            if (caller.sender.empty() || !caller.hasUnixUser ||
+                !caller.hasUnixProcess || caller.userId == 0 ||
+                caller.processId <= 1 || caller.processStartTimeTicks == 0) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "execution status requires a verified caller process incarnation");
+            }
+            auto principal = caller.verifiedPrincipal();
+            if (!principal.ok()) return principal.error();
+            auto callerStart = smithos::ipc::getProcessStartTimeTicks(
+                static_cast<pid_t>(caller.processId),
+                static_cast<uid_t>(caller.userId));
+            if (!callerStart.ok() ||
+                callerStart.value() != caller.processStartTimeTicks) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "execution status caller process incarnation is no longer current");
+            }
+            auto execution = coordinator_.find(executionId);
+            if (!execution.ok()) return execution.error();
+            if (execution.value().requesterUserId != caller.userId) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "only the original requesting user may inspect this execution");
+            }
+            const auto& handle = execution.value();
+            return std::vector<smithos::ipc::DBusValue>{
+                static_cast<std::uint64_t>(handle.executionId),
+                handle.applicationId.value(),
+                handle.correlationId.value(),
+                static_cast<std::uint32_t>(handle.state),
+                static_cast<std::uint32_t>(handle.process.pid),
+                static_cast<std::uint64_t>(handle.process.startTimeTicks)};
+        });
+
     applications_.setExecutionTerminateHandler(
         [this](std::uint64_t executionId,
                const smithos::ipc::DBusCallContext& caller)
