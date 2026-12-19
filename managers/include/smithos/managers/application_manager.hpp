@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,10 @@ using smithos::ipc::DBusSignalInfo;
 
 class ApplicationManager : public ManagerService {
 public:
+    using ExecutionLaunchHandler = std::function<Result<std::uint64_t>(
+        const std::string&, const std::string&,
+        const smithos::ipc::DBusCallContext&)>;
+
     ApplicationManager();
     ~ApplicationManager() override;
 
@@ -31,6 +37,9 @@ protected:
 
 public:
     Result<void> unregisterMethods() override;
+    void setExecutionLaunchHandler(ExecutionLaunchHandler handler) {
+        executionLaunchHandler_ = std::move(handler);
+    }
 
     Result<std::vector<ApplicationInfo>> listApplications();
     Result<ApplicationInfo> getApplicationInfo(const std::string& id);
@@ -43,6 +52,7 @@ public:
 private:
     class ApplicationCapabilityImpl;
     std::unique_ptr<ApplicationCapabilityImpl> impl_;
+    ExecutionLaunchHandler executionLaunchHandler_;
 };
 
 }
