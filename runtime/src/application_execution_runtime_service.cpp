@@ -44,6 +44,17 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
         observerConfiguration_ = expiration;
         return;
     }
+    auto failure = security_.setApprovedExecutionFailureObserver(
+        [this](const std::string& approvalId, const std::string&)
+            -> smithos::core::Result<void> {
+            auto failed = coordinator_.markFailedByApprovalRequestId(approvalId);
+            if (!failed.ok()) return failed.error();
+            return {};
+        });
+    if (!failure.ok()) {
+        observerConfiguration_ = failure;
+        return;
+    }
     observerConfiguration_ = security_.setApprovedExecutionResultObserver(
         [this](const std::string& approvalId,
                const std::vector<smithos::ipc::DBusValue>& receipt)
