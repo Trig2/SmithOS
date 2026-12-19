@@ -427,3 +427,58 @@ TEST(ApprovalDispatcherTest, StoredResultExecutionReturnsTrustedLaunchReceipt) {
     EXPECT_EQ(std::get<std::string>(receipt.value()[1]), "process-incarnation");
     EXPECT_FALSE(dispatcher.executeStoredWithResult(id.value(), principal, "1000").ok());
 }
+
+
+TEST(ApprovalDispatcherTest, InspectsStoredExecutorResultTypeWithoutConsumingRequest) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [](const std::vector<smithos::ipc::DBusValue>&) {
+            return smithos::core::Result<void>{};
+        }).ok());
+    ASSERT_TRUE(dispatcher.registerContextResultOperation("application.launch",
+        [](const smithos::ipc::DBusCallContext&,
+           const std::vector<smithos::ipc::DBusValue>&,
+           const std::string&) {
+            return smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
+                std::vector<smithos::ipc::DBusValue>{uint32_t{1}});
+        }).ok());
+
+    const std::string voidRequester = "trusted-void-requester";
+    auto voidId = dispatcher.request(voidRequester, "filesystem.delete",
+        {std::string("/tmp/target")});
+    ASSERT_TRUE(voidId.ok());
+    auto voidType = dispatcher.storedExecutionHasResult(voidId.value(), voidRequester);
+    ASSERT_TRUE(voidType.ok());
+    EXPECT_FALSE(voidType.value());
+    // Inspection must not consume the pending request.
+    EXPECT_TRUE(dispatcher.storedExecutionHasResult(voidId.value(), voidRequester).ok());
+
+    smithos::ipc::DBusCallContext requester;
+    requester.sender = ":1.42";
+    requester.userId = static_cast<uint32_t>(geteuid());
+    requester.processId = static_cast<uint32_t>(getpid());
+    requester.hasUnixUser = true;
+    requester.hasUnixProcess = true;
+    auto start = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(requester.processId),
+        static_cast<uid_t>(requester.userId));
+    ASSERT_TRUE(start.ok());
+    requester.processStartTimeTicks = start.value();
+    const std::string principal =
+        "dbus-sender::1.42|unix-process:" + std::to_string(requester.processId) +
+        "|unix-user:" + std::to_string(requester.userId);
+    auto resultId = dispatcher.request(requester, "application.launch",
+        {std::string("org.example.App")});
+    ASSERT_TRUE(resultId.ok());
+
+    auto resultType = dispatcher.storedExecutionHasResult(resultId.value(), principal);
+    ASSERT_TRUE(resultType.ok());
+    EXPECT_TRUE(resultType.value());
+    EXPECT_TRUE(dispatcher.storedExecutionHasResult(resultId.value(), principal).ok());
+    EXPECT_FALSE(dispatcher.storedExecutionHasResult(resultId.value(), "different-requester").ok());
+}
