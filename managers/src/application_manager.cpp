@@ -574,14 +574,22 @@ Result<void> ApplicationManager::registerSecurityOperations() {
         });
     if (!registered.ok()) return registered;
 
-    registered = securityRuntime()->registerApprovedOperation(
+    registered = securityRuntime()->registerContextOperation(
         "application.terminate",
-        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
-            if (args.size() != 1 || !std::holds_alternative<int32_t>(args[0])) {
+        [this](const smithos::ipc::DBusCallContext& requester,
+               const std::vector<smithos::ipc::DBusValue>& args,
+               const std::string&) -> Result<void> {
+            if (args.size() != 1 || !std::holds_alternative<std::uint64_t>(args[0])) {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                    "application.terminate expects one PID integer"));
+                    "application.terminate expects one execution ID"));
             }
-            return executeApprovedMutation("application.terminate", [&] { return terminateApplication(std::get<int32_t>(args[0])); });
+            if (!executionTerminateHandler_) {
+                return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+                    "application execution termination runtime is unavailable"));
+            }
+            return executeApprovedMutation("application.terminate", [&] {
+                return executionTerminateHandler_(std::get<std::uint64_t>(args[0]), requester);
+            });
         });
     if (!registered.ok()) return registered;
 
@@ -650,6 +658,25 @@ Result<void> ApplicationManager::registerMethods() {
              if (!requested.ok()) return requested.error();
              return std::vector<smithos::ipc::DBusValue>{
                  static_cast<std::uint64_t>(requested.value())};
+         }},
+        {"RequestApplicationTermination", "t", "",
+         DBusMethodInfo::LegacyHandler{},
+         DBusMethodInfo::TypedHandler{},
+         [this](const smithos::ipc::DBusCallContext& caller,
+                const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 1 || !std::holds_alternative<std::uint64_t>(args[0])) {
+                 return SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                     "RequestApplicationTermination expects one execution ID");
+             }
+             if (!executionTerminateHandler_) {
+                 return SmithError(ErrorCategory::Service, ENOTSUP,
+                     "application execution termination runtime is unavailable");
+             }
+             auto terminated = executionTerminateHandler_(
+                 std::get<std::uint64_t>(args[0]), caller);
+             if (!terminated.ok()) return terminated.error();
+             return std::vector<smithos::ipc::DBusValue>{};
          }},
         {"LaunchApplication", "s", "i",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
