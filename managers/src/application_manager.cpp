@@ -14,9 +14,7 @@
 #include <string>
 #include <unistd.h>
 #include <sys/wait.h>
-#include <sys/syscall.h>
 #include <cerrno>
-#include <signal.h>
 #include <pwd.h>
 #include <charconv>
 #include <fcntl.h>
@@ -41,26 +39,6 @@ static bool parseApplicationPid(const std::string& raw, int& pid) {
     return !raw.empty() && parsed.ec == std::errc{} &&
            parsed.ptr == end && pid > 0;
 }
-
-static Result<void> signalProcessWithPidFd(int pid, int signal) {
-    if (pid <= 1 || signal <= 0 || signal >= NSIG) {
-        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-            "process signaling requires pid > 1 and a valid signal"));
-    }
-#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
-    const int pidfd = static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
-    if (pidfd < 0) return Result<void>(SmithError::fromErrno(errno));
-    const int result = static_cast<int>(syscall(SYS_pidfd_send_signal, pidfd, signal, nullptr, 0));
-    const int savedErrno = errno;
-    close(pidfd);
-    if (result != 0) return Result<void>(SmithError::fromErrno(savedErrno));
-    return Result<void>(SmithError::Ok());
-#else
-    return Result<void>(SmithError(ErrorCategory::Service, 0,
-        "safe process signaling requires Linux pidfd support"));
-#endif
-}
-
 
 bool validDesktopId(const std::string& id) {
     if (id.empty() || id.size() > 255 || id == "." || id == "..") return false;
@@ -467,7 +445,14 @@ public:
     }
 
     Result<void> terminateApplication(int pid) {
-        return signalProcessWithPidFd(pid, SIGTERM);
+        (void)pid;
+        // The legacy D-Bus API accepts only a PID. That is insufficient to
+        // establish process ownership or protect against PID reuse. The
+        // runtime termination controller requires a tracked PID + start-time
+        // incarnation and pidfd; until that controller is wired into this
+        // manager, refuse this legacy operation rather than signal by PID.
+        return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+            "PID-only application termination is disabled; a tracked process incarnation is required"));
     }
 
     Result<void> installPackage(const std::string& packageName) {
