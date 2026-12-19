@@ -153,6 +153,27 @@ ApplicationExecutionCoordinator::markExited(std::uint64_t id) {
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markExitedIfSameProcess(
+    std::uint64_t id, ProcessIncarnation expected) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        smithos::core::ErrorCategory::NotFound,
+        "application execution was not found");
+    if (!expected.valid() || found->second.process.pid != expected.pid ||
+        found->second.process.startTimeTicks != expected.startTimeTicks) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "process incarnation changed before lifecycle reconciliation");
+    }
+    if (!canTransition(found->second.state, ApplicationExecutionState::Exited)) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "execution is no longer eligible for exit reconciliation");
+    }
+    found->second.state = ApplicationExecutionState::Exited;
+    return found->second;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::find(std::uint64_t id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     auto found = executions_.find(id);
