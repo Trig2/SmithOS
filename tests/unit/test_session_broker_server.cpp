@@ -163,7 +163,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     const ssize_t cwdLength = readlink(childCwdPath.c_str(), workingDirectory,
                                        sizeof(workingDirectory) - 1);
     ASSERT_GT(cwdLength, 0);
-    workingDirectory[cwdLength] = '\\0';
+    workingDirectory[cwdLength] = '\0';
     EXPECT_STREQ(workingDirectory, "/");
 
     int status = 0;
