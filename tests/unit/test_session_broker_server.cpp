@@ -145,6 +145,15 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     EXPECT_TRUE(foundSignalDefaults);
     EXPECT_TRUE(foundUmask);
 
+    char workingDirectory[4096]{};
+    const std::string childCwdPath =
+        "/proc/" + std::to_string(response.value().processId) + "/cwd";
+    const ssize_t cwdLength = readlink(childCwdPath.c_str(), workingDirectory,
+                                       sizeof(workingDirectory) - 1);
+    ASSERT_GT(cwdLength, 0);
+    workingDirectory[cwdLength] = '\\0';
+    EXPECT_STREQ(workingDirectory, "/");
+
     int status = 0;
     EXPECT_EQ(waitpid(response.value().processId, &status, 0), response.value().processId);
     EXPECT_TRUE(WIFEXITED(status));
