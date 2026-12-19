@@ -130,7 +130,7 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 | 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
 | 2 | One-time approval primitive | 🟡 In-memory binding, expiry and single-use implemented; broker and audited D-Bus endpoint added; trusted UI, typed request adapter and manager integration pending |
 | 2 | Polkit Authority | 🟡 Wrapper, approval authenticator and authenticated approval endpoint implemented; trusted UI and manager integration incomplete |
-| 3 | Filesystem Manager service | 🟡 Core operations and path confinement implemented; directory watch/unwatch remain placeholders |
+| 3 | Filesystem Manager service | 🟡 Core operations, path confinement, inotify watch lifecycle, caller-home D-Bus watch methods, and typed DirectoryChanged signals implemented; integration validation pending |
 | 3 | Application Manager service | 🟡 Broker-routed approved desktop launch and audit implemented; live multi-session activation verification outstanding |
 | 3 | Process Manager service | 🟡 Process inspection and pidfd-based termination implemented; arbitrary process launch remains denied at the privileged boundary |
 | 3 | Service Manager service | 🟡 Read operations implemented; mutations remain fail-closed pending complete approval/elevation integration |
