@@ -203,3 +203,16 @@ TEST(ApprovalManagerTest, ConcurrentConsumeSucceedsOnlyOnce) {
     second.join();
     EXPECT_EQ(successes.load(), 1);
 }
+
+
+TEST(ApprovalManagerTest, BoundsStoredApprovalRequests) {
+    ApprovalManager manager;
+    const auto request = sampleRequest();
+    for (std::size_t i = 0; i < ApprovalManager::kMaximumStoredRequests; ++i) {
+        auto id = manager.requestApproval(request);
+        ASSERT_TRUE(id.ok()) << "failed at request " << i;
+    }
+
+    auto overflow = manager.requestApproval(request);
+    EXPECT_FALSE(overflow.ok());
+}
