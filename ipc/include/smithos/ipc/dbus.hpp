@@ -25,7 +25,7 @@ using DBusValue = std::variant<std::string, bool, int32_t, uint32_t, int64_t, ui
 
 // Produces a deterministic, type-preserving representation suitable for binding
 // an approval to the exact decoded D-Bus argument values. Keys are arg0, arg1, ...
-Result<uint64_t> getProcessStartTimeTicks(pid_t processId);
+Result<uint64_t> getProcessStartTimeTicks(pid_t processId, uid_t expectedUid);
 
 std::map<std::string, std::string> canonicalizeArguments(
     const std::vector<DBusValue>& arguments);
