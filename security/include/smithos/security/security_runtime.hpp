@@ -77,6 +77,8 @@ public:
 
     // Configure runtime reconciliation before initialize/start. The callback
     // is invoked for each approval request that expires.
+    smithos::core::Result<void> setApprovalDecisionObserver(
+        ApprovalService::DecisionObserver observer);
     smithos::core::Result<void> setApprovalExpirationObserver(
         ApprovalService::ExpirationObserver observer);
 
@@ -94,6 +96,7 @@ private:
     ApprovalService approvalService_;
     ApprovalExecutionGate executionGate_;
     ApprovalDispatcher approvalDispatcher_;
+    ApprovalService::DecisionObserver decisionObserver_;
     ApprovalService::ExpirationObserver expirationObserver_;
     bool auditInitialized_ = false;
 };
