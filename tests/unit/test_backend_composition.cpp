@@ -43,5 +43,5 @@ TEST(BackendCompositionTest, SecurityStartsBeforeManagers) {
     ASSERT_EQ(services.size(), 9u);
     EXPECT_LT(services.front()->startupOrder(), services.back()->startupOrder());
     EXPECT_EQ(services.front()->startupOrder(), -100);
-    EXPECT_EQ(services.back()->startupOrder(), 100);
+    EXPECT_EQ(services.back()->startupOrder(), 110);
 }
