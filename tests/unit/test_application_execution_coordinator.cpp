@@ -290,3 +290,47 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsMalformedLaunchReceipt) {
     EXPECT_FALSE(coordinator.applyLaunchReceipt(
         created.value().executionId, malformed).ok());
 }
+
+TEST(ApplicationExecutionCoordinatorTest, FindsExecutionByApprovalRequestId) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-lookup");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto found = coordinator.findByApprovalRequestId("approval-123");
+    ASSERT_TRUE(found.ok()) << found.error().message();
+    EXPECT_EQ(found.value().executionId, created.value().executionId);
+    EXPECT_EQ(found.value().applicationId.value(), "org.example.Editor");
+
+    EXPECT_FALSE(coordinator.findByApprovalRequestId("unknown-approval").ok());
+    EXPECT_FALSE(coordinator.findByApprovalRequestId("").ok());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsAmbiguousApprovalRequestIdLookup) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-duplicate");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    ASSERT_TRUE(coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller()).ok());
+    ASSERT_TRUE(coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller()).ok());
+
+    auto ambiguous = coordinator.findByApprovalRequestId("approval-123");
+    EXPECT_FALSE(ambiguous.ok());
+    EXPECT_EQ(ambiguous.error().category(), smithos::core::ErrorCategory::Service);
+}
+
