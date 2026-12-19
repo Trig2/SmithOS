@@ -714,6 +714,76 @@ Result<void> DbusConnection::emitSignal(const std::string& interface,
     return Result<void>(SmithError::Ok());
 }
 
+Result<void> DbusConnection::emitSignalTo(
+    const std::string& destination, const std::string& interface,
+    const std::string& member, const std::string& path,
+    const std::vector<DBusValue>& args) {
+    if (destination.empty() || destination.front() != ':' ||
+        !dbus_validate_bus_name(destination.c_str(), nullptr) ||
+        !dbus_validate_path(path.c_str(), nullptr) ||
+        !dbus_validate_interface(interface.c_str(), nullptr) ||
+        !dbus_validate_member(member.c_str(), nullptr)) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "destination-scoped signal requires a valid unique bus name and signal identifiers"));
+    }
+
+    std::string expectedSignature;
+    {
+        std::lock_guard<std::mutex> lock(registryMutex_);
+        const auto object = objectRegistry_.find(path);
+        if (object == objectRegistry_.end() || object->second.interface != interface)
+            return Result<void>(SmithError(ErrorCategory::NotFound, 0,
+                "signal object or interface is not registered"));
+        const auto signal = std::find_if(object->second.signals.begin(),
+            object->second.signals.end(),
+            [&member](const DBusSignalInfo& item) { return item.name == member; });
+        if (signal == object->second.signals.end())
+            return Result<void>(SmithError(ErrorCategory::NotFound, 0,
+                "signal is not registered: " + member));
+        expectedSignature = signal->args;
+    }
+
+    if (!connection_)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+            "dbus connection is not open"));
+
+    DBusMessage* msg = dbus_message_new_signal(path.c_str(), interface.c_str(),
+                                                member.c_str());
+    if (!msg)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+            "failed to allocate dbus signal message"));
+    if (!dbus_message_set_destination(msg, destination.c_str())) {
+        dbus_message_unref(msg);
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+            "failed to set destination for D-Bus signal"));
+    }
+
+    DBusMessageIter iter;
+    dbus_message_iter_init_append(msg, &iter);
+    for (const auto& value : args) {
+        if (!appendValue(&iter, value)) {
+            dbus_message_unref(msg);
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "failed to encode D-Bus signal arguments"));
+        }
+    }
+    const char* actualSignature = dbus_message_get_signature(msg);
+    if (!actualSignature || expectedSignature != actualSignature) {
+        dbus_message_unref(msg);
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "D-Bus signal arguments do not match the registered signature"));
+    }
+
+    const dbus_bool_t sent = dbus_connection_send(
+        static_cast<DBusConnection*>(connection_.get()), msg, nullptr);
+    dbus_connection_flush(static_cast<DBusConnection*>(connection_.get()));
+    dbus_message_unref(msg);
+    if (!sent)
+        return Result<void>(SmithError(ErrorCategory::Ipc, 0,
+            "failed to send destination-scoped D-Bus signal"));
+    return Result<void>(SmithError::Ok());
+}
+
 Result<void> DbusConnection::callMethod(const std::string& destination,
                                         const std::string& path,
                                         const std::string& interface,
