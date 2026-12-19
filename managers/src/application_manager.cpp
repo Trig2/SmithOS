@@ -374,76 +374,14 @@ public:
     }
 
     Result<int> launchApplication(const std::string& id) {
-        // Desktop applications must run as the logged-in desktop user, never
-        // as root merely because the system manager is privileged.
-        if (geteuid() == 0) {
-            return Result<int>(SmithError(ErrorCategory::Permission, 0,
-                "application launch is disabled in the privileged daemon until a verified user-session launcher is available"));
-        }
-        auto appResult = getApplicationInfo(id);
-        if (!appResult.ok()) return Result<int>(appResult.error());
-
-        ApplicationInfo app = appResult.value();
-        if (app.exec.empty()) {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
-                "application has no exec command: " + id));
-        }
-
-        // Implement a deliberately restricted subset of the Desktop Entry
-        // Exec grammar until a full spec-compliant parser is integrated.
-        // Quoting/escaping and embedded field codes must never be interpreted
-        // as ordinary argv text, and PATH lookup must not depend on daemon env.
-        if (app.exec.find_first_of("\"'\\\n\r") != std::string::npos) {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                "desktop Exec quoting, escaping, or multiline commands are not supported"));
-        }
-
-        std::vector<std::string> parts;
-        std::stringstream ss(app.exec);
-        std::string part;
-        std::size_t totalArgumentBytes = 0;
-        while (ss >> part) {
-            if (part == "%f" || part == "%u" || part == "%F" || part == "%U") {
-                continue;
-            }
-            if (part.find('%') != std::string::npos) {
-                return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                    "unsupported or embedded desktop Exec field code"));
-            }
-            if (part.size() > 4096 ||
-                totalArgumentBytes > 64 * 1024 - part.size() ||
-                parts.size() >= 128) {
-                return Result<int>(SmithError(ErrorCategory::InvalidArgument, E2BIG,
-                    "desktop Exec arguments exceed safety limits"));
-            }
-            totalArgumentBytes += part.size();
-            parts.push_back(part);
-        }
-        if (parts.empty() || parts.front().empty() || parts.front().front() != '/') {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                "desktop Exec must begin with an absolute executable path"));
-        }
-
-        // Allocate argv before fork; this daemon is multithreaded and the
-        // child must not touch allocator state before exec.
-        std::vector<char*> argv;
-        argv.reserve(parts.size() + 1);
-        for (const auto& argument : parts) {
-            argv.push_back(const_cast<char*>(argument.c_str()));
-        }
-        argv.push_back(nullptr);
-
-        pid_t pid = fork();
-        if (pid < 0) {
-            return Result<int>(SmithError::fromErrno(errno));
-        }
-        if (pid == 0) {
-            execv(parts[0].c_str(), argv.data());
-            _exit(127);
-        }
-        return Result<int>(pid);
+        (void)id;
+        // This legacy entry point has no verified requester/session context.
+        // It must never fork/exec directly, even when the daemon itself runs
+        // unprivileged: doing so would bypass the per-session broker and leave
+        // no trustworthy process-incarnation receipt for the runtime.
+        return Result<int>(SmithError(ErrorCategory::Service, ENOTSUP,
+            "direct application launch is disabled; launch through the verified per-session broker"));
     }
-
     Result<void> terminateApplication(int pid) {
         (void)pid;
         // The legacy D-Bus API accepts only a PID. That is insufficient to
