@@ -239,25 +239,40 @@ ApplicationExecutionCoordinator::applyLaunchReceipt(
             "trusted application launch receipt has an invalid process incarnation");
     }
 
-    // The broker receipt is trusted backend data, but still verify that the
-    // reported PID currently belongs to the original requesting UID and that
-    // its kernel start time matches the receipt before publishing Running.
-    auto execution = find(id);
-    if (!execution.ok()) return execution.error();
-    if (execution.value().requesterUserId == 0) {
+    // Keep the execution record locked across owner/incarnation validation
+    // and publication. This prevents concurrent state transitions or record
+    // replacement from invalidating the UID we use to authenticate the receipt.
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) {
+        return coordinatorError(ErrorCategory::NotFound,
+            "application execution was not found");
+    }
+    if (found->second.requesterUserId == 0) {
         return coordinatorError(ErrorCategory::Permission,
             "execution record is missing its verified requester UID");
     }
+    if (!canTransition(found->second.state, ApplicationExecutionState::Starting) ||
+        !canTransition(ApplicationExecutionState::Starting,
+                       ApplicationExecutionState::Running)) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "invalid application execution state transition for launch receipt");
+    }
+
     auto observedStartTime = smithos::ipc::getProcessStartTimeTicks(
         static_cast<pid_t>(rawPid),
-        static_cast<uid_t>(execution.value().requesterUserId));
+        static_cast<uid_t>(found->second.requesterUserId));
     if (!observedStartTime.ok() || observedStartTime.value() != startTimeTicks) {
         return coordinatorError(ErrorCategory::Permission,
             "launch receipt process identity does not match the live process owner and incarnation");
     }
 
-    return markRunning(id, brokerRequestId,
-        ProcessIncarnation{static_cast<pid_t>(rawPid), startTimeTicks});
+    // Publish receipt and process identity atomically after verification.
+    found->second.state = ApplicationExecutionState::Running;
+    found->second.brokerRequestId = brokerRequestId;
+    found->second.process = ProcessIncarnation{
+        static_cast<pid_t>(rawPid), startTimeTicks};
+    return found->second;
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
