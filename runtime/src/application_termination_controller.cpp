@@ -76,7 +76,7 @@ smithos::core::Result<void> LinuxPidfdProcessTerminator::terminate(
     if (!observed.ok() || observed.value() != expected.startTimeTicks) {
         const int code = observed.ok() ? ESTALE : observed.error().code();
         close(pidfd);
-        return terminationError(smithos::core::ErrorCategory::Conflict, code,
+        return terminationError(smithos::core::ErrorCategory::Service, code,
             "refusing to signal an unverified or different process incarnation");
     }
     const int result = static_cast<int>(
@@ -111,7 +111,7 @@ ApplicationTerminationController::terminate(
         return terminationError(smithos::core::ErrorCategory::InvalidArgument,
             EINVAL, "only running or stop-pending executions can be terminated");
     if (!current.value().process.valid())
-        return terminationError(smithos::core::ErrorCategory::Conflict, ESTALE,
+        return terminationError(smithos::core::ErrorCategory::Service, ESTALE,
             "execution has no verified process incarnation");
 
     auto pending = current.value();
