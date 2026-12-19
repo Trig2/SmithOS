@@ -124,3 +124,63 @@ TEST(ApplicationExecutionCoordinatorTest, EnforcesBrokerAndProcessIdentityTransi
     ASSERT_TRUE(coordinator.markExited(created.value().executionId).ok());
     EXPECT_FALSE(coordinator.markRunning(created.value().executionId, {4242, 987654}).ok());
 }
+
+
+TEST(ApplicationExecutionCoordinatorTest, ReclaimsOldestTerminalRecordAtCapacity) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("capacity-test");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+    const auto caller = verifiedCaller();
+
+    auto first = coordinator.requestLaunch({id.value(), correlation.value()}, caller);
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(coordinator.markFailed(first.value().executionId).ok());
+
+    for (std::size_t index = 1;
+         index < ApplicationExecutionCoordinator::kMaximumTrackedExecutions;
+         ++index) {
+        auto created = coordinator.requestLaunch(
+            {id.value(), correlation.value()}, caller);
+        ASSERT_TRUE(created.ok()) << created.error().message();
+    }
+    EXPECT_EQ(coordinator.snapshot().size(),
+              ApplicationExecutionCoordinator::kMaximumTrackedExecutions);
+
+    auto next = coordinator.requestLaunch({id.value(), correlation.value()}, caller);
+    ASSERT_TRUE(next.ok()) << next.error().message();
+    EXPECT_EQ(coordinator.snapshot().size(),
+              ApplicationExecutionCoordinator::kMaximumTrackedExecutions);
+    EXPECT_FALSE(coordinator.find(first.value().executionId).ok());
+    EXPECT_TRUE(coordinator.find(next.value().executionId).ok());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, NeverEvictsActiveExecutionsAtCapacity) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("capacity-active");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+    const auto caller = verifiedCaller();
+
+    for (std::size_t index = 0;
+         index < ApplicationExecutionCoordinator::kMaximumTrackedExecutions;
+         ++index) {
+        auto created = coordinator.requestLaunch(
+            {id.value(), correlation.value()}, caller);
+        ASSERT_TRUE(created.ok()) << created.error().message();
+    }
+
+    auto rejected = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, caller);
+    EXPECT_FALSE(rejected.ok());
+    EXPECT_EQ(coordinator.snapshot().size(),
+              ApplicationExecutionCoordinator::kMaximumTrackedExecutions);
+}
