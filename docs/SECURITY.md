@@ -130,8 +130,11 @@ Until these gaps are closed, do not describe the backend as securely enforcing A
 | 2 | Audit Logger | 🟡 SQLite logging implemented; tamper-evidence incomplete |
 | 2 | One-time approval primitive | 🟡 In-memory binding, expiry and single-use implemented; broker and audited D-Bus endpoint added; trusted UI, typed request adapter and manager integration pending |
 | 2 | Polkit Authority | 🟡 Wrapper, approval authenticator and authenticated approval endpoint implemented; trusted UI and manager integration incomplete |
-| 3 | Filesystem Manager service | 🟡 Implemented; directory watch placeholders remain |
-| 3 | Application Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
-| 3 | Process Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
-| 3 | Service Manager service | 🟡 D-Bus policy gate active; approval/elevation workflow incomplete |
+| 3 | Filesystem Manager service | 🟡 Core operations and path confinement implemented; directory watch/unwatch remain placeholders |
+| 3 | Application Manager service | 🟡 Broker-routed approved desktop launch and audit implemented; live multi-session activation verification outstanding |
+| 3 | Process Manager service | 🟡 Process inspection and pidfd-based termination implemented; arbitrary process launch remains denied at the privileged boundary |
+| 3 | Service Manager service | 🟡 Read operations implemented; mutations remain fail-closed pending complete approval/elevation integration |
+| 3 | Hardware Monitor service | ✅ Read-only hardware telemetry implemented |
+| 3 | Network Manager service | 🟡 Read operations implemented; network mutations remain fail-closed |
+| 3 | Power Manager service | 🟡 Read operations implemented; privileged power-state changes remain fail-closed |
 | 4 | AI Engine integration | 🔄 Planned |
