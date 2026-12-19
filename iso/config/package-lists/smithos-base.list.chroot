@@ -1,0 +1,11 @@
+# Minimal bootable SmithOS base. Desktop and installer packages are
+# intentionally deferred until their integration and security policies exist.
+linux-image-amd64
+systemd-sysv
+dbus
+network-manager
+sudo
+ca-certificates
+locales
+less
+vim-tiny
