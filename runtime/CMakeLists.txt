@@ -59,9 +59,11 @@ install(TARGETS smithos-daemon
 install(TARGETS smithos-session-broker
     RUNTIME DESTINATION lib/smithos
 )
-install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-session-broker.service
-    DESTINATION lib/systemd/user
-)
+# Do not install/enable a user-manager singleton for the launch broker yet.
+# A systemd --user service is per UID, not per graphical logind session, and
+# therefore cannot safely select the caller's session when the same UID has
+# multiple graphical sessions. Keep the prototype unit in packaging/ for
+# reference until a session-bound activation mechanism is implemented.
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/smithos-backend.service
     DESTINATION lib/systemd/system
 )
