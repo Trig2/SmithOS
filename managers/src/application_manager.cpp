@@ -151,6 +151,7 @@ public:
         info.terminal = false;
         info.categories.clear();
         info.description = "";
+        info.desktopFilePath = path.string();
 
         constexpr std::size_t maximumDesktopFileSize = 256 * 1024;
         const int desktopFd = open(path.c_str(),
