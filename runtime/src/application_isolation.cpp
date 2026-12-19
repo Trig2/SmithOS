@@ -62,6 +62,55 @@ smithos::core::Result<void> validateIsolationProfile(
     return {};
 }
 
+
+smithos::core::Result<SystemdApplicationScopeConfiguration>
+buildSystemdApplicationScopeConfiguration(
+    const ApplicationIsolationProfile& profile,
+    std::uint32_t targetUid,
+    const std::string& sessionId,
+    std::uint32_t processId,
+    std::uint64_t processStartTimeTicks) {
+    auto valid = validateIsolationProfile(profile);
+    if (!valid.ok()) return valid.error();
+    if (targetUid == 0 || sessionId.empty() || processId <= 1 ||
+        processStartTimeTicks == 0) {
+        return isolationError(smithos::core::ErrorCategory::InvalidArgument,
+            EINVAL, "systemd scope requires a non-root session and verified process incarnation");
+    }
+    for (unsigned char ch : sessionId) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+            return isolationError(smithos::core::ErrorCategory::InvalidArgument,
+                EINVAL, "systemd scope session identifier contains unsupported characters");
+        }
+    }
+    if (profile.level != ApplicationIsolationLevel::ResourceConstrained) {
+        return isolationError(smithos::core::ErrorCategory::Service, ENOTSUP,
+            "systemd cgroup scope configuration currently supports only resource-constrained profiles");
+    }
+
+    const auto& limits = profile.limits;
+    // systemd's CPUQuotaPerSecUSec is a normalized quota per one-second
+    // period; profile quota/period is converted without floating point.
+    const std::uint64_t cpuQuotaPerSecond =
+        (limits.cpuQuotaMicros * 1000000ULL) / limits.cpuPeriodMicros;
+    if (cpuQuotaPerSecond == 0) {
+        return isolationError(smithos::core::ErrorCategory::InvalidArgument,
+            EINVAL, "CPU quota rounds below the minimum supported systemd value");
+    }
+
+    SystemdApplicationScopeConfiguration config;
+    config.unitName = "smithos-app-" + std::to_string(processId) + "-" +
+        std::to_string(processStartTimeTicks) + ".scope";
+    config.description = "SmithOS application " + profile.profileId +
+        " for UID " + std::to_string(targetUid) + " session " + sessionId;
+    config.processId = processId;
+    config.memoryMaxBytes = limits.memoryMaxBytes;
+    config.cpuQuotaPerSecondMicros = cpuQuotaPerSecond;
+    config.tasksMax = limits.tasksMax;
+    return config;
+}
+
 smithos::core::Result<void> UnavailableApplicationIsolationEnforcer::enforceForLaunch(
     const ApplicationIsolationProfile& profile,
     std::uint32_t targetUid,
