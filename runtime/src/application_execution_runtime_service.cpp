@@ -1,4 +1,5 @@
 #include "smithos/runtime/application_execution_runtime_service.hpp"
+#include "smithos/runtime/application_runtime_types.hpp"
 
 #include <chrono>
 #include <utility>
@@ -16,6 +17,21 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
       approvalObserver_(coordinator_),
       lifecycleMonitor_(coordinator_, processProbe_),
       terminationController_(coordinator_, processTerminator_) {
+    applications_.setExecutionLaunchHandler(
+        [this](const std::string& rawApplicationId,
+               const std::string& rawCorrelationId,
+               const smithos::ipc::DBusCallContext& caller)
+            -> smithos::core::Result<std::uint64_t> {
+            auto applicationId = ApplicationId::parse(rawApplicationId);
+            if (!applicationId.ok()) return applicationId.error();
+            auto correlationId = LaunchCorrelationId::parse(rawCorrelationId);
+            if (!correlationId.ok()) return correlationId.error();
+            ApplicationLaunchRequest request{
+                std::move(applicationId.value()), std::move(correlationId.value())};
+            auto execution = coordinator_.requestLaunch(request, caller);
+            if (!execution.ok()) return execution.error();
+            return execution.value().executionId;
+        });
     auto decision = security_.setApprovalDecisionObserver(
         approvalObserver_.decisionObserver());
     if (!decision.ok()) {
