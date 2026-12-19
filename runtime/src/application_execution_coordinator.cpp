@@ -442,10 +442,9 @@ ApplicationExecutionCoordinator::reconcileApprovalFailureByRequestId(
         return {};
     }
     constexpr std::size_t kMaximumEarlyApprovalFailures = 10000;
-    while (earlyApprovalFailures_.size() >= kMaximumEarlyApprovalFailures) {
-        const auto oldest = earlyApprovalFailuresOrder_.begin();
-        earlyApprovalFailures_.erase(*oldest);
-        earlyApprovalFailuresOrder_.erase(oldest);
+    if (earlyApprovalFailures_.size() >= kMaximumEarlyApprovalFailures) {
+        return coordinatorError(ErrorCategory::Service,
+            "early approval lifecycle reconciliation capacity is exhausted");
     }
     earlyApprovalFailuresOrder_.push_back(approvalRequestId);
     auto position = std::prev(earlyApprovalFailuresOrder_.end());
