@@ -46,6 +46,26 @@ TEST(LogindSessionValidationTest, AcceptsActiveLocalGraphicalUserSession) {
     EXPECT_EQ(result.value().runtimePath, runtime.path);
 }
 
+TEST(LogindSessionValidationTest, PreservesDistinctSessionsForTheSameUid) {
+    RuntimeDirectory runtime;
+    ASSERT_FALSE(runtime.path.empty());
+    ASSERT_EQ(chmod(runtime.path.c_str(), 0700), 0);
+    const uid_t uid = getuid();
+
+    auto first = validProperties(runtime.path, uid);
+    first.sessionId = "session-one";
+    auto second = validProperties(runtime.path, uid);
+    second.sessionId = "session-two";
+
+    auto firstResult = validateLogindSession(first, uid);
+    auto secondResult = validateLogindSession(second, uid);
+    ASSERT_TRUE(firstResult.ok()) << firstResult.error().message();
+    ASSERT_TRUE(secondResult.ok()) << secondResult.error().message();
+    EXPECT_EQ(firstResult.value().userId, secondResult.value().userId);
+    EXPECT_NE(firstResult.value().sessionId, secondResult.value().sessionId);
+    EXPECT_EQ(firstResult.value().runtimePath, secondResult.value().runtimePath);
+}
+
 TEST(LogindSessionValidationTest, RejectsRootAndMismatchedCallerIdentity) {
     RuntimeDirectory runtime;
     ASSERT_FALSE(runtime.path.empty());
