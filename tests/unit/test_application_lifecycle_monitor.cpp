@@ -98,10 +98,13 @@ TEST(ApplicationLifecycleMonitorTest, BoundsEachPassAndEventuallyVisitsAllExecut
     Fixture fixture;
     auto caller = smithos::ipc::DBusCallContext{};
     caller.sender = ":1.9";
-    caller.userId = 1000;
-    caller.processId = 1234;
+    caller.userId = static_cast<std::uint32_t>(getuid());
+    caller.processId = static_cast<std::uint32_t>(getpid());
     caller.hasUnixUser = true;
     caller.hasUnixProcess = true;
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    ASSERT_TRUE(startTime.ok());
+    caller.processStartTimeTicks = startTime.value();
 
     for (std::uint64_t index = 0; index < 299; ++index) {
         auto pending = fixture.coordinator.requestLaunch(
