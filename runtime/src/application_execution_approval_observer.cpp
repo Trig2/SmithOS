@@ -4,6 +4,7 @@
 #include <utility>
 
 namespace {
+using smithos::core::ErrorCategory;
 using smithos::core::Result;
 using smithos::core::SmithError;
 using smithos::runtime::ApplicationExecutionCoordinator;
