@@ -155,11 +155,14 @@ Result<pid_t> launchInVerifiedSession(
     const VerifiedUserSession& session,
     const std::string& executable,
     const std::vector<std::string>& arguments,
-    uid_t expectedBackendUid) {
+    uid_t expectedBackendUid,
+    uint32_t* brokerRequestId) {
     static std::atomic<uint32_t> nextRequestId{1};
     uint32_t requestId = nextRequestId.fetch_add(1, std::memory_order_relaxed);
     if (requestId == 0)
         requestId = nextRequestId.fetch_add(1, std::memory_order_relaxed);
+
+    if (brokerRequestId) *brokerRequestId = requestId;
 
     LaunchRequest request{requestId, executable, arguments};
     auto validated = encodeLaunchRequest(request);
