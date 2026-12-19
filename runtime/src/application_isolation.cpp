@@ -80,7 +80,7 @@ buildSystemdApplicationScopeConfiguration(
     std::uint64_t processStartTimeTicks) {
     auto valid = validateIsolationProfile(profile);
     if (!valid.ok()) return valid.error();
-    if (targetUid == 0 || sessionId.empty() || processId <= 1 ||
+    if (targetUid == 0 || sessionId.empty() || sessionId.size() > 128 || processId <= 1 ||
         processStartTimeTicks == 0) {
         return isolationError(smithos::core::ErrorCategory::InvalidArgument,
             EINVAL, "systemd scope requires a non-root session and verified process incarnation");
