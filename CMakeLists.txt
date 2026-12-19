@@ -6,6 +6,7 @@ project(SmithOS
 
 # Enable CTest and register tests added by subdirectories.
 include(CTest)
+find_package(Threads REQUIRED)
 
 set(SMITHOS_VERSION_MAJOR 0)
 set(SMITHOS_VERSION_MINOR 1)
