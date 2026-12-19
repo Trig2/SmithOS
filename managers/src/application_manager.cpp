@@ -659,6 +659,22 @@ Result<void> ApplicationManager::registerMethods() {
              return std::vector<smithos::ipc::DBusValue>{
                  static_cast<std::uint64_t>(requested.value())};
          }},
+        {"GetApplicationExecution", "t", "tssuut",
+         DBusMethodInfo::LegacyHandler{},
+         DBusMethodInfo::TypedHandler{},
+         [this](const smithos::ipc::DBusCallContext& caller,
+                const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 1 || !std::holds_alternative<std::uint64_t>(args[0])) {
+                 return SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                     "GetApplicationExecution expects one execution ID");
+             }
+             if (!executionQueryHandler_) {
+                 return SmithError(ErrorCategory::Service, ENOTSUP,
+                     "application execution runtime is unavailable");
+             }
+             return executionQueryHandler_(std::get<std::uint64_t>(args[0]), caller);
+         }},
         {"RequestApplicationTermination", "t", "",
          DBusMethodInfo::LegacyHandler{},
          DBusMethodInfo::TypedHandler{},
