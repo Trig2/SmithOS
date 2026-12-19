@@ -15,6 +15,8 @@
 #include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <signal.h>
 
 #include "smithos/ipc/session_broker_protocol.hpp"
 #include "smithos/ipc/session_broker_server.hpp"
@@ -59,7 +61,16 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     int sockets[2];
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
     smithos::core::Result<void> serverResult;
+    int signalMaskSetupResult = 0;
     std::thread server([&] {
+        // Model the real broker main thread, which blocks these signals and
+        // consumes them through signalfd. Spawned applications must not inherit
+        // this broker-management mask.
+        sigset_t brokerSignalMask;
+        sigemptyset(&brokerSignalMask);
+        sigaddset(&brokerSignalMask, SIGINT);
+        sigaddset(&brokerSignalMask, SIGTERM);
+        signalMaskSetupResult = pthread_sigmask(SIG_BLOCK, &brokerSignalMask, nullptr);
         serverResult = handleLaunchConnection(sockets[1], getuid());
         close(sockets[1]);
     });
@@ -76,12 +87,14 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
 
     server.join();
     EXPECT_TRUE(serverResult.ok());
+    EXPECT_EQ(signalMaskSetupResult, 0);
 
     std::ifstream statusFile("/proc/" + std::to_string(response.value().processId) + "/status");
     ASSERT_TRUE(statusFile.good());
     std::string line;
     bool foundUid = false;
     bool foundGid = false;
+    bool foundSignalMask = false;
     while (std::getline(statusFile, line)) {
         if (line.rfind("Uid:", 0) == 0) {
             std::istringstream values(line.substr(4));
@@ -97,10 +110,18 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
             EXPECT_EQ(real, static_cast<unsigned long>(getgid()));
             EXPECT_EQ(effective, static_cast<unsigned long>(getegid()));
             foundGid = true;
+        } else if (line.rfind("SigBlk:", 0) == 0) {
+            std::istringstream values(line.substr(7));
+            unsigned long long blockedSignals = 0;
+            ASSERT_TRUE(static_cast<bool>(values >> std::hex >> blockedSignals));
+            EXPECT_EQ(blockedSignals, 0u)
+                << "desktop applications must not inherit broker-blocked signals";
+            foundSignalMask = true;
         }
     }
     EXPECT_TRUE(foundUid);
     EXPECT_TRUE(foundGid);
+    EXPECT_TRUE(foundSignalMask);
 
     int status = 0;
     EXPECT_EQ(waitpid(response.value().processId, &status, 0), response.value().processId);
