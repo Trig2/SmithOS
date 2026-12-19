@@ -29,7 +29,7 @@ public:
 
         std::map<std::string, ApplicationMetadata> next;
         for (auto& application : applications) {
-            const auto& id = application.id.value();
+            const std::string id = application.id.value();
             if (application.displayName.empty() ||
                 application.displayName.size() > kMaximumDisplayNameBytes ||
                 application.desktopFilePath.empty() ||
