@@ -490,9 +490,18 @@ Result<void> ApplicationManager::registerSecurityOperations() {
             "application manager has no shared security runtime"));
     }
 
-    auto registered = securityRuntime()->registerApprovedOperation(
+    auto registered = securityRuntime()->registerContextApprovedOperation(
         "application.launch",
-        [this](const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+        [this](const smithos::ipc::DBusCallContext& requester,
+               const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+            // The launch executor receives the original kernel-verified caller
+            // context. Keep the current root-launch denial in launchApplication
+            // until the session broker transport is fully integrated.
+            if (!requester.hasUnixUser || !requester.hasUnixProcess ||
+                requester.processId == 0 || requester.userId == 0) {
+                return Result<void>(SmithError(ErrorCategory::Permission, 0,
+                    "application.launch requires the original verified requester context"));
+            }
             if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "application.launch expects one application ID"));
