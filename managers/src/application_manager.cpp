@@ -327,6 +327,48 @@ public:
             "application not found: " + id));
     }
 
+    Result<int> launchApplicationInSession(
+        const std::string& id, const smithos::ipc::VerifiedUserSession& session) {
+        auto appResult = getApplicationInfo(id);
+        if (!appResult.ok()) return Result<int>(appResult.error());
+
+        const ApplicationInfo& app = appResult.value();
+        if (app.exec.empty()) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "application has no exec command: " + id));
+        }
+        if (app.exec.find_first_of("\\"'\\\\\\n\\r") != std::string::npos) {
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "desktop Exec quoting, escaping, or multiline commands are not supported"));
+        }
+
+        std::vector<std::string> parts;
+        std::stringstream stream(app.exec);
+        std::string part;
+        std::size_t totalArgumentBytes = 0;
+        while (stream >> part) {
+            if (part == "%f" || part == "%u" || part == "%F" || part == "%U")
+                continue;
+            if (part.find('%') != std::string::npos)
+                return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                    "unsupported or embedded desktop Exec field code"));
+            if (part.size() > smithos::ipc::session_broker::kMaximumArgumentBytes ||
+                totalArgumentBytes > smithos::ipc::session_broker::kMaximumTotalArgumentBytes - part.size() ||
+                parts.size() >= smithos::ipc::session_broker::kMaximumArgumentCount + 1)
+                return Result<int>(SmithError(ErrorCategory::InvalidArgument, E2BIG,
+                    "desktop Exec arguments exceed session broker limits"));
+            totalArgumentBytes += part.size();
+            parts.push_back(part);
+        }
+        if (parts.empty() || parts.front().empty() || parts.front().front() != '/')
+            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                "desktop Exec must begin with an absolute executable path"));
+
+        std::vector<std::string> arguments(parts.begin() + 1, parts.end());
+        return smithos::ipc::session_broker::launchInVerifiedSession(
+            session, parts.front(), arguments, 0);
+    }
+
     Result<int> launchApplication(const std::string& id) {
         // Desktop applications must run as the logged-in desktop user, never
         // as root merely because the system manager is privileged.
@@ -520,8 +562,13 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "application.launch expects one application ID"));
             }
-            auto result = executeApprovedMutation("application.launch", [&] { return launchApplication(std::get<std::string>(args[0])); });
-            if (!result.ok()) return Result<void>(result.error());
+            auto launched = executeApprovedMutation("application.launch", [&]() -> Result<void> {
+                auto process = impl_->launchApplicationInSession(
+                    std::get<std::string>(args[0]), session.value());
+                if (!process.ok()) return Result<void>(process.error());
+                return Result<void>(SmithError::Ok());
+            });
+            if (!launched.ok()) return Result<void>(launched.error());
             return Result<void>(SmithError::Ok());
         });
     if (!registered.ok()) return registered;
