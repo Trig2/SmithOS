@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "smithos/runtime/application_registry.hpp"
+#include "smithos/ipc/dbus.hpp"
+
+namespace smithos::runtime {
+
+struct ApprovedLaunchSubmission {
+    std::string approvalRequestId;
+};
+
+// Production adapters must submit through SecurityRuntime's registered
+// context-approved application.launch operation. They must not execute
+// desktop Exec data or call the session broker directly.
+class IApprovedApplicationLauncher {
+public:
+    virtual ~IApprovedApplicationLauncher() = default;
+    virtual smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
+        const ApplicationLaunchRequest& request,
+        const smithos::ipc::DBusCallContext& verifiedRequester) = 0;
+};
+
+class ApplicationExecutionCoordinator {
+public:
+    static constexpr std::size_t kMaximumTrackedExecutions = 10000;
+    static constexpr std::size_t kMaximumApprovalIdBytes = 256;
+
+    ApplicationExecutionCoordinator(
+        ApplicationRegistry& registry, IApprovedApplicationLauncher& launcher);
+
+    // Creates a pending record and requests approval. The supplied caller
+    // context must originate from the D-Bus daemon, never from client fields.
+    smithos::core::Result<ApplicationExecutionHandle> requestLaunch(
+        const ApplicationLaunchRequest& request,
+        const smithos::ipc::DBusCallContext& verifiedRequester);
+
+    smithos::core::Result<ApplicationExecutionHandle> markStarting(
+        std::uint64_t executionId, std::uint32_t brokerRequestId);
+    smithos::core::Result<ApplicationExecutionHandle> markRunning(
+        std::uint64_t executionId, ProcessIncarnation process);
+    smithos::core::Result<ApplicationExecutionHandle> markFailed(
+        std::uint64_t executionId);
+    smithos::core::Result<ApplicationExecutionHandle> markStopPending(
+        std::uint64_t executionId);
+    smithos::core::Result<ApplicationExecutionHandle> markExited(
+        std::uint64_t executionId);
+
+    smithos::core::Result<ApplicationExecutionHandle> find(
+        std::uint64_t executionId) const;
+    std::vector<ApplicationExecutionHandle> snapshot() const;
+
+private:
+    smithos::core::Result<ApplicationExecutionHandle> transition(
+        std::uint64_t executionId, ApplicationExecutionState next);
+
+    ApplicationRegistry& registry_;
+    IApprovedApplicationLauncher& launcher_;
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, ApplicationExecutionHandle> executions_;
+    std::uint64_t nextExecutionId_ = 1;
+};
+
+} // namespace smithos::runtime
