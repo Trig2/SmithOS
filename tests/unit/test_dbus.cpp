@@ -352,8 +352,12 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
                                       methods, registeredSignals).ok());
     EXPECT_FALSE(server.emitSignal("org.smithos.Test", "UnregisteredSignal",
                                    "/org/smithos/Test").ok());
+    EXPECT_FALSE(server.emitSignal("org.smithos.Test", "TestSignal",
+                                   "/org/smithos/Test").ok());
+    EXPECT_FALSE(server.emitSignal("org.smithos.Test", "TestSignal",
+        "/org/smithos/Test", std::vector<DBusValue>{int32_t{7}}).ok());
     EXPECT_TRUE(server.emitSignal("org.smithos.Test", "TestSignal",
-                                  "/org/smithos/Test").ok());
+        "/org/smithos/Test", std::vector<DBusValue>{std::string("payload")}).ok());
 
     std::atomic<bool> dispatch{true};
     std::thread dispatcher([&] {
