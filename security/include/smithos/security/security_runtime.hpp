@@ -77,6 +77,14 @@ public:
 
     // Configure runtime reconciliation before initialize/start. The callback
     // is invoked for each approval request that expires.
+    using ApprovedExecutionResultObserver = std::function<smithos::core::Result<void>(
+        const std::string&, const std::vector<smithos::ipc::DBusValue>&)>;
+
+    // Internal backend observer for trusted typed results. Results are never
+    // returned through the ApprovalService D-Bus method.
+    smithos::core::Result<void> setApprovedExecutionResultObserver(
+        ApprovedExecutionResultObserver observer);
+
     smithos::core::Result<void> setApprovalDecisionObserver(
         ApprovalService::DecisionObserver observer);
     smithos::core::Result<void> setApprovalExpirationObserver(
@@ -97,6 +105,7 @@ private:
     ApprovalExecutionGate executionGate_;
     ApprovalDispatcher approvalDispatcher_;
     ApprovalService::DecisionObserver decisionObserver_;
+    ApprovedExecutionResultObserver approvedExecutionResultObserver_;
     ApprovalService::ExpirationObserver expirationObserver_;
     bool auditInitialized_ = false;
 };
