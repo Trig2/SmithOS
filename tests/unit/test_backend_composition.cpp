@@ -5,7 +5,7 @@
 TEST(BackendCompositionTest, CreatesSecurityAndAllDefaultManagerServices) {
     const auto services = smithos::runtime::BackendComposition::createDefaultServices();
 
-    ASSERT_EQ(services.size(), 8u);
+    ASSERT_EQ(services.size(), 9u);
     EXPECT_EQ(services[0]->id(), "security");
 
     bool hasFilesystem = false;
@@ -40,7 +40,7 @@ TEST(BackendCompositionTest, CreatesSecurityAndAllDefaultManagerServices) {
 TEST(BackendCompositionTest, SecurityStartsBeforeManagers) {
     const auto services = smithos::runtime::BackendComposition::createDefaultServices();
 
-    ASSERT_EQ(services.size(), 8u);
+    ASSERT_EQ(services.size(), 9u);
     EXPECT_LT(services.front()->startupOrder(), services.back()->startupOrder());
     EXPECT_EQ(services.front()->startupOrder(), -100);
     EXPECT_EQ(services.back()->startupOrder(), 100);
