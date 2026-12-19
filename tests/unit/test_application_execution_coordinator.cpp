@@ -243,6 +243,35 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsStaleProcessIncarnationInReceip
     EXPECT_EQ(unchanged.value().state, ApplicationExecutionState::LaunchPending);
 }
 
+TEST(ApplicationExecutionCoordinatorTest, RejectsZeroBrokerIdWithoutChangingExecution) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("receipt-zero-broker");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    ASSERT_TRUE(startTime.ok());
+
+    const std::vector<smithos::ipc::DBusValue> receipt{
+        std::uint32_t{0}, static_cast<std::int32_t>(getpid()),
+        static_cast<std::uint64_t>(startTime.value())};
+    EXPECT_FALSE(coordinator.applyLaunchReceipt(
+        created.value().executionId, receipt).ok());
+
+    auto unchanged = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(unchanged.ok());
+    EXPECT_EQ(unchanged.value().state, ApplicationExecutionState::LaunchPending);
+    EXPECT_EQ(unchanged.value().brokerRequestId, 0u);
+    EXPECT_FALSE(unchanged.value().process.valid());
+}
+
 TEST(ApplicationExecutionCoordinatorTest, RejectsMalformedLaunchReceipt) {
     auto id = ApplicationId::parse("org.example.Editor");
     auto correlation = LaunchCorrelationId::parse("receipt-malformed");
