@@ -62,6 +62,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
     smithos::core::Result<void> serverResult;
     int signalMaskSetupResult = 0;
+    int signalDispositionSetupResult = 0;
     std::thread server([&] {
         // Model the real broker main thread, which blocks these signals and
         // consumes them through signalfd. Spawned applications must not inherit
@@ -78,6 +79,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
         struct sigaction previousTermAction{};
         const int intActionResult = sigaction(SIGINT, &ignoredAction, &previousIntAction);
         const int termActionResult = sigaction(SIGTERM, &ignoredAction, &previousTermAction);
+        signalDispositionSetupResult = (intActionResult == 0 && termActionResult == 0) ? 0 : errno;
         const mode_t previousUmask = umask(0077);
         serverResult = handleLaunchConnection(sockets[1], getuid());
         umask(previousUmask);
@@ -99,6 +101,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     server.join();
     EXPECT_TRUE(serverResult.ok());
     EXPECT_EQ(signalMaskSetupResult, 0);
+    EXPECT_EQ(signalDispositionSetupResult, 0);
 
     std::ifstream statusFile("/proc/" + std::to_string(response.value().processId) + "/status");
     ASSERT_TRUE(statusFile.good());
