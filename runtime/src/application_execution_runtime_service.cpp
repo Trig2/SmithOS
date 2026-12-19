@@ -1,5 +1,6 @@
 #include "smithos/runtime/application_execution_runtime_service.hpp"
 
+#include <chrono>
 #include <utility>
 
 namespace smithos::runtime {
@@ -56,19 +57,47 @@ smithos::core::Result<void> ApplicationExecutionRuntimeService::start() {
             smithos::core::ErrorCategory::Service, 0,
             "application execution runtime must be initialized before start");
     }
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        lifecycleStopRequested_ = false;
+    }
+    try {
+        lifecycleThread_ = std::thread([this] {
+            std::unique_lock<std::mutex> lock(lifecycleMutex_);
+            while (!lifecycleCondition_.wait_for(
+                lock, std::chrono::seconds(1),
+                [this] { return lifecycleStopRequested_; })) {
+                lock.unlock();
+                (void)lifecycleMonitor_.reconcile();
+                lock.lock();
+            }
+        });
+    } catch (const std::exception&) {
+        std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        lifecycleStopRequested_ = true;
+        return smithos::core::SmithError(
+            smithos::core::ErrorCategory::Service, 0,
+            "failed to start application lifecycle reconciliation worker");
+    }
     running_ = true;
     setState(smithos::core::ServiceState::Running);
     return {};
 }
 
 smithos::core::Result<void> ApplicationExecutionRuntimeService::stop() {
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        lifecycleStopRequested_ = true;
+    }
+    lifecycleCondition_.notify_all();
+    if (lifecycleThread_.joinable()) lifecycleThread_.join();
     running_ = false;
     setState(smithos::core::ServiceState::Stopped);
     return {};
 }
 
 smithos::core::Result<void> ApplicationExecutionRuntimeService::shutdown() {
-    running_ = false;
+    (void)stop();
     initialized_ = false;
     setState(smithos::core::ServiceState::Stopped);
     return {};
