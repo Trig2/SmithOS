@@ -68,6 +68,10 @@ public:
 
     smithos::core::Result<ApplicationExecutionHandle> find(
         std::uint64_t executionId) const;
+    // Resolves the opaque approval ID returned by the trusted launcher. A
+    // duplicate match is treated as an integrity error, never guessed.
+    smithos::core::Result<ApplicationExecutionHandle> findByApprovalRequestId(
+        const std::string& approvalRequestId) const;
     std::vector<ApplicationExecutionHandle> snapshot() const;
 
 private:
