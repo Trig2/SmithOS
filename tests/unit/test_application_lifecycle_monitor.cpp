@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <unistd.h>
 #include <set>
 #include <vector>
 
@@ -39,10 +40,13 @@ struct Fixture {
             appId, "Lifecycle", "/usr/share/applications/lifecycle.desktop", true, 0}}).ok());
         auto caller = smithos::ipc::DBusCallContext{};
         caller.sender = ":1.9";
-        caller.userId = 1000;
-        caller.processId = 1234;
+        caller.userId = static_cast<std::uint32_t>(getuid());
+        caller.processId = static_cast<std::uint32_t>(getpid());
         caller.hasUnixUser = true;
         caller.hasUnixProcess = true;
+        auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+        EXPECT_TRUE(startTime.ok());
+        if (startTime.ok()) caller.processStartTimeTicks = startTime.value();
         auto pending = coordinator.requestLaunch({appId, correlationId}, caller);
         EXPECT_TRUE(pending.ok());
         EXPECT_TRUE(coordinator.markStarting(pending.value().executionId, 9).ok());
