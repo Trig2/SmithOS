@@ -663,7 +663,7 @@ Result<void> DbusConnection::emitSignal(const std::string& interface,
             return Result<void>(SmithError(ErrorCategory::NotFound, 0,
                 "signal is not registered: " + member));
         }
-        expectedSignature = signal->signature;
+        expectedSignature = signal->args;
     }
 
     if (!connection_) {
