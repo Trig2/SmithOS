@@ -87,6 +87,28 @@ The broker is a narrow execution boundary, not a general-purpose root-to-user sh
 - Verify approval is consumed once and the exact approved arguments are the ones sent to the broker.
 - Verify launch remains disabled when the broker is unavailable or any identity/session check fails.
 
+## Live deployment verification
+
+Run these checks on a test machine with the broker installed and an active local graphical session. Do not use a production desktop until the checks pass.
+
+1. Install the current build and confirm the installed entry points:
+   `sudo cmake --install build`
+   `test -x /usr/lib/smithos/smithos-session-broker`
+   `test -x /usr/lib/smithos/smithos-session-broker-supervisor`
+   `test -f /etc/xdg/autostart/smithos-session-broker.desktop`
+2. Log out and back in. Confirm that the graphical session starts one supervisor and one broker:
+   `pgrep -a -u "$UID" -f 'smithos-session-broker'`
+3. Inspect logind sessions:
+   `loginctl list-sessions`
+   `loginctl show-session SESSION_ID -p User -p Type -p Active -p Remote -p State -p Leader`
+   Confirm the broker socket exists only under the session ID proven by the broker PID:
+   `find "/run/user/$UID/smithos/sessions" -type s -name broker.sock -printf '%p %m %u\\n'`
+4. Open a second local graphical login for the same UID (for example, a second TTY login without ending the first). Confirm two distinct session IDs and two distinct broker socket paths. Switch between sessions and verify that backend launch requests are routed to the exact active session of the original D-Bus caller, never to the other session.
+5. Terminate the broker unexpectedly in the test session. Confirm the supervisor restarts it with backoff and recreates only that session's socket. Then log out of that session and confirm the broker exits cleanly, its socket is removed, and the supervisor does not restart it. Keep the other session active and confirm its broker remains available.
+6. Run the logind integration tests while both sessions exist. The same-UID concurrent-session test skips unless it can resolve at least two local graphical sessions.
+
+Record the tested desktop environment, display protocol, logind session IDs, and results for launch routing, restart, and logout cleanup before considering the deployment gate satisfied.
+
 ## Enablement gate
 
 Do not remove the existing root-launch denial until all of the following exist: the broker implementation, session-scoped autostart packaging, backend session discovery and routing, peer authentication, exact approval integration, audit integration, and automated integration tests covering the requirements above.
