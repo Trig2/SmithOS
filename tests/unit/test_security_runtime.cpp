@@ -59,3 +59,29 @@ TEST(SecurityRuntimeTest, RejectsMissingExecutor) {
     auto result = runtime.executeApproved("request-id", request, "1000", {});
     EXPECT_FALSE(result.ok());
 }
+
+TEST(SecurityRuntimeTest, AllowsConfiguringApprovedExecutionResultObserverBeforeStartup) {
+    SecurityRuntime runtime;
+    bool called = false;
+    auto configured = runtime.setApprovedExecutionResultObserver(
+        [&called](const std::string& requestId,
+                  const std::vector<smithos::ipc::DBusValue>& receipt)
+            -> smithos::core::Result<void> {
+            called = true;
+            EXPECT_FALSE(requestId.empty());
+            EXPECT_FALSE(receipt.empty());
+            return {};
+        });
+    EXPECT_TRUE(configured.ok());
+    EXPECT_FALSE(called);
+}
+
+TEST(SecurityRuntimeTest, AllowsClearingApprovedExecutionResultObserverBeforeStartup) {
+    SecurityRuntime runtime;
+    ASSERT_TRUE(runtime.setApprovedExecutionResultObserver(
+        [](const std::string&,
+           const std::vector<smithos::ipc::DBusValue>&) {
+            return smithos::core::Result<void>{};
+        }).ok());
+    EXPECT_TRUE(runtime.setApprovedExecutionResultObserver({}).ok());
+}
