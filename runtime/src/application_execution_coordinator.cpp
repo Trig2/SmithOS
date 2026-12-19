@@ -29,6 +29,22 @@ ApplicationExecutionCoordinator::requestLaunch(
     auto principal = requester.verifiedPrincipal();
     if (!principal.ok()) return principal.error();
 
+    // The D-Bus dispatch layer captures this incarnation when it resolves
+    // the sender. Re-check immediately before accepting the launch request so
+    // a delayed/stale context cannot authorize a recycled PID.
+    if (requester.processStartTimeTicks == 0) {
+        return coordinatorError(ErrorCategory::Permission,
+            "launch requires a verified caller process incarnation");
+    }
+    auto currentStartTime = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(requester.processId),
+        static_cast<uid_t>(requester.userId));
+    if (!currentStartTime.ok() ||
+        currentStartTime.value() != requester.processStartTimeTicks) {
+        return coordinatorError(ErrorCategory::Permission,
+            "verified caller process incarnation is no longer current");
+    }
+
     auto metadata = registry_.find(request.applicationId);
     if (!metadata.ok()) return metadata.error();
     if (!metadata.value().launchable) {
