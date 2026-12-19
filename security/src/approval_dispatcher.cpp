@@ -32,7 +32,8 @@ smithos::core::Result<void> ApprovalDispatcher::registerOperation(
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (executors_.find(operation) != executors_.end()) {
+    if (executors_.find(operation) != executors_.end() ||
+        contextExecutors_.find(operation) != contextExecutors_.end()) {
         return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
             "trusted operation is already registered: " + operation));
     }
