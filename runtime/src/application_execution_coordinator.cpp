@@ -148,6 +148,28 @@ ApplicationExecutionCoordinator::markStarting(std::uint64_t id, std::uint32_t br
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markStarting(
+    std::uint64_t id, std::uint32_t brokerId, ProcessIncarnation process) {
+    if (brokerId == 0 || !process.valid()) return coordinatorError(
+        smithos::core::ErrorCategory::InvalidArgument,
+        "broker acknowledgement requires a nonzero request ID and valid process incarnation");
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        smithos::core::ErrorCategory::NotFound, "application execution was not found");
+    if (!canTransition(found->second.state, ApplicationExecutionState::Starting)) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "invalid application execution state transition");
+    }
+    // Publish the broker acknowledgement and exact process identity together:
+    // lifecycle reconciliation must never observe Starting with a PID-only record.
+    found->second.state = ApplicationExecutionState::Starting;
+    found->second.brokerRequestId = brokerId;
+    found->second.process = process;
+    return found->second;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::markRunning(std::uint64_t id, ProcessIncarnation process) {
     if (!process.valid()) return coordinatorError(
         smithos::core::ErrorCategory::InvalidArgument,
