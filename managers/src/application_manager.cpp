@@ -628,6 +628,29 @@ Result<void> ApplicationManager::registerMethods() {
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().id});
          }},
+        {"RequestApplicationLaunch", "ss", "t",
+         DBusMethodInfo::LegacyHandler{},
+         DBusMethodInfo::TypedHandler{},
+         [this](const smithos::ipc::DBusCallContext& caller,
+                const std::vector<smithos::ipc::DBusValue>& args)
+             -> Result<std::vector<smithos::ipc::DBusValue>> {
+             if (args.size() != 2 ||
+                 !std::holds_alternative<std::string>(args[0]) ||
+                 !std::holds_alternative<std::string>(args[1])) {
+                 return SmithError(ErrorCategory::InvalidArgument, EINVAL,
+                     "RequestApplicationLaunch expects application ID and correlation ID");
+             }
+             if (!executionLaunchHandler_) {
+                 return SmithError(ErrorCategory::Service, ENOTSUP,
+                     "application execution runtime is unavailable");
+             }
+             auto requested = executionLaunchHandler_(
+                 std::get<std::string>(args[0]),
+                 std::get<std::string>(args[1]), caller);
+             if (!requested.ok()) return requested.error();
+             return std::vector<smithos::ipc::DBusValue>{
+                 static_cast<std::uint64_t>(requested.value())};
+         }},
         {"LaunchApplication", "s", "i",
          [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
              if (args.size() != 1) return Result<std::vector<std::string>>(SmithError(ErrorCategory::InvalidArgument, EINVAL, "LaunchApplication expects one desktop ID"));
