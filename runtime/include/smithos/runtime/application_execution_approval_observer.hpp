@@ -14,6 +14,7 @@ class ApplicationExecutionApprovalObserver final {
 public:
     explicit ApplicationExecutionApprovalObserver(
         ApplicationExecutionCoordinator& coordinator);
+    ~ApplicationExecutionApprovalObserver();
 
     smithos::security::ApprovalService::DecisionObserver decisionObserver();
     smithos::security::ApprovalService::ExpirationObserver expirationObserver();
