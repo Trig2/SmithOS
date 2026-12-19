@@ -2,13 +2,13 @@
 
 ## Status
 
-Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-user listener, unprivileged broker accept loop, broker executable, a systemd user unit attached to graphical-session.target, and a logind-backed caller-session resolver. The resolver maps the authenticated caller PID to a logind session and validates UID, active/local state, graphical type, user class, and the standard /run/user/<uid> runtime directory ownership/mode. Backend broker routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-session listener, unprivileged broker accept loop, broker executable, a systemd user unit attached to graphical-session.target, and a logind-backed caller-session resolver. The resolver maps the authenticated caller PID to a logind session and validates UID, active/local state, graphical type, user class, and the standard /run/user/<uid> runtime directory ownership/mode. Backend broker routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
 
 ## Current implementation boundary
 
-**Deployment is intentionally gated.** The broker executable is built, but its user unit is not installed by CMake and must not be enabled manually. A `systemd --user` manager is shared by all sessions of one UID; attaching one singleton service to `graphical-session.target` does not prove which graphical session supplied its environment. The current listener path (`$XDG_RUNTIME_DIR/smithos/session-broker.sock`) is likewise per-UID, not per-session. Installing or starting this prototype as a launch endpoint would therefore create incorrect routing for multi-session users.
+**Deployment is intentionally gated.** The broker executable is built, but its user unit is not installed by CMake and must not be enabled manually. A `systemd --user` manager is shared by all sessions of one UID; attaching one singleton service to `graphical-session.target` does not prove which graphical session supplied its environment. The listener now uses `$XDG_RUNTIME_DIR/smithos/sessions/<logind-session-id>/broker.sock`; the broker derives its own session from its PID and does not accept a session ID from the environment or IPC. Installing or starting this prototype as a launch endpoint would therefore create incorrect routing for multi-session users.
 
-The next required design step is a session-scoped activation/registration mechanism in which the broker proves its own logind session from its PID, creates a session-specific endpoint, and the backend derives that exact endpoint from the authenticated caller PID/session. It must not accept session IDs or runtime paths supplied by clients. Until that mechanism and its integration tests exist, launch stays disabled.
+The remaining routing step is for the backend to resolve the authenticated caller PID and connect to this exact session endpoint, then revalidate the endpoint owner and broker peer credentials. Session-scoped activation/registration and backend integration are not yet complete. Until those mechanisms and their integration tests exist, launch stays disabled.
 
 
 `resolveGraphicalSession()` in `ipc/logind_session.*` is a fail-closed identity/session validation primitive. It is not yet called by the D-Bus backend, does not connect to the broker socket, and does not prove that a per-user broker is bound to the caller's particular session when one UID has multiple graphical sessions. Do not enable the broker service or remove root-launch denial on the strength of this resolver alone.
@@ -32,7 +32,7 @@ The broker is a narrow execution boundary, not a general-purpose root-to-user sh
 2. The backend derives the caller's unique D-Bus name, Unix UID, and PID from D-Bus daemon credentials. Missing credentials fail closed.
 3. The backend resolves that PID to a logind session and verifies that the session belongs to the derived UID, is local, active, graphical, and has a valid user runtime directory. A client-supplied session identifier is never authoritative.
 4. SmithOS policy evaluates the exact launch operation and arguments. The existing explicit-approval flow must bind approval to the caller identity, operation, and canonical typed arguments. No launch request reaches the broker before successful approval.
-5. The backend connects to the broker associated with the verified UID using a private, per-user Unix-domain IPC endpoint. It must not construct a runtime path from an untrusted request field.
+5. The backend connects to the broker associated with the verified UID using the endpoint `$XDG_RUNTIME_DIR/smithos/sessions/<verified-session-id>/broker.sock`, derived exclusively from the authenticated caller PID and logind. It must not construct a runtime path from an untrusted request field.
 6. The broker authenticates the peer using kernel-supplied Unix peer credentials and accepts launch requests only from the privileged backend identity. It does not trust a UID field in the message.
 7. The broker validates the complete request again, launches the process as its own UID, and returns a bounded result. It never changes UID to another account and never invokes a shell.
 8. The backend records the launch outcome in the audit log and returns the result to the original caller.
@@ -53,7 +53,7 @@ The broker is a narrow execution boundary, not a general-purpose root-to-user sh
 
 ## Service and deployment requirements
 
-- Run one broker instance per logged-in graphical user using the packaged systemd user service (`packaging/systemd/smithos-session-broker.service`), attached to `graphical-session.target`, not as root.
+- Run one broker instance per active graphical logind session, not one per UID. A generic `systemd --user` singleton is insufficient because its manager is shared across sessions; session-scoped activation remains to be implemented.
 - Install the broker binary under `/usr/lib/smithos` and the unit under `/usr/lib/systemd/user` with administrator-controlled ownership and permissions. The unit starts the executable as the logged-in user; it does not grant privilege.
 - The broker must verify its effective UID is nonzero and matches the owner of its runtime directory before accepting requests.
 - The backend must use logind/session metadata and filesystem ownership checks when locating the broker endpoint. It must reject stale runtime paths and inactive or remote sessions.
