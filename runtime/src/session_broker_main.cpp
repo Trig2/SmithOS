@@ -3,29 +3,34 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-
 #include <sys/signalfd.h>
 #include <unistd.h>
 
 #include "smithos/core/logging.hpp"
+#include "smithos/ipc/logind_session.hpp"
 #include "smithos/ipc/session_broker_listener.hpp"
 #include "smithos/ipc/session_broker_server.hpp"
 
 int main() {
+    using namespace smithos::ipc;
     using namespace smithos::ipc::session_broker;
 
-    // This process is a per-user launch boundary. It must never be installed
-    // or started with elevated credentials.
     if (geteuid() == 0 || getuid() != geteuid()) {
-        SMITHOS_CRITICAL("session-broker",
-            "refusing to run as root or with mismatched real/effective UID");
+        SMITHOS_CRITICAL("session-broker", "refusing root or mismatched real/effective identity");
         return 1;
     }
 
-    const char* runtimeDirectory = std::getenv("XDG_RUNTIME_DIR");
-    if (runtimeDirectory == nullptr || runtimeDirectory[0] != '/') {
-        SMITHOS_CRITICAL("session-broker",
-            "XDG_RUNTIME_DIR must be an absolute path supplied by the user service manager");
+    // Prove this broker process belongs to one active local graphical logind
+    // session. Never accept a session ID or runtime path from its environment.
+    auto session = resolveGraphicalSession(getpid(), geteuid());
+    if (!session.ok()) {
+        SMITHOS_CRITICAL("session-broker", "cannot prove broker graphical session: " +
+                         session.error().message());
+        return 1;
+    }
+    const char* runtimeEnv = std::getenv("XDG_RUNTIME_DIR");
+    if (!runtimeEnv || session.value().runtimePath != runtimeEnv) {
+        SMITHOS_CRITICAL("session-broker", "environment runtime directory does not match verified logind runtime");
         return 1;
     }
 
@@ -33,48 +38,37 @@ int main() {
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
-    const int maskResult = sigprocmask(SIG_BLOCK, &signals, nullptr);
-    if (maskResult != 0) {
-        SMITHOS_CRITICAL("session-broker",
-            std::string("could not block shutdown signals: ") + std::strerror(errno));
+    if (sigprocmask(SIG_BLOCK, &signals, nullptr) != 0) {
+        SMITHOS_CRITICAL("session-broker", std::string("could not block shutdown signals: ") + std::strerror(errno));
         return 1;
     }
-
     const int signalFd = signalfd(-1, &signals, SFD_CLOEXEC | SFD_NONBLOCK);
     if (signalFd < 0) {
-        SMITHOS_CRITICAL("session-broker",
-            std::string("could not create shutdown signal descriptor: ") + std::strerror(errno));
+        SMITHOS_CRITICAL("session-broker", std::string("could not create signal descriptor: ") + std::strerror(errno));
         return 1;
     }
 
-    auto listener = createUserSessionListener(runtimeDirectory, geteuid());
+    auto listener = createUserSessionListener(
+        session.value().runtimePath, session.value().sessionId, geteuid());
     if (!listener.ok()) {
-        SMITHOS_CRITICAL("session-broker",
-            "could not create secure user-session listener: " + listener.error().message());
+        SMITHOS_CRITICAL("session-broker", "could not create session-bound listener: " +
+                         listener.error().message());
         close(signalFd);
         return 1;
     }
+    SMITHOS_INFO("session-broker", "session-bound launch broker listening for logind session " +
+                 session.value().sessionId);
 
-    SMITHOS_INFO("session-broker", "user-session launch broker is listening");
-
-    // The privileged system backend is the only accepted peer. The broker
-    // itself always remains under the logged-in user's UID.
     auto result = runSessionBroker(listener.value().descriptor, 0, signalFd);
-
-    auto closeResult = closeUserSessionListener(listener.value());
+    auto cleanup = closeUserSessionListener(listener.value());
     close(signalFd);
-
     if (!result.ok()) {
-        SMITHOS_ERROR("session-broker", "broker accept loop stopped: " +
-                      result.error().message());
+        SMITHOS_ERROR("session-broker", "broker stopped: " + result.error().message());
         return 1;
     }
-    if (!closeResult.ok()) {
-        SMITHOS_ERROR("session-broker", "listener cleanup failed: " +
-                      closeResult.error().message());
+    if (!cleanup.ok()) {
+        SMITHOS_ERROR("session-broker", "listener cleanup failed: " + cleanup.error().message());
         return 1;
     }
-
-    SMITHOS_INFO("session-broker", "user-session launch broker stopped cleanly");
     return 0;
 }
