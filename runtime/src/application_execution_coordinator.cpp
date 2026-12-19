@@ -350,6 +350,40 @@ ApplicationExecutionCoordinator::findByApprovalRequestId(
     return *match;
 }
 
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markFailedByApprovalRequestId(
+    const std::string& approvalRequestId) {
+    using smithos::core::ErrorCategory;
+    if (approvalRequestId.empty() ||
+        approvalRequestId.size() > kMaximumApprovalIdBytes) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "approval request ID is empty or exceeds the supported limit");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto match = executions_.end();
+    for (auto candidate = executions_.begin();
+         candidate != executions_.end(); ++candidate) {
+        if (candidate->second.approvalRequestId != approvalRequestId) continue;
+        if (match != executions_.end()) {
+            return coordinatorError(ErrorCategory::Service,
+                "approval request ID is bound to multiple execution records");
+        }
+        match = candidate;
+    }
+    if (match == executions_.end()) {
+        return coordinatorError(ErrorCategory::NotFound,
+            "no application execution is bound to the approval request ID");
+    }
+    if (!canTransition(match->second.state, ApplicationExecutionState::Failed)) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "approval failure cannot change an execution that has already advanced");
+    }
+
+    match->second.state = ApplicationExecutionState::Failed;
+    return match->second;
+}
+
 std::vector<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
