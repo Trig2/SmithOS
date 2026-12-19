@@ -331,7 +331,8 @@ public:
     Result<int> launchApplicationInSession(
         const std::string& id,
         const smithos::ipc::VerifiedUserSession& session,
-        const smithos::ipc::DBusCallContext& requester) {
+        const smithos::ipc::DBusCallContext& requester,
+        uint32_t* brokerRequestId) {
         auto appResult = getApplicationInfo(id);
         if (!appResult.ok()) return Result<int>(appResult.error());
 
@@ -385,7 +386,7 @@ public:
 
         std::vector<std::string> arguments(parts.begin() + 1, parts.end());
         return smithos::ipc::session_broker::launchInVerifiedSession(
-            session, parts.front(), arguments, 0);
+            session, parts.front(), arguments, 0, brokerRequestId);
     }
 
     Result<int> launchApplication(const std::string& id) {
@@ -583,13 +584,15 @@ Result<void> ApplicationManager::registerSecurityOperations() {
             }
             const std::string applicationId = std::get<std::string>(args[0]);
             auto launched = executeApprovedMutation("application.launch", [&]() -> Result<void> {
+                uint32_t brokerRequestId = 0;
                 auto process = impl_->launchApplicationInSession(
-                    applicationId, session.value(), requester);
+                    applicationId, session.value(), requester, &brokerRequestId);
                 const std::string auditUser = std::to_string(requester.userId);
                 const std::string launchAuditContext =
                     "application=" + applicationId +
                     "; session=" + session.value().sessionId +
                     "; requester_pid=" + std::to_string(requester.processId) +
+                    "; broker_request_id=" + std::to_string(brokerRequestId) +
                     "; requester_start_ticks=" +
                         std::to_string(requester.processStartTimeTicks);
                 if (!process.ok()) {
