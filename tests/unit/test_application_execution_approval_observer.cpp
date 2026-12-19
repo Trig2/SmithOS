@@ -100,3 +100,25 @@ TEST(ApplicationExecutionApprovalObserverTest, ExpiryFailsMatchingPendingExecuti
     ASSERT_TRUE(state.ok());
     EXPECT_EQ(state.value().state, ApplicationExecutionState::Failed);
 }
+
+TEST(ApplicationExecutionApprovalObserverTest, CallbacksDoNotRetainDestroyedObserver) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    smithos::security::ApprovalService::DecisionObserver decision;
+    smithos::security::ApprovalService::ExpirationObserver expiry;
+    {
+        ApplicationExecutionApprovalObserver observer(coordinator);
+        decision = observer.decisionObserver();
+        expiry = observer.expirationObserver();
+    }
+
+    auto decisionResult = decision("observer-approval", false);
+    ASSERT_FALSE(decisionResult.ok());
+    EXPECT_EQ(decisionResult.error().category(),
+              smithos::core::ErrorCategory::Service);
+
+    auto expiryResult = expiry("observer-approval");
+    ASSERT_FALSE(expiryResult.ok());
+    EXPECT_EQ(expiryResult.error().category(),
+              smithos::core::ErrorCategory::Service);
+}
