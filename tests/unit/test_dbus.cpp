@@ -418,6 +418,12 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     EXPECT_EQ(std::get<uint32_t>(typedReply[1]), static_cast<uint32_t>(getuid()));
     EXPECT_EQ(std::get<uint32_t>(typedReply[2]), static_cast<uint32_t>(getpid()));
 
+    const std::string uniqueDestination = std::get<std::string>(typedReply[0]);
+    EXPECT_TRUE(server.emitSignalTo(uniqueDestination, interface, "TestSignal", path,
+        std::vector<DBusValue>{std::string("private-payload")}).ok());
+    EXPECT_FALSE(server.emitSignalTo("org.smithos.TestTransport", interface, "TestSignal", path,
+        std::vector<DBusValue>{std::string("must-not-broadcast")}).ok());
+
     typedReply.clear();
     auto deniedCall = client.callMethod(destination, path, interface, "DeniedEcho",
                                         std::vector<DBusValue>{}, typedReply);
