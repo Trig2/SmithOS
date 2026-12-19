@@ -581,10 +581,35 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
                     "application.launch expects one application ID"));
             }
+            const std::string applicationId = std::get<std::string>(args[0]);
             auto launched = executeApprovedMutation("application.launch", [&]() -> Result<void> {
                 auto process = impl_->launchApplicationInSession(
-                    std::get<std::string>(args[0]), session.value(), requester);
-                if (!process.ok()) return Result<void>(process.error());
+                    applicationId, session.value(), requester);
+                const std::string auditUser = std::to_string(requester.userId);
+                if (!process.ok()) {
+                    auto audit = securityRuntime()->auditLogger().logToolExecution(
+                        auditUser, "applications", "application.launch",
+                        "application=" + applicationId + "; session=" + session.value().sessionId,
+                        false, process.error().message());
+                    if (!audit.ok()) {
+                        return Result<void>(SmithError(ErrorCategory::Database, audit.error().code(),
+                            "launch failed and its outcome could not be audited: " + audit.error().message()));
+                    }
+                    return Result<void>(process.error());
+                }
+
+                auto audit = securityRuntime()->auditLogger().logToolExecution(
+                    auditUser, "applications", "application.launch",
+                    "application=" + applicationId + "; session=" + session.value().sessionId +
+                        "; pid=" + std::to_string(process.value()),
+                    true);
+                if (!audit.ok()) {
+                    // The process already exists. Report the audit failure
+                    // explicitly rather than pretending the launch was rolled back.
+                    return Result<void>(SmithError(ErrorCategory::Database, audit.error().code(),
+                        "application launched as PID " + std::to_string(process.value()) +
+                        " but launch-result auditing failed: " + audit.error().message()));
+                }
                 return Result<void>(SmithError::Ok());
             });
             if (!launched.ok()) return Result<void>(launched.error());
