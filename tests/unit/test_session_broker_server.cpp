@@ -88,7 +88,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
         close(sockets[1]);
     });
 
-    auto packet = encodeLaunchRequest({105, "/usr/bin/sleep", {"1"}});
+    auto packet = encodeLaunchRequest({105, "/usr/bin/sleep", {"3"}});
     ASSERT_TRUE(packet.ok());
     ASSERT_TRUE(sendPacket(sockets[0], packet.value()).ok());
     auto responsePacket = receivePacket(sockets[0]);
