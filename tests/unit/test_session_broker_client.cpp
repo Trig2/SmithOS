@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <string>
 #include <sys/stat.h>
