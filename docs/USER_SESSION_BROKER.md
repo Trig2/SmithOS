@@ -6,6 +6,11 @@ Partially implemented Phase 3 user-session launch boundary. The repository now c
 
 ## Current implementation boundary
 
+**Deployment is intentionally gated.** The broker executable is built, but its user unit is not installed by CMake and must not be enabled manually. A `systemd --user` manager is shared by all sessions of one UID; attaching one singleton service to `graphical-session.target` does not prove which graphical session supplied its environment. The current listener path (`$XDG_RUNTIME_DIR/smithos/session-broker.sock`) is likewise per-UID, not per-session. Installing or starting this prototype as a launch endpoint would therefore create incorrect routing for multi-session users.
+
+The next required design step is a session-scoped activation/registration mechanism in which the broker proves its own logind session from its PID, creates a session-specific endpoint, and the backend derives that exact endpoint from the authenticated caller PID/session. It must not accept session IDs or runtime paths supplied by clients. Until that mechanism and its integration tests exist, launch stays disabled.
+
+
 `resolveGraphicalSession()` in `ipc/logind_session.*` is a fail-closed identity/session validation primitive. It is not yet called by the D-Bus backend, does not connect to the broker socket, and does not prove that a per-user broker is bound to the caller's particular session when one UID has multiple graphical sessions. Do not enable the broker service or remove root-launch denial on the strength of this resolver alone.
 
 ## Security objective
