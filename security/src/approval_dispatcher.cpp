@@ -275,6 +275,31 @@ smithos::core::Result<void> ApprovalDispatcher::executeStored(
     return execute(requestId, trustedRequesterPrincipal, operation, arguments, auditUserId);
 }
 
+smithos::core::Result<bool> ApprovalDispatcher::storedExecutionHasResult(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+    if (requestId.empty() || trustedRequesterPrincipal.empty()) {
+        return Result<bool>(dispatcherError(ErrorCategory::InvalidArgument,
+            "stored execution inspection requires request ID and trusted requester"));
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    purgeExpiredLocked(std::chrono::system_clock::now());
+    const auto pending = requests_.find(requestId);
+    if (pending == requests_.end()) {
+        return Result<bool>(dispatcherError(ErrorCategory::NotFound,
+            "approval request is unknown to this dispatcher"));
+    }
+    if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal) {
+        return Result<bool>(dispatcherError(ErrorCategory::Permission,
+            "approval request belongs to a different requester"));
+    }
+    return contextResultExecutors_.find(pending->second.request.operation) !=
+        contextResultExecutors_.end();
+}
+
 smithos::core::Result<std::vector<smithos::ipc::DBusValue>>
 ApprovalDispatcher::executeStoredWithResult(
     const std::string& requestId,
