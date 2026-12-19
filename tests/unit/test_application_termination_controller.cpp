@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <unistd.h>
 #include <signal.h>
 #include <vector>
 
@@ -35,8 +36,13 @@ struct Fixture {
         EXPECT_TRUE(registry.replaceSnapshot({ApplicationMetadata{
             app, "Termination", "/usr/share/applications/termination.desktop", true, 0}}).ok());
         smithos::ipc::DBusCallContext caller;
-        caller.sender = ":1.10"; caller.userId = 1000; caller.processId = 2345;
+        caller.sender = ":1.10";
+        caller.userId = static_cast<std::uint32_t>(getuid());
+        caller.processId = static_cast<std::uint32_t>(getpid());
         caller.hasUnixUser = true; caller.hasUnixProcess = true;
+        auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+        EXPECT_TRUE(startTime.ok());
+        if (startTime.ok()) caller.processStartTimeTicks = startTime.value();
         auto pending = coordinator.requestLaunch({app, correlation}, caller);
         EXPECT_TRUE(pending.ok());
         EXPECT_TRUE(coordinator.markStarting(pending.value().executionId, 11).ok());
