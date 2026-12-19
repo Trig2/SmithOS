@@ -3,6 +3,9 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 #include "smithos/managers/manager_service.hpp"
 #include "smithos/system/capabilities.hpp"
@@ -46,6 +49,10 @@ private:
     class FileSystemCapabilityImpl;
     std::unique_ptr<FileSystemCapabilityImpl> impl_;
     std::map<std::string, int> watchDescriptors_;
+    int watchFd_ = -1;
+    std::atomic<bool> watchRunning_{false};
+    std::thread watchThread_;
+    std::mutex watchMutex_;
 };
 
 }
