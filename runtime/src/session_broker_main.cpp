@@ -2,7 +2,11 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <poll.h>
 #include <string>
+#include <thread>
+#include <systemd/sd-login.h>
 #include <sys/signalfd.h>
 #include <unistd.h>
 
@@ -10,6 +14,39 @@
 #include "smithos/ipc/logind_session.hpp"
 #include "smithos/ipc/session_broker_listener.hpp"
 #include "smithos/ipc/session_broker_server.hpp"
+
+namespace {
+void requestShutdown(int descriptor) {
+    const unsigned char byte = 1;
+    // The pipe is nonblocking. EAGAIN means shutdown is already pending.
+    (void)write(descriptor, &byte, sizeof(byte));
+}
+
+bool stillInVerifiedSession(const std::string& expectedSession) {
+    char* rawSession = nullptr;
+    const int result = sd_pid_get_session(getpid(), &rawSession);
+    if (result < 0 || rawSession == nullptr) {
+        std::free(rawSession);
+        return false;
+    }
+    const std::string currentSession(rawSession);
+    std::free(rawSession);
+    if (currentSession != expectedSession) return false;
+
+    const int active = sd_session_is_active(expectedSession.c_str());
+    if (active <= 0) return false;
+
+    char* rawState = nullptr;
+    const int stateResult = sd_session_get_state(expectedSession.c_str(), &rawState);
+    if (stateResult < 0 || rawState == nullptr) {
+        std::free(rawState);
+        return false;
+    }
+    const bool sessionActive = std::strcmp(rawState, "active") == 0;
+    std::free(rawState);
+    return sessionActive;
+}
+} // namespace
 
 int main() {
     using namespace smithos::ipc;
@@ -28,6 +65,7 @@ int main() {
                          session.error().message());
         return 1;
     }
+    const std::string sessionId = session.value().sessionId;
     const char* runtimeEnv = std::getenv("XDG_RUNTIME_DIR");
     if (!runtimeEnv || session.value().runtimePath != runtimeEnv) {
         SMITHOS_CRITICAL("session-broker", "environment runtime directory does not match verified logind runtime");
@@ -48,19 +86,59 @@ int main() {
         return 1;
     }
 
-    auto listener = createUserSessionListener(
-        session.value().runtimePath, session.value().sessionId, geteuid());
-    if (!listener.ok()) {
-        SMITHOS_CRITICAL("session-broker", "could not create session-bound listener: " +
-                         listener.error().message());
+    int shutdownPipe[2]{-1, -1};
+    if (pipe2(shutdownPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+        SMITHOS_CRITICAL("session-broker", std::string("could not create shutdown pipe: ") + std::strerror(errno));
         close(signalFd);
         return 1;
     }
-    SMITHOS_INFO("session-broker", "session-bound launch broker listening for logind session " +
-                 session.value().sessionId);
 
-    auto result = runSessionBroker(listener.value().descriptor, 0, signalFd);
+    auto listener = createUserSessionListener(
+        session.value().runtimePath, sessionId, geteuid());
+    if (!listener.ok()) {
+        SMITHOS_CRITICAL("session-broker", "could not create session-bound listener: " +
+                         listener.error().message());
+        close(shutdownPipe[0]);
+        close(shutdownPipe[1]);
+        close(signalFd);
+        return 1;
+    }
+
+    // A session-scoped autostart process must not outlive the logind session
+    // that authorized its socket. Check both PID-to-session attribution and
+    // the live active/state flags; on logout or session replacement, stop the
+    // accept loop so its listener is removed by the normal inode-safe cleanup.
+    std::atomic<bool> monitorStop{false};
+    std::thread monitor([&] {
+        while (!monitorStop.load(std::memory_order_relaxed)) {
+            pollfd signal{signalFd, POLLIN, 0};
+            const int ready = poll(&signal, 1, 1000);
+            if (ready > 0 && (signal.revents & POLLIN)) {
+                signalfd_siginfo info{};
+                (void)read(signalFd, &info, sizeof(info));
+                requestShutdown(shutdownPipe[1]);
+                return;
+            }
+            if (ready < 0 && errno != EINTR) {
+                requestShutdown(shutdownPipe[1]);
+                return;
+            }
+            if (!stillInVerifiedSession(sessionId)) {
+                SMITHOS_INFO("session-broker", "verified logind session ended or became inactive; stopping broker");
+                requestShutdown(shutdownPipe[1]);
+                return;
+            }
+        }
+    });
+
+    SMITHOS_INFO("session-broker", "session-bound launch broker listening for logind session " + sessionId);
+    auto result = runSessionBroker(listener.value().descriptor, 0, shutdownPipe[0]);
+
+    monitorStop.store(true, std::memory_order_relaxed);
+    if (monitor.joinable()) monitor.join();
     auto cleanup = closeUserSessionListener(listener.value());
+    close(shutdownPipe[0]);
+    close(shutdownPipe[1]);
     close(signalFd);
     if (!result.ok()) {
         SMITHOS_ERROR("session-broker", "broker stopped: " + result.error().message());
