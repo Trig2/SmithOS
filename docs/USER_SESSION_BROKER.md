@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-session listener, unprivileged broker accept loop, broker executable, a systemd user unit attached to graphical-session.target, and a logind-backed caller-session resolver. The resolver maps the authenticated caller PID to a logind session and validates UID, active/local state, graphical type, user class, and the standard /run/user/<uid> runtime directory ownership/mode. Backend broker routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root.
+Partially implemented Phase 3 user-session launch boundary. The repository now contains a versioned IPC protocol, secure per-session listener, unprivileged broker accept loop, broker executable, a prototype systemd user unit (not installed), and a logind-backed caller-session resolver. The resolver maps the authenticated caller PID to a logind session and validates UID, active/local state, graphical type, user class, and the standard /run/user/<uid> runtime directory ownership/mode. Backend broker routing, exact approval-to-broker integration, end-to-end audit integration, and multi-session integration tests are still outstanding. The privileged backend must continue to reject process and desktop-application launches when its effective UID is root. The broker binary now proves its own logind session from its PID and binds a distinct socket beneath that session ID.
 
 ## Current implementation boundary
 
