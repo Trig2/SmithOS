@@ -28,7 +28,7 @@ public:
     ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                     PolkitAuthority& authority,
                     ApprovedExecutionHandler executeApproved,
-                    DecisionObserver decisionObserver = {});
+                    DecisionObserver decisionObserver = {},\n                    ExpirationObserver expirationObserver = {});
     ~ApprovalService() override;
 
     ApprovalService(const ApprovalService&) = delete;
@@ -59,7 +59,7 @@ private:
     PolkitApprovalAuthenticator authenticator_;
     ApprovalBroker broker_;
     ApprovedExecutionHandler executeApproved_;
-    DecisionObserver decisionObserver_;
+    DecisionObserver decisionObserver_;\n    ExpirationObserver expirationObserver_;
     smithos::ipc::DbusConnection dbus_;
     std::atomic<bool> running_{false};
     std::thread eventThread_;
