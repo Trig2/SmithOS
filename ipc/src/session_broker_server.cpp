@@ -146,9 +146,16 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     }
     sigset_t childSignalMask;
     sigemptyset(&childSignalMask);
+    sigset_t childDefaultSignals;
+    sigemptyset(&childDefaultSignals);
+    sigaddset(&childDefaultSignals, SIGINT);
+    sigaddset(&childDefaultSignals, SIGTERM);
     spawnError = posix_spawnattr_setsigmask(&spawnAttributes, &childSignalMask);
     if (spawnError == 0)
-        spawnError = posix_spawnattr_setflags(&spawnAttributes, POSIX_SPAWN_SETSIGMASK);
+        spawnError = posix_spawnattr_setsigdefault(&spawnAttributes, &childDefaultSignals);
+    if (spawnError == 0)
+        spawnError = posix_spawnattr_setflags(
+            &spawnAttributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
     if (spawnError != 0) {
         posix_spawnattr_destroy(&spawnAttributes);
         posix_spawn_file_actions_destroy(&fileActions);
