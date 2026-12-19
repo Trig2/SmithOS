@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <thread>
+#include <chrono>
 
 using namespace smithos::managers;
 
@@ -454,4 +456,48 @@ TEST(FilesystemManagerTest, SearchDoesNotFollowDirectorySymlinks) {
 
     fs::remove_all(directory);
     ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(FilesystemManagerTest, WatchesAndUnwatchesRealDirectories) {
+    setupTest();
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() /
+        ("smithos_watch_test_" + std::to_string(getpid()));
+    fs::remove_all(root);
+    ASSERT_TRUE(fs::create_directories(root));
+
+    FilesystemManager manager;
+    ASSERT_TRUE(manager.watchDirectory(root.string()).ok());
+    auto duplicate = manager.watchDirectory(root.string());
+    EXPECT_FALSE(duplicate.ok());
+    EXPECT_EQ(duplicate.error().code(), EEXIST);
+
+    // Exercise the inotify reader while the watch is active.
+    std::ofstream(root / "created.txt") << "watch event";
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+    ASSERT_TRUE(manager.unwatchDirectory(root.string()).ok());
+    auto missing = manager.unwatchDirectory(root.string());
+    EXPECT_FALSE(missing.ok());
+    EXPECT_EQ(missing.error().code(), ENOENT);
+    fs::remove_all(root);
+}
+
+TEST(FilesystemManagerTest, RejectsSymlinkDirectoryWatches) {
+    setupTest();
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() /
+        ("smithos_watch_symlink_" + std::to_string(getpid()));
+    const fs::path target = root / "target";
+    const fs::path link = root / "link";
+    fs::remove_all(root);
+    ASSERT_TRUE(fs::create_directories(target));
+    ASSERT_TRUE(fs::create_directory_symlink(target, link));
+
+    FilesystemManager manager;
+    auto result = manager.watchDirectory(link.string());
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), ENOTDIR);
+    fs::remove_all(root);
 }
