@@ -564,3 +564,76 @@ TEST(ApprovalDispatcherTest, ConcurrentOptionalDispatchExecutesApprovedOperation
     EXPECT_EQ(executions.load(), 1);
     EXPECT_EQ(successes.load(), 1);
 }
+
+
+TEST(ApprovalDispatcherTest, NotifiesRuntimeWhenConsumedTypedExecutorFails) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    int executions = 0;
+    int failures = 0;
+    std::string observedId;
+    std::string observedReason;
+    dispatcher.setExecutionFailureObserver(
+        [&](const std::string& requestId, const std::string& reason) {
+            ++failures;
+            observedId = requestId;
+            observedReason = reason;
+            return smithos::core::Result<void>{};
+        });
+    ASSERT_TRUE(dispatcher.registerContextResultOperation("application.launch",
+        [&](const smithos::ipc::DBusCallContext&,
+            const std::vector<smithos::ipc::DBusValue>&,
+            const std::string&) {
+            ++executions;
+            return smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
+                smithos::core::SmithError(
+                    smithos::core::ErrorCategory::Service, 0,
+                    "isolation enforcement is unavailable"));
+        }).ok());
+
+    smithos::ipc::DBusCallContext requester;
+    requester.sender = ":1.42";
+    requester.userId = static_cast<uint32_t>(geteuid());
+    requester.processId = static_cast<uint32_t>(getpid());
+    requester.hasUnixUser = true;
+    requester.hasUnixProcess = true;
+    auto start = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(requester.processId),
+        static_cast<uid_t>(requester.userId));
+    ASSERT_TRUE(start.ok());
+    requester.processStartTimeTicks = start.value();
+
+    const std::string principal =
+        "dbus-sender::1.42|unix-process:" + std::to_string(requester.processId) +
+        "|unix-user:" + std::to_string(requester.userId);
+    auto id = dispatcher.request(requester, "application.launch",
+        {std::string("org.example.App")});
+    ASSERT_TRUE(id.ok());
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    auto dispatched = dispatcher.executeStoredWithOptionalResult(
+        id.value(), principal, "1000");
+    ASSERT_FALSE(dispatched.ok());
+    EXPECT_EQ(dispatched.error().message(), "isolation enforcement is unavailable");
+    EXPECT_EQ(executions, 1);
+    EXPECT_EQ(failures, 1);
+    EXPECT_EQ(observedId, id.value());
+    EXPECT_EQ(observedReason, "isolation enforcement is unavailable");
+
+    EXPECT_FALSE(dispatcher.executeStoredWithOptionalResult(
+        id.value(), principal, "1000").ok());
+    EXPECT_EQ(executions, 1);
+    EXPECT_EQ(failures, 1);
+}
+
