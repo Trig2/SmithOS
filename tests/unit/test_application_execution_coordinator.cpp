@@ -371,10 +371,11 @@ TEST(ApplicationExecutionCoordinatorTest, ApprovalFailureCannotFailRunningExecut
     auto created = coordinator.requestLaunch(
         {id.value(), correlation.value()}, verifiedCaller());
     ASSERT_TRUE(created.ok());
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    ASSERT_TRUE(startTime.ok());
     ASSERT_TRUE(coordinator.markRunning(
         created.value().executionId, std::uint32_t{105},
-        ProcessIncarnation{getpid(),
-            smithos::ipc::getProcessStartTimeTicks(getpid(), getuid()).value()}).ok());
+        ProcessIncarnation{getpid(), startTime.value()}).ok());
 
     auto rejected = coordinator.markFailedByApprovalRequestId("approval-123");
     EXPECT_FALSE(rejected.ok());
