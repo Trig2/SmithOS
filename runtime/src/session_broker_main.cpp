@@ -28,8 +28,10 @@ void requestShutdown(int descriptor) {
     do {
         written = write(descriptor, &byte, sizeof(byte));
     } while (written < 0 && errno == EINTR);
-    // EAGAIN means shutdown is already pending; other errors are observed by
-    // the accept loop as a closed or invalid shutdown descriptor.
+    if (written < 0 && errno != EAGAIN) {
+        // The monitor is already exiting; the accept loop also terminates on
+        // shutdown-pipe descriptor errors.
+    }
 }
 
 bool stillInVerifiedSession(const std::string& expectedSession) {
