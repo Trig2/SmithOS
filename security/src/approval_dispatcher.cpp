@@ -242,7 +242,7 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
             // The legacy approval-confirmation endpoint is intentionally void.
             // It still dispatches the operation through the same gate, while
             // trusted backend callers that need the receipt use executeStoredWithResult().
-            return {};
+            return Result<void>{};
         }
         return executor(exactArguments);
     });
