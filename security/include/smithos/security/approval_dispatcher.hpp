@@ -69,6 +69,11 @@ public:
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal,
         const std::string& auditUserId);
+    // Inspects the pending operation's registered executor type without consuming it.
+    smithos::core::Result<bool> storedExecutionHasResult(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal);
+
     smithos::core::Result<std::vector<smithos::ipc::DBusValue>> executeStoredWithResult(
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal,
