@@ -67,7 +67,7 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
             auto terminated = terminationController_.terminate(executionId);
             const std::string auditDetails =
                 "execution_id=" + std::to_string(executionId) +
-                "; application=" + execution.value().applicationId.value +
+                "; application=" + execution.value().applicationId.value() +
                 "; pid=" + std::to_string(execution.value().process.pid) +
                 "; process_start_ticks=" +
                     std::to_string(execution.value().process.startTimeTicks);
