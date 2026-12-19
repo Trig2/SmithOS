@@ -337,7 +337,7 @@ public:
             return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "application has no exec command: " + id));
         }
-        if (app.exec.find_first_of("\\"'\\\\\\n\\r") != std::string::npos) {
+        if (app.exec.find_first_of("\"'\\\n\r") != std::string::npos) {
             return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
                 "desktop Exec quoting, escaping, or multiline commands are not supported"));
         }
