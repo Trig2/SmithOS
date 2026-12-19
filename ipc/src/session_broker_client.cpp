@@ -3,6 +3,8 @@
 #include <cerrno>
 #include <atomic>
 #include <sys/time.h>
+#include <poll.h>
+#include <fcntl.h>
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -83,7 +85,7 @@ Result<int> connectToVerifiedSessionBroker(
         (socketMetadata.st_mode & 0777) != 0600)
         return Result<int>(denied("session broker endpoint type, owner, or mode is unsafe", EACCES));
 
-    const int descriptor = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    const int descriptor = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (descriptor < 0)
         return Result<int>(SmithError::fromErrno(errno));
 
@@ -91,9 +93,36 @@ Result<int> connectToVerifiedSessionBroker(
     address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
     if (connect(descriptor, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        const int connectError = errno;
+        if (connectError != EINPROGRESS && connectError != EAGAIN) {
+            close(descriptor);
+            return Result<int>(denied("could not connect to the verified session broker", connectError));
+        }
+        pollfd pending{descriptor, POLLOUT, 0};
+        int ready;
+        do {
+            ready = poll(&pending, 1, 5000);
+        } while (ready < 0 && errno == EINTR);
+        if (ready <= 0 || (pending.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            const int error = ready == 0 ? ETIMEDOUT : (ready < 0 ? errno : ECONNREFUSED);
+            close(descriptor);
+            return Result<int>(denied("timed out connecting to the verified session broker", error));
+        }
+        int socketError = 0;
+        socklen_t socketErrorSize = sizeof(socketError);
+        if (getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socketError, &socketErrorSize) != 0 ||
+            socketError != 0) {
+            const int error = socketError != 0 ? socketError : errno;
+            close(descriptor);
+            return Result<int>(denied("could not establish the verified session broker connection", error));
+        }
+    }
+    const int descriptorFlags = fcntl(descriptor, F_GETFL);
+    if (descriptorFlags < 0 ||
+        fcntl(descriptor, F_SETFL, descriptorFlags & ~O_NONBLOCK) != 0) {
         const int error = errno;
         close(descriptor);
-        return Result<int>(denied("could not connect to the verified session broker", error));
+        return Result<int>(SmithError::fromErrno(error));
     }
 
     auto peer = getPeerCredentials(descriptor);
