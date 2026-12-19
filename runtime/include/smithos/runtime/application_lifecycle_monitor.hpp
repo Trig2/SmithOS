@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 #include "smithos/runtime/application_execution_coordinator.hpp"
 
@@ -30,17 +31,22 @@ public:
 
 class ApplicationLifecycleMonitor {
 public:
+    static constexpr std::size_t kMaximumInspectionsPerPass = 256;
+
     ApplicationLifecycleMonitor(
         ApplicationExecutionCoordinator& coordinator,
         IProcessIncarnationProbe& probe);
 
-    // Reconciles only Running/StopPending executions. Unknown observations
-    // are retained for a later pass; a PID reuse closes only the old record.
+    // Reconciles a bounded round-robin slice of Running/StopPending executions.
+    // Unknown observations are retained for a later pass; PID reuse closes
+    // only the old record. Repeated calls eventually visit every tracked item.
     std::size_t reconcile();
 
 private:
     ApplicationExecutionCoordinator& coordinator_;
     IProcessIncarnationProbe& probe_;
+    std::mutex cursorMutex_;
+    std::size_t scanCursor_ = 0;
 };
 
 } // namespace smithos::runtime
