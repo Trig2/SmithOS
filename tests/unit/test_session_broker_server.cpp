@@ -189,3 +189,31 @@ TEST(SessionBrokerServerTest, AcceptLoopRejectsNonRootPeerAndStopsCleanly) {
     std::error_code error;
     std::filesystem::remove_all(runtimeDirectory, error);
 }
+
+
+TEST(SessionBrokerServerTest, ReportsExecFailureInsteadOfReturningChildPid) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must be tested as an unprivileged user";
+
+    int sockets[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    smithos::core::Result<void> serverResult;
+    std::thread server([&] {
+        serverResult = handleLaunchConnection(sockets[1], getuid());
+        close(sockets[1]);
+    });
+
+    auto packet = encodeLaunchRequest({104, "/definitely/not/a/smithos-executable", {}});
+    ASSERT_TRUE(packet.ok());
+    ASSERT_TRUE(sendPacket(sockets[0], packet.value()).ok());
+    auto responsePacket = receivePacket(sockets[0]);
+    ASSERT_TRUE(responsePacket.ok());
+    auto response = decodeLaunchResponse(responsePacket.value());
+    ASSERT_TRUE(response.ok());
+    EXPECT_EQ(response.value().requestId, 104u);
+    EXPECT_EQ(response.value().errorCode, ENOENT);
+    EXPECT_EQ(response.value().processId, -1);
+
+    server.join();
+    EXPECT_TRUE(serverResult.ok());
+    close(sockets[0]);
+}
