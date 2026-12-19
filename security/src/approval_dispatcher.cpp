@@ -40,6 +40,43 @@ smithos::core::Result<void> ApprovalDispatcher::registerOperation(
     return {};
 }
 
+smithos::core::Result<void> ApprovalDispatcher::registerContextOperation(
+    const std::string& operation, ContextExecutor executor) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+    if (operation.empty() || !executor) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "trusted context operation registration requires a name and executor"));
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executors_.find(operation) != executors_.end() ||
+        contextExecutors_.find(operation) != contextExecutors_.end()) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "trusted operation is already registered: " + operation));
+    }
+    contextExecutors_.emplace(operation, std::move(executor));
+    return {};
+}
+
+smithos::core::Result<std::string> ApprovalDispatcher::request(
+    const smithos::ipc::DBusCallContext& verifiedRequester,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& arguments,
+    std::chrono::seconds lifetime) {
+    auto principal = verifiedRequester.verifiedPrincipal();
+    if (!principal.ok()) return principal.error();
+    auto requestId = request(principal.value(), operation, arguments, lifetime);
+    if (!requestId.ok()) return requestId.error();
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto pending = requests_.find(requestId.value());
+    if (pending == requests_.end()) {
+        return dispatcherError(smithos::core::ErrorCategory::Service,
+            "approval request disappeared before requester context could be bound");
+    }
+    pending->second.requesterContext = verifiedRequester;
+    return requestId.value();
+}
+
 smithos::core::Result<std::string> ApprovalDispatcher::request(
     const std::string& trustedRequesterPrincipal,
     const std::string& operation,
@@ -59,7 +96,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     purgeExpiredLocked(now);
     manager_.purgeExpired();
 
-    if (executors_.find(operation) == executors_.end()) {
+    if (executors_.find(operation) == executors_.end() &&
+        contextExecutors_.find(operation) == contextExecutors_.end()) {
         return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
             "no trusted executor is registered for operation: " + operation));
     }
@@ -74,7 +112,7 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     if (!id.ok()) return id.error();
 
     requests_.emplace(id.value(), PendingExecution{
-        request.value(), arguments, now + request.value().lifetime});
+        request.value(), arguments, std::nullopt, now + request.value().lifetime});
     return id.value();
 }
 
@@ -94,6 +132,8 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     }
 
     Executor executor;
+    ContextExecutor contextExecutor;
+    std::optional<smithos::ipc::DBusCallContext> requesterContext;
     ApprovalRequest originalRequest;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -110,12 +150,22 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
                 "approved dispatch does not match the original requester, operation, or arguments"));
         }
         const auto registered = executors_.find(operation);
-        if (registered == executors_.end()) {
+        const auto contextRegistered = contextExecutors_.find(operation);
+        if (registered == executors_.end() && contextRegistered == contextExecutors_.end()) {
             return Result<void>(dispatcherError(ErrorCategory::NotFound,
                 "trusted executor is no longer registered for operation: " + operation));
         }
         originalRequest = pending->second.request;
-        executor = registered->second;
+        requesterContext = pending->second.requesterContext;
+        if (contextRegistered != contextExecutors_.end()) {
+            if (!requesterContext) {
+                return Result<void>(dispatcherError(ErrorCategory::Permission,
+                    "context-aware approved operation has no verified original requester context"));
+            }
+            contextExecutor = contextRegistered->second;
+        } else {
+            executor = registered->second;
+        }
     }
 
     // ApprovalExecutionGate consumes the one-time approval before invoking
@@ -126,6 +176,7 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     bool executorInvoked = false;
     auto result = gate_.execute(requestId, originalRequest, auditUserId, [&]() {
         executorInvoked = true;
+        if (contextExecutor) return contextExecutor(*requesterContext, exactArguments);
         return executor(exactArguments);
     });
     if (executorInvoked) {
