@@ -72,6 +72,10 @@ public:
     // duplicate match is treated as an integrity error, never guessed.
     smithos::core::Result<ApplicationExecutionHandle> findByApprovalRequestId(
         const std::string& approvalRequestId) const;
+    // Marks a still-pending launch failed after its exact approval is denied,
+    // expires, or cannot be executed. Never changes an already-running record.
+    smithos::core::Result<ApplicationExecutionHandle> markFailedByApprovalRequestId(
+        const std::string& approvalRequestId);
     std::vector<ApplicationExecutionHandle> snapshot() const;
 
 private:
