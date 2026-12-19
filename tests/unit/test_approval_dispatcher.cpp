@@ -580,7 +580,9 @@ TEST(ApprovalDispatcherTest, NotifiesRuntimeWhenConsumedTypedExecutorFails) {
     std::string observedId;
     std::string observedReason;
     dispatcher.setExecutionFailureObserver(
-        [&](const std::string& requestId, const std::string& reason) {
+        [&](const std::string& operation, const std::string& requestId,
+            const std::string& reason) {
+            EXPECT_EQ(operation, "application.launch");
             ++failures;
             observedId = requestId;
             observedReason = reason;
