@@ -222,7 +222,7 @@ SystemdTransientScopeManager::createForBlockedProcess(
     if (!configResult.ok()) return configResult.error();
     const auto config = configResult.value();
     if (!verifyProcessIncarnation(processId, targetUid, processStartTimeTicks)) {
-        return isolationError(smithos::core::ErrorCategory::Security, ESRCH,
+        return isolationError(smithos::core::ErrorCategory::Permission, ESRCH,
             "target PID, UID, or process start time does not match the requested incarnation");
     }
 
