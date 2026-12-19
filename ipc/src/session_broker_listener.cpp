@@ -86,17 +86,58 @@ Result<ListenerSocket> createUserSessionListener(
         return permissionError("session-specific broker directory is unsafe");
     }
 
+    const std::string socketPath = runtimeDirectory + "/smithos/sessions/" + sessionId + "/broker.sock";
     struct stat existing {};
     if (fstatat(sessionFd, "broker.sock", &existing, AT_SYMLINK_NOFOLLOW) == 0) {
-        close(sessionFd);
-        return SmithError(ErrorCategory::Ipc, EADDRINUSE, "session broker socket already exists");
-    }
-    if (errno != ENOENT) {
+        // A crashed broker leaves its filesystem socket behind. The session
+        // supervisor must be able to recover, but it must never unlink a live
+        // listener or an endpoint with unexpected ownership/permissions.
+        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != expectedUid ||
+            (existing.st_mode & 0777) != 0600) {
+            close(sessionFd);
+            return SmithError(ErrorCategory::Permission, EACCES,
+                "existing session broker endpoint is not a safe owned socket");
+        }
+        if (socketPath.size() >= sizeof(((sockaddr_un*)nullptr)->sun_path)) {
+            close(sessionFd);
+            return SmithError(ErrorCategory::InvalidArgument, ENAMETOOLONG,
+                "session broker socket path is too long");
+        }
+        const int probe = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (probe < 0) {
+            close(sessionFd);
+            return systemError("could not probe existing session broker socket");
+        }
+        sockaddr_un probeAddress {};
+        probeAddress.sun_family = AF_UNIX;
+        std::memcpy(probeAddress.sun_path, socketPath.c_str(), socketPath.size() + 1);
+        const int connected = connect(probe,
+            reinterpret_cast<const sockaddr*>(&probeAddress), sizeof(probeAddress));
+        const int probeError = errno;
+        close(probe);
+        if (connected == 0 || (probeError != ECONNREFUSED && probeError != ENOENT)) {
+            close(sessionFd);
+            return SmithError(ErrorCategory::Ipc, EADDRINUSE,
+                "an active or indeterminate session broker endpoint already exists");
+        }
+
+        struct stat current {};
+        if (fstatat(sessionFd, "broker.sock", &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISSOCK(current.st_mode) || current.st_uid != expectedUid ||
+            current.st_dev != existing.st_dev || current.st_ino != existing.st_ino) {
+            close(sessionFd);
+            return SmithError(ErrorCategory::Permission, EAGAIN,
+                "stale broker socket changed during safe cleanup");
+        }
+        if (unlinkat(sessionFd, "broker.sock", 0) != 0) {
+            close(sessionFd);
+            return systemError("could not remove stale session broker socket");
+        }
+    } else if (errno != ENOENT) {
         close(sessionFd);
         return systemError("could not inspect session broker socket");
     }
 
-    const std::string socketPath = runtimeDirectory + "/smithos/sessions/" + sessionId + "/broker.sock";
     if (socketPath.size() >= sizeof(((sockaddr_un*)nullptr)->sun_path)) {
         close(sessionFd);
         return SmithError(ErrorCategory::InvalidArgument, ENAMETOOLONG, "session broker socket path is too long");
