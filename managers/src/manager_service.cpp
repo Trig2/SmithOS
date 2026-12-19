@@ -249,7 +249,7 @@ Result<void> ManagerService::start() {
                 return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
             }
             auto approval = securityRuntime_->requestApproval(
-                requesterPrincipal.value(), policyName, arguments);
+                context, policyName, arguments);
             if (!approval.ok()) {
                 const std::string reason = "denied: approval request could not be created: " +
                     approval.error().message();
