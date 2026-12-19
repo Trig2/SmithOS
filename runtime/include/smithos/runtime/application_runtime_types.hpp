@@ -130,6 +130,7 @@ struct ApplicationExecutionHandle {
     ApplicationExecutionState state = ApplicationExecutionState::LaunchPending;
     ProcessIncarnation process;
     std::uint32_t brokerRequestId = 0;
+    std::string approvalRequestId;
 };
 
 // State changes are explicit. In particular, terminal states cannot be
