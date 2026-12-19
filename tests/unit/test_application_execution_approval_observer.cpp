@@ -1,0 +1,102 @@
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include "smithos/runtime/application_execution_approval_observer.hpp"
+
+using namespace smithos::runtime;
+
+namespace {
+class FakeApprovedLauncher final : public IApprovedApplicationLauncher {
+public:
+    smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
+        const ApplicationLaunchRequest&,
+        const smithos::ipc::DBusCallContext&) override {
+        return ApprovedLaunchSubmission{approvalId};
+    }
+    std::string approvalId = "observer-approval";
+};
+
+smithos::ipc::DBusCallContext verifiedCaller() {
+    smithos::ipc::DBusCallContext context;
+    context.sender = ":1.77";
+    context.userId = static_cast<std::uint32_t>(getuid());
+    context.processId = static_cast<std::uint32_t>(getpid());
+    context.hasUnixUser = true;
+    context.hasUnixProcess = true;
+    auto start = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    EXPECT_TRUE(start.ok());
+    if (start.ok()) context.processStartTimeTicks = start.value();
+    return context;
+}
+
+struct Fixture {
+    Fixture() {
+        auto app = ApplicationId::parse("org.example.Editor");
+        auto correlation = LaunchCorrelationId::parse("observer-test");
+        EXPECT_TRUE(app.ok());
+        EXPECT_TRUE(correlation.ok());
+        applicationId = app.value();
+        request = {app.value(), correlation.value()};
+        ApplicationMetadata metadata{app.value(), "Editor",
+            "/usr/share/applications/editor.desktop", true, 0};
+        EXPECT_TRUE(registry.replaceSnapshot({metadata}).ok());
+    }
+
+    ApplicationRegistry registry;
+    FakeApprovedLauncher launcher;
+    ApplicationId applicationId;
+    ApplicationLaunchRequest request;
+};
+} // namespace
+
+TEST(ApplicationExecutionApprovalObserverTest, DenialFailsMatchingPendingExecution) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto notified = observer.decisionObserver()("observer-approval", false);
+    ASSERT_TRUE(notified.ok()) << notified.error().message();
+    auto state = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(state.ok());
+    EXPECT_EQ(state.value().state, ApplicationExecutionState::Failed);
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, ApprovalDoesNotLaunchOrChangePendingState) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto notified = observer.decisionObserver()("observer-approval", true);
+    ASSERT_TRUE(notified.ok());
+    auto state = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(state.ok());
+    EXPECT_EQ(state.value().state, ApplicationExecutionState::LaunchPending);
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, UnrelatedApprovalEventsAreIgnored) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+
+    EXPECT_TRUE(observer.decisionObserver()("other-subsystem-request", false).ok());
+    EXPECT_TRUE(observer.expirationObserver()("other-subsystem-request").ok());
+    EXPECT_TRUE(coordinator.snapshot().empty());
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, ExpiryFailsMatchingPendingExecution) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto notified = observer.expirationObserver()("observer-approval");
+    ASSERT_TRUE(notified.ok()) << notified.error().message();
+    auto state = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(state.ok());
+    EXPECT_EQ(state.value().state, ApplicationExecutionState::Failed);
+}
