@@ -45,8 +45,9 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
         return;
     }
     auto failure = security_.setApprovedExecutionFailureObserver(
-        [this](const std::string& approvalId, const std::string&)
-            -> smithos::core::Result<void> {
+        [this](const std::string& operation, const std::string& approvalId,
+               const std::string&) -> smithos::core::Result<void> {
+            if (operation != "application.launch") return {};
             auto failed = coordinator_.markFailedByApprovalRequestId(approvalId);
             if (!failed.ok()) return failed.error();
             return {};
