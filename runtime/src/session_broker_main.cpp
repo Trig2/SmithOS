@@ -14,6 +14,7 @@
 #include <systemd/sd-login.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "smithos/core/logging.hpp"
@@ -104,6 +105,7 @@ int main() {
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGCHLD);
     if (sigprocmask(SIG_BLOCK, &signals, nullptr) != 0) {
         SMITHOS_CRITICAL("session-broker", std::string("could not block shutdown signals: ") + std::strerror(errno));
         return 1;
@@ -154,7 +156,32 @@ int main() {
                     requestShutdown(shutdownPipe[1]);
                     return;
                 }
-                interruptedBySignal.store(true, std::memory_order_relaxed);
+                if (info.ssi_signo == SIGCHLD) {
+                    // Desktop applications are children of this broker. Reap
+                    // every exited child so long-lived sessions do not
+                    // accumulate zombies. SIGCHLD may be coalesced.
+                    for (;;) {
+                        int childStatus = 0;
+                        const pid_t reaped = waitpid(-1, &childStatus, WNOHANG);
+                        if (reaped > 0) continue;
+                        if (reaped < 0 && errno == EINTR) continue;
+                        if (reaped < 0 && errno != ECHILD) {
+                            monitorFailure.store(true, std::memory_order_relaxed);
+                            SMITHOS_ERROR("session-broker", "could not reap exited application process");
+                            requestShutdown(shutdownPipe[1]);
+                            return;
+                        }
+                        break;
+                    }
+                    continue;
+                }
+                if (info.ssi_signo == SIGINT || info.ssi_signo == SIGTERM) {
+                    interruptedBySignal.store(true, std::memory_order_relaxed);
+                    requestShutdown(shutdownPipe[1]);
+                    return;
+                }
+                monitorFailure.store(true, std::memory_order_relaxed);
+                SMITHOS_ERROR("session-broker", "received unexpected signal through signalfd");
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
