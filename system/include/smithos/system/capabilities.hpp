@@ -49,6 +49,8 @@ struct ApplicationInfo {
     std::vector<std::string> categories;
     bool terminal;
     std::string description;
+    // Absolute source desktop-entry path; never contains executable command text.
+    std::string desktopFilePath;
 };
 
 struct ServiceInfo {
