@@ -67,12 +67,23 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     auto principal = verifiedRequester.verifiedPrincipal();
     if (!principal.ok()) return principal.error();
 
-    // Capture the kernel process incarnation before creating the approval.
-    // If it cannot be inspected, do not leave an orphaned approval record.
+    // The dispatch layer must bind the caller to a kernel-derived process
+    // incarnation. Re-read it here, but never replace the earlier observation:
+    // doing so could silently bind a stale D-Bus context to a recycled PID.
+    if (!verifiedRequester.hasUnixUser || !verifiedRequester.hasUnixProcess ||
+        verifiedRequester.processId <= 1 || verifiedRequester.userId == 0 ||
+        verifiedRequester.processStartTimeTicks == 0) {
+        return dispatcherError(smithos::core::ErrorCategory::Permission,
+            "approval request requires a verified caller process incarnation");
+    }
     auto processStart = smithos::ipc::getProcessStartTimeTicks(
         static_cast<pid_t>(verifiedRequester.processId),
         static_cast<uid_t>(verifiedRequester.userId));
-    if (!processStart.ok()) return processStart.error();
+    if (!processStart.ok() ||
+        processStart.value() != verifiedRequester.processStartTimeTicks) {
+        return dispatcherError(smithos::core::ErrorCategory::Permission,
+            "approval requester process incarnation is no longer current");
+    }
 
     auto requestId = request(principal.value(), operation, arguments, lifetime);
     if (!requestId.ok()) return requestId.error();
@@ -83,7 +94,7 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
             "approval request disappeared before requester context could be bound");
     }
     auto capturedContext = verifiedRequester;
-    capturedContext.processStartTimeTicks = processStart.value();
+    // Preserve the exact incarnation captured by D-Bus; equality was checked above.
     pending->second.requesterContext = std::move(capturedContext);
     return requestId.value();
 }
