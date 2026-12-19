@@ -221,3 +221,74 @@ TEST(ApprovalDispatcherTest, ExpiredExecutionRecordsArePrunedOnNewRequests) {
     ASSERT_FALSE(staleExecution.ok());
     EXPECT_EQ(staleExecution.error().category(), smithos::core::ErrorCategory::NotFound);
 }
+
+
+TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNotApprover) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    smithos::ipc::DBusCallContext captured;
+    ASSERT_TRUE(dispatcher.registerContextOperation("application.launch",
+        [&](const smithos::ipc::DBusCallContext& requester,
+            const std::vector<smithos::ipc::DBusValue>& args) {
+            captured = requester;
+            EXPECT_EQ(args.size(), 1u);
+            EXPECT_EQ(std::get<std::string>(args.at(0)), "org.example.App");
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    smithos::ipc::DBusCallContext requester;
+    requester.sender = ":1.42";
+    requester.userId = 1000;
+    requester.processId = 4242;
+    requester.hasUnixUser = true;
+    requester.hasUnixProcess = true;
+    const std::vector<smithos::ipc::DBusValue> args{std::string("org.example.App")};
+    auto id = dispatcher.request(requester, "application.launch", args);
+    ASSERT_TRUE(id.ok());
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1001;
+    approver.processId = 5252;
+    approver.hasUnixUser = true;
+    approver.hasUnixProcess = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    auto executed = dispatcher.executeStored(id.value(),
+        "dbus-sender::1.42|unix-process:4242|unix-user:1000", "1000");
+    ASSERT_TRUE(executed.ok());
+    EXPECT_EQ(captured.sender, ":1.42");
+    EXPECT_EQ(captured.userId, 1000u);
+    EXPECT_EQ(captured.processId, 4242u);
+    EXPECT_NE(captured.sender, approver.sender);
+    EXPECT_NE(captured.processId, approver.processId);
+}
+
+TEST(ApprovalDispatcherTest, ContextExecutorRejectsRequestWithoutVerifiedContext) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerContextOperation("application.launch",
+        [&](const smithos::ipc::DBusCallContext&,
+            const std::vector<smithos::ipc::DBusValue>&) {
+            ++executions;
+            return smithos::core::Result<void>{};
+        }).ok());
+
+    auto id = dispatcher.request("legacy-unverified-requester",
+        "application.launch", {std::string("org.example.App")});
+    ASSERT_TRUE(id.ok());
+    auto execution = dispatcher.executeStored(id.value(),
+        "legacy-unverified-requester", "1000");
+    EXPECT_FALSE(execution.ok());
+    EXPECT_EQ(executions, 0);
+}
