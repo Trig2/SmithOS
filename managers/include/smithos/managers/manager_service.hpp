@@ -46,6 +46,19 @@ public:
     void setSecurityRuntime(smithos::security::SecurityRuntime* runtime) { securityRuntime_ = runtime; }
 
 protected:
+    struct PolicyEvaluation {
+        std::string policyName;
+        smithos::security::AuthorizationResult authorization;
+    };
+
+    // Shared trusted policy evaluation for manager-owned workflows. The caller
+    // must supply the daemon-resolved D-Bus context; approval creation and audit
+    // remain separate responsibilities of the dispatching workflow.
+    Result<PolicyEvaluation> evaluatePolicy(
+        const smithos::ipc::DBusCallContext& context,
+        const std::string& member,
+        const std::string& requestId);
+
     virtual Result<void> registerSecurityOperations() { return {}; }
     smithos::security::SecurityRuntime* securityRuntime() const { return securityRuntime_; }
 
