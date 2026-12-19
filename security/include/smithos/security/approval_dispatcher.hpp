@@ -26,7 +26,8 @@ public:
         const std::vector<smithos::ipc::DBusValue>&)>;
     using ContextExecutor = std::function<smithos::core::Result<void>(
         const smithos::ipc::DBusCallContext&,
-        const std::vector<smithos::ipc::DBusValue>&)>;
+        const std::vector<smithos::ipc::DBusValue>&,
+        const std::string& approvalRequestId)>;
 
     ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate);
     ApprovalDispatcher(const ApprovalDispatcher&) = delete;
