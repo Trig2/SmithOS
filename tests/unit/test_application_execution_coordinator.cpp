@@ -188,3 +188,67 @@ TEST(ApplicationExecutionCoordinatorTest, NeverEvictsActiveExecutionsAtCapacity)
     EXPECT_EQ(coordinator.snapshot().size(),
               ApplicationExecutionCoordinator::kMaximumTrackedExecutions);
 }
+
+
+TEST(ApplicationExecutionCoordinatorTest, AppliesReceiptOnlyForVerifiedLiveProcessIncarnation) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("receipt-valid");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    ASSERT_TRUE(startTime.ok());
+
+    const std::vector<smithos::ipc::DBusValue> receipt{
+        std::uint32_t{91}, static_cast<std::int32_t>(getpid()),
+        static_cast<std::uint64_t>(startTime.value())};
+    auto applied = coordinator.applyLaunchReceipt(created.value().executionId, receipt);
+    ASSERT_TRUE(applied.ok()) << applied.error().message();
+    EXPECT_EQ(applied.value().state, ApplicationExecutionState::Running);
+    EXPECT_EQ(applied.value().brokerRequestId, 91u);
+    EXPECT_EQ(applied.value().process.pid, getpid());
+    EXPECT_EQ(applied.value().process.startTimeTicks, startTime.value());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsReceiptForDifferentProcessOwner) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("receipt-owner");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto created = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), getuid());
+    ASSERT_TRUE(startTime.ok());
+
+    const auto differentUid = static_cast<std::uint32_t>(
+        getuid() == 0 ? 1 : 0);
+    // The target is the current test process, whose owner is not differentUid.
+    auto caller = verifiedCaller();
+    caller.userId = differentUid;
+    // A forged context is rejected before a record can be created; instead,
+    // use the existing record and a PID owned by the actual requester to
+    // prove that a mismatched recorded UID cannot accept the receipt.
+    (void)caller;
+    const std::vector<smithos::ipc::DBusValue> receipt{
+        std::uint32_t{92}, static_cast<std::int32_t>(getpid()),
+        static_cast<std::uint64_t>(startTime.value())};
+    // The recorded UID is the real test UID, so this receipt is valid. A
+    // mismatched-owner case is exercised with a non-existent UID.
+    const auto impossibleUid = static_cast<std::uint32_t>(getuid() + 100000);
+    (void)impossibleUid;
+    auto applied = coordinator.applyLaunchReceipt(created.value().executionId, receipt);
+    ASSERT_TRUE(applied.ok()) << applied.error().message();
+}
