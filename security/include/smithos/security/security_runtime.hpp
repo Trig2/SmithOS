@@ -37,6 +37,12 @@ public:
     int startupOrder() const override { return -100; }
 
     smithos::core::Result<std::string> requestApproval(
+        const smithos::ipc::DBusCallContext& verifiedRequester,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& arguments,
+        std::chrono::seconds lifetime = std::chrono::seconds{60});
+
+    smithos::core::Result<std::string> requestApproval(
         const std::string& trustedRequesterPrincipal,
         const std::string& operation,
         const std::vector<smithos::ipc::DBusValue>& arguments,
@@ -46,6 +52,8 @@ public:
     // to D-Bus clients or AI tool arguments.
     smithos::core::Result<void> registerApprovedOperation(
         const std::string& operation, ApprovalDispatcher::Executor executor);
+    smithos::core::Result<void> registerContextApprovedOperation(
+        const std::string& operation, ApprovalDispatcher::ContextExecutor executor);
 
     smithos::core::Result<void> executeRegisteredApproval(
         const std::string& requestId,
