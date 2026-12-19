@@ -54,12 +54,18 @@ public:
         const std::string& operation, ApprovalDispatcher::Executor executor);
     smithos::core::Result<void> registerContextApprovedOperation(
         const std::string& operation, ApprovalDispatcher::ContextExecutor executor);
+    smithos::core::Result<void> registerContextResultApprovedOperation(
+        const std::string& operation, ApprovalDispatcher::ContextResultExecutor executor);
 
     smithos::core::Result<void> executeRegisteredApproval(
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal,
         const std::string& operation,
         const std::vector<smithos::ipc::DBusValue>& exactArguments,
+        const std::string& auditUserId);
+    smithos::core::Result<std::vector<smithos::ipc::DBusValue>> executeStoredApprovalWithResult(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
         const std::string& auditUserId);
 
     // Legacy internal executor hook retained for existing trusted tests/callers.
