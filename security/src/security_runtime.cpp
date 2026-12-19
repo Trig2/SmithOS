@@ -135,6 +135,17 @@ bool SecurityRuntime::isHealthy() const {
            state() == smithos::core::ServiceState::Running;
 }
 
+Result<void> SecurityRuntime::setApprovedExecutionResultObserver(
+    ApprovedExecutionResultObserver observer) {
+    if (state() == smithos::core::ServiceState::Running ||
+        approvalService_.isHealthy()) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved execution result observer must be configured before security runtime startup"));
+    }
+    approvedExecutionResultObserver_ = std::move(observer);
+    return {};
+}
+
 Result<void> SecurityRuntime::setApprovalDecisionObserver(
     ApprovalService::DecisionObserver observer) {
     if (state() == smithos::core::ServiceState::Running ||
@@ -271,6 +282,27 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
             "approved execution requires a complete daemon-verified requester identity"));
     }
     const std::string userId = std::to_string(caller.userId);
+    // Prefer the typed trusted-result path. Non-result operations retain
+    // their existing void dispatch behavior. The receipt is consumed only by
+    // this backend callback and is never placed in the D-Bus response.
+    auto withResult = approvalDispatcher_.executeStoredWithResult(
+        requestId, requesterPrincipal.value(), userId);
+    if (withResult.ok()) {
+        if (approvedExecutionResultObserver_) {
+            auto observed = approvedExecutionResultObserver_(requestId, withResult.value());
+            if (!observed.ok()) {
+                return Result<void>(runtimeError(ErrorCategory::Service,
+                    "approved operation completed, but runtime result reconciliation failed: " +
+                    observed.error().message()));
+            }
+        }
+        return {};
+    }
+    if (withResult.error().category() != ErrorCategory::InvalidArgument ||
+        withResult.error().message() !=
+            "approved operation does not provide a typed execution result") {
+        return Result<void>(withResult.error());
+    }
     return approvalDispatcher_.executeStored(
         requestId, requesterPrincipal.value(), userId);
 }
