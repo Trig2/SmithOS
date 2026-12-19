@@ -58,8 +58,19 @@ smithos::core::Result<std::string> ApprovalManager::requestApproval(const Approv
         return approvalError("invalid approval request or lifetime (maximum 5 minutes)");
     }
 
-    const auto expiresAt = std::chrono::system_clock::now() + request.lifetime;
+    const auto now = std::chrono::system_clock::now();
+    const auto expiresAt = now + request.lifetime;
     std::lock_guard<std::mutex> lock(mutex_);
+
+    // Expired entries must not consume the bounded store indefinitely when
+    // requests arrive faster than the periodic approval-service sweep.
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (now >= it->second.expiresAt) it = entries_.erase(it);
+        else ++it;
+    }
+    if (entries_.size() >= kMaximumStoredRequests) {
+        return approvalError("approval request capacity is full");
+    }
 
     // Request IDs are CSPRNG-generated, but uniqueness is still an invariant,
     // not a probability assumption. Never return an ID whose map insertion
