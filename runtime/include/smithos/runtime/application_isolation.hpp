@@ -32,6 +32,26 @@ struct ApplicationIsolationProfile {
 smithos::core::Result<void> validateIsolationProfile(
     const ApplicationIsolationProfile& profile);
 
+struct SystemdApplicationScopeConfiguration {
+    std::string unitName;
+    std::string description;
+    std::uint32_t processId = 0;
+    std::uint64_t memoryMaxBytes = 0;
+    std::uint64_t cpuQuotaPerSecondMicros = 0;
+    std::uint32_t tasksMax = 0;
+};
+
+// Builds a strictly typed systemd transient-scope configuration. This does
+// not create or attach a scope; the caller must hold the target process before
+// creation and independently verify the active cgroup before releasing it.
+smithos::core::Result<SystemdApplicationScopeConfiguration>
+buildSystemdApplicationScopeConfiguration(
+    const ApplicationIsolationProfile& profile,
+    std::uint32_t targetUid,
+    const std::string& sessionId,
+    std::uint32_t processId,
+    std::uint64_t processStartTimeTicks);
+
 // A launch adapter must obtain a successful enforcement result before it
 // dispatches to the session broker. Merely selecting a profile is not proof
 // that a process is isolated.
