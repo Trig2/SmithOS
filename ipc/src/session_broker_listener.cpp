@@ -113,7 +113,7 @@ Result<ListenerSocket> createUserSessionListener(
     // AF_UNIX socket permissions are controlled by the process umask at
     // bind time. Avoid chmod-by-path after bind: a same-UID process could race
     // the pathname and make fchmodat follow a substituted symlink.
-    const mode_t previousMask = umask(0077);
+    const mode_t previousMask = umask(0177);
     const int bindResult = bind(socketFd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
     const int bindError = errno;
     umask(previousMask);
@@ -129,6 +129,12 @@ Result<ListenerSocket> createUserSessionListener(
         !S_ISSOCK(socketStatus.st_mode) || socketStatus.st_uid != expectedUid ||
         (socketStatus.st_mode & 0777) != 0600) {
         const int saved = errno == 0 ? EPERM : errno;
+        struct stat current {};
+        if (fstatat(sessionFd, "broker.sock", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISSOCK(current.st_mode) && current.st_uid == expectedUid &&
+            current.st_dev == socketStatus.st_dev && current.st_ino == socketStatus.st_ino) {
+            (void)unlinkat(sessionFd, "broker.sock", 0);
+        }
         close(socketFd);
         close(sessionFd);
         errno = saved;
