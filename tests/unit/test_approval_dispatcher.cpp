@@ -369,3 +369,61 @@ TEST(ApprovalDispatcherTest, LegacyConfirmationDispatchesContextResultExecutor) 
     EXPECT_FALSE(dispatcher.executeStored(id.value(), principal, "1000").ok());
     EXPECT_EQ(executions, 1);
 }
+
+
+TEST(ApprovalDispatcherTest, StoredResultExecutionReturnsTrustedLaunchReceipt) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    OtherUserDispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+
+    ASSERT_TRUE(dispatcher.registerContextResultOperation("application.launch",
+        [](const smithos::ipc::DBusCallContext& requester,
+           const std::vector<smithos::ipc::DBusValue>& args,
+           const std::string& approvalRequestId) {
+            EXPECT_EQ(requester.sender, ":1.42");
+            EXPECT_EQ(args.size(), 1u);
+            EXPECT_EQ(std::get<std::string>(args.at(0)), "org.example.App");
+            EXPECT_FALSE(approvalRequestId.empty());
+            return smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
+                std::vector<smithos::ipc::DBusValue>{
+                    uint32_t{23}, std::string("process-incarnation")});
+        }).ok());
+
+    smithos::ipc::DBusCallContext requester;
+    requester.sender = ":1.42";
+    requester.userId = static_cast<uint32_t>(geteuid());
+    requester.processId = static_cast<uint32_t>(getpid());
+    requester.hasUnixUser = true;
+    requester.hasUnixProcess = true;
+    auto start = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(requester.processId),
+        static_cast<uid_t>(requester.userId));
+    ASSERT_TRUE(start.ok());
+    requester.processStartTimeTicks = start.value();
+
+    const std::string principal =
+        "dbus-sender::1.42|unix-process:" + std::to_string(requester.processId) +
+        "|unix-user:" + std::to_string(requester.userId);
+    auto id = dispatcher.request(requester, "application.launch",
+        {std::string("org.example.App")});
+    ASSERT_TRUE(id.ok());
+
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1001;
+    approver.processId = static_cast<uint32_t>(getpid() + 1);
+    approver.hasUnixUser = true;
+    approver.hasUnixProcess = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    auto receipt = dispatcher.executeStoredWithResult(id.value(), principal, "1000");
+    ASSERT_TRUE(receipt.ok());
+    ASSERT_EQ(receipt.value().size(), 2u);
+    EXPECT_EQ(std::get<uint32_t>(receipt.value()[0]), 23u);
+    EXPECT_EQ(std::get<std::string>(receipt.value()[1]), "process-incarnation");
+    EXPECT_FALSE(dispatcher.executeStoredWithResult(id.value(), principal, "1000").ok());
+}
