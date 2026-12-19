@@ -217,6 +217,31 @@ ApplicationExecutionCoordinator::markRunning(
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::applyLaunchReceipt(
+    std::uint64_t id,
+    const std::vector<smithos::ipc::DBusValue>& receipt) {
+    using smithos::core::ErrorCategory;
+    if (receipt.size() != 3 ||
+        !std::holds_alternative<std::uint32_t>(receipt[0]) ||
+        !std::holds_alternative<std::int32_t>(receipt[1]) ||
+        !std::holds_alternative<std::uint64_t>(receipt[2])) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "trusted application launch receipt has an invalid shape or field type");
+    }
+
+    const auto brokerRequestId = std::get<std::uint32_t>(receipt[0]);
+    const auto rawPid = std::get<std::int32_t>(receipt[1]);
+    const auto startTimeTicks = std::get<std::uint64_t>(receipt[2]);
+    if (rawPid <= 1 || startTimeTicks == 0) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "trusted application launch receipt has an invalid process incarnation");
+    }
+
+    return markRunning(id, brokerRequestId,
+        ProcessIncarnation{static_cast<pid_t>(rawPid), startTimeTicks});
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::markFailed(std::uint64_t id) {
     return transition(id, ApplicationExecutionState::Failed);
 }
