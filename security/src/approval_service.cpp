@@ -41,7 +41,7 @@ std::vector<std::string> encodeSummary(const ApprovalSummary& item) {
 ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                                  PolkitAuthority& authority,
                                  ApprovedExecutionHandler executeApproved,
-                                 DecisionObserver decisionObserver)
+                                 DecisionObserver decisionObserver,\n                                 ExpirationObserver expirationObserver)
     : Service("approval"),
       manager_(manager),
       auditLogger_(auditLogger),
@@ -49,7 +49,7 @@ ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLog
       authenticator_(authority),
       broker_(manager, authenticator_, auditLogger),
       executeApproved_(std::move(executeApproved)),
-      decisionObserver_(std::move(decisionObserver)) {}
+      decisionObserver_(std::move(decisionObserver)),\n      expirationObserver_(std::move(expirationObserver)) {}
 
 ApprovalService::~ApprovalService() {
     shutdown();
