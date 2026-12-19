@@ -1,0 +1,90 @@
+# Phase 4 — Application Runtime and Execution Environment
+
+## Objective
+
+Build a unified, security-conscious application runtime on top of the Phase 1–3 backend. The runtime owns application identity, validated registration, launch orchestration, execution state, and lifecycle coordination. It must integrate with the existing Application Manager, Process Manager, SecurityRuntime, audit facilities, and per-logind-session launch broker rather than duplicating them.
+
+Phase 3 remains implementation-incomplete at its integration gates. Its outstanding graphical-session and filesystem D-Bus integration gates remain open and must not be represented as passed by Phase 4 work.
+
+## Security invariants
+
+1. Never execute application-supplied command strings through a shell.
+2. Never let a privileged backend launch a desktop application with backend credentials.
+3. Graphical launches must use the verified per-session broker. Do not bypass logind session identity, peer credential checks, approval binding, or endpoint validation.
+4. Treat desktop files and application metadata as untrusted input. Validate identifiers, file type, ownership, permissions, size, and supported fields before use.
+5. Do not claim sandboxing until the isolation mechanism is implemented, configured fail-closed, and tested.
+6. Do not expose arbitrary executable launch to untrusted D-Bus callers. Authorization and audit must happen before dispatch; mutation remains fail-closed where approval integration is incomplete.
+7. Bound resource use: metadata sizes, registry entries, concurrent launches, IPC payloads, and lifecycle work.
+8. Preserve process-incarnation safety when tracking or signaling processes; a PID alone is not a durable identity.
+
+## Scope and workstreams
+
+### 4.1 Runtime architecture and contracts
+- Define application identity, immutable application metadata, execution request, execution handle, runtime state, and typed errors.
+- Define clear ownership boundaries between registry, runtime coordinator, Application Manager, Process Manager, SecurityRuntime, and session broker.
+- Specify state transitions and concurrency rules.
+- Keep interfaces independent of desktop toolkit and package manager.
+
+### 4.2 Application registry
+- Introduce a bounded registry keyed by validated desktop/application ID.
+- Validate metadata at ingestion and prevent path traversal, symlink substitution, unsafe ownership/modes, and ambiguous duplicate IDs.
+- Support deterministic lookup and refresh semantics.
+- Keep discovery separate from execution.
+
+### 4.3 Execution orchestration
+- Route graphical launches through the existing per-session broker only.
+- Carry caller/session identity and request correlation through the launch path.
+- Validate the registered application at execution time; do not trust stale registry data.
+- Return a typed execution handle and distinguish rejected, accepted, running, exited, and failed outcomes.
+- Do not add a fallback direct process-launch path in the privileged daemon.
+
+### 4.4 Lifecycle and supervision
+- Track process identity using PID plus start-time/pidfd-backed incarnation data where available.
+- Model launch, running, stopping, exited, and failed states with explicit legal transitions.
+- Handle child exit, unexpected termination, cancellation, and shutdown without PID-reuse races.
+- Add bounded restart policy only for applications explicitly configured as restartable; avoid restart loops.
+
+### 4.5 Isolation and resource governance
+- Select and document Linux isolation primitives before implementation (for example systemd transient user services/scopes, cgroups v2, namespaces, and seccomp where appropriate).
+- Establish per-application resource limits and safe defaults.
+- Fail closed when a requested isolation profile cannot be applied.
+- Do not describe ordinary process spawning or a systemd scope as a complete security sandbox.
+
+### 4.6 Security, observability, and integration
+- Bind launch authorization to the exact validated application identity and launch parameters.
+- Audit registration changes, launch decisions, lifecycle transitions, and failures without logging secrets.
+- Add D-Bus integration tests and live session-broker tests.
+- Preserve Phase 3 outstanding gates and report them independently.
+
+## Implementation sequence
+
+| Step | Deliverable | Exit criteria |
+|---|---|---|
+| 4.1 | Runtime contracts and architecture | Typed API, ownership boundaries, state machine, and invariants reviewed |
+| 4.2 | Application metadata and registry | Validation, duplicate handling, bounds, and unit tests |
+| 4.3 | Runtime coordinator | Registry-backed launch orchestration with no privileged direct-launch fallback |
+| 4.4 | Lifecycle tracking | Race-safe process identity and deterministic state transitions |
+| 4.5 | Isolation profiles | Enforced limits and fail-closed behavior with integration tests |
+| 4.6 | Security and integration | Authorization/audit coverage, broker integration, end-to-end tests, docs updated |
+
+## Out of scope until separately designed
+- A custom package manager or package format.
+- An application store or remote catalogue.
+- A general-purpose container runtime.
+- Claiming full sandboxing from desktop-entry validation, process tracking, or systemd grouping alone.
+- Replacing the existing session broker or weakening its logind checks.
+
+## Phase 4 completion gates
+
+Phase 4 is complete only when:
+- Every application launch path is routed through the correct unprivileged execution boundary.
+- Registry and metadata validation resist malformed, oversized, ambiguous, and unsafe inputs.
+- Runtime state transitions are race-safe and tested, including rapid exit and PID reuse cases.
+- Authorization and audit records cover all externally reachable launch and lifecycle operations.
+- Isolation profiles are actually enforced and fail closed when unavailable.
+- Unit, integration, and clean-install tests pass.
+- Documentation accurately describes implemented guarantees and remaining limitations.
+
+## Current status
+
+Phase 4 has started with architecture and contract definition. No runtime or sandbox guarantees are implied by this plan alone.
