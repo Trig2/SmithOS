@@ -1184,7 +1184,7 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
         close(directoryFd);
         return Result<void>(SmithError::fromErrno(error));
     }
-    resolvedPath[static_cast<std::size_t>(resolvedLength)] = '\\0';
+    resolvedPath[static_cast<std::size_t>(resolvedLength)] = '\0';
     const std::string path(resolvedPath.data(), static_cast<std::size_t>(resolvedLength));
     if (path.size() >= 10 && path.compare(path.size() - 10, 10, " (deleted)") == 0) {
         close(directoryFd);
