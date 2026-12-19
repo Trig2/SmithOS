@@ -101,6 +101,19 @@ int main() {
         return 1;
     }
 
+    // Desktop session managers may launch autostart applications with
+    // inherited ignored dispositions. signalfd cannot consume ignored
+    // signals, so establish explicit defaults before blocking our signals.
+    struct sigaction defaultAction{};
+    defaultAction.sa_handler = SIG_DFL;
+    sigemptyset(&defaultAction.sa_mask);
+    if (sigaction(SIGINT, &defaultAction, nullptr) != 0 ||
+        sigaction(SIGTERM, &defaultAction, nullptr) != 0 ||
+        sigaction(SIGCHLD, &defaultAction, nullptr) != 0) {
+        SMITHOS_CRITICAL("session-broker", std::string("could not reset broker signal dispositions: ") + std::strerror(errno));
+        return 1;
+    }
+
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
