@@ -122,6 +122,13 @@ ApplicationExecutionCoordinator::requestLaunch(
         }
 
         found->second.approvalRequestId = submitted.value().approvalRequestId;
+        // A denial/expiry may have been observed synchronously while the
+        // launcher was creating the approval request. Consume its tombstone
+        // before publishing the returned handle.
+        if (earlyApprovalFailures_.erase(submitted.value().approvalRequestId) != 0 &&
+            canTransition(found->second.state, ApplicationExecutionState::Failed)) {
+            found->second.state = ApplicationExecutionState::Failed;
+        }
         handle = found->second;
     }
     return handle;
@@ -395,6 +402,49 @@ ApplicationExecutionCoordinator::markFailedByApprovalRequestId(
 
     match->second.state = ApplicationExecutionState::Failed;
     return match->second;
+}
+
+smithos::core::Result<void>
+ApplicationExecutionCoordinator::reconcileApprovalFailureByRequestId(
+    const std::string& approvalRequestId) {
+    using smithos::core::ErrorCategory;
+    if (approvalRequestId.empty() ||
+        approvalRequestId.size() > kMaximumApprovalIdBytes) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "approval request ID is empty or exceeds the supported limit");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto match = executions_.end();
+    for (auto candidate = executions_.begin();
+         candidate != executions_.end(); ++candidate) {
+        if (candidate->second.approvalRequestId != approvalRequestId) continue;
+        if (match != executions_.end()) {
+            return coordinatorError(ErrorCategory::Service,
+                "approval request ID is bound to multiple execution records");
+        }
+        match = candidate;
+    }
+    if (match != executions_.end()) {
+        if (match->second.state == ApplicationExecutionState::LaunchPending) {
+            match->second.state = ApplicationExecutionState::Failed;
+        }
+        // A late duplicate or delayed event cannot regress Starting/Running.
+        return {};
+    }
+
+    if (earlyApprovalFailures_.find(approvalRequestId) != earlyApprovalFailures_.end()) {
+        return {};
+    }
+    constexpr std::size_t kMaximumEarlyApprovalFailures = 10000;
+    while (earlyApprovalFailuresOrder_.size() >= kMaximumEarlyApprovalFailures) {
+        auto oldest = std::move(earlyApprovalFailuresOrder_.front());
+        earlyApprovalFailuresOrder_.pop_front();
+        earlyApprovalFailures_.erase(oldest);
+    }
+    earlyApprovalFailuresOrder_.push_back(approvalRequestId);
+    earlyApprovalFailures_.insert(approvalRequestId);
+    return {};
 }
 
 std::vector<ApplicationExecutionHandle>
