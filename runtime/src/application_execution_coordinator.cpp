@@ -234,6 +234,10 @@ ApplicationExecutionCoordinator::applyLaunchReceipt(
     const auto brokerRequestId = std::get<std::uint32_t>(receipt[0]);
     const auto rawPid = std::get<std::int32_t>(receipt[1]);
     const auto startTimeTicks = std::get<std::uint64_t>(receipt[2]);
+    if (brokerRequestId == 0) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "trusted application launch receipt requires a nonzero broker request ID");
+    }
     if (rawPid <= 1 || startTimeTicks == 0) {
         return coordinatorError(ErrorCategory::InvalidArgument,
             "trusted application launch receipt has an invalid process incarnation");
