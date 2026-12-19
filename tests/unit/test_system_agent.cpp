@@ -190,3 +190,19 @@ TEST(ApplicationCapabilityTest, LegacyProcessControlsFailClosed) {
     ASSERT_FALSE(terminate.ok());
     EXPECT_EQ(terminate.error().category(), smithos::core::ErrorCategory::Service);
 }
+
+TEST(ProcessCapabilityTest, DirectProcessControlsFailClosed) {
+    ProcessCapability processes;
+
+    auto launch = processes.startProcess("/usr/bin/true", {});
+    ASSERT_FALSE(launch.ok());
+    EXPECT_EQ(launch.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto terminate = processes.terminateProcess(12345, SIGTERM);
+    ASSERT_FALSE(terminate.ok());
+    EXPECT_EQ(terminate.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto kill = processes.killProcess(12345);
+    ASSERT_FALSE(kill.ok());
+    EXPECT_EQ(kill.error().category(), smithos::core::ErrorCategory::Service);
+}
