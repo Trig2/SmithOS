@@ -14,6 +14,7 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -33,7 +34,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 2
 
       # Includes unit tests and environment-aware logind integration smoke tests.
       - name: Run tests
