@@ -50,10 +50,14 @@ smithos::core::Result<void> validateIsolationProfile(
         return isolationError(smithos::core::ErrorCategory::InvalidArgument,
             EINVAL, "resource-constrained profile has missing or out-of-range limits");
     }
-    if (profile.level == ApplicationIsolationLevel::Restricted &&
-        (!profile.requireNoNewPrivileges || !profile.requirePrivateTmp)) {
+    if (!profile.requireNoNewPrivileges) {
         return isolationError(smithos::core::ErrorCategory::InvalidArgument,
-            EINVAL, "restricted profile requires no_new_privs and private temporary storage");
+            EINVAL, "isolated profiles must require no_new_privs");
+    }
+    if (profile.level == ApplicationIsolationLevel::Restricted &&
+        !profile.requirePrivateTmp) {
+        return isolationError(smithos::core::ErrorCategory::InvalidArgument,
+            EINVAL, "restricted profile requires private temporary storage");
     }
     return {};
 }
