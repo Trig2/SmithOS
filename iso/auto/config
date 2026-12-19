@@ -8,7 +8,7 @@ lb config noauto \
   --distribution trixie \
   --architectures amd64 \
   --binary-images iso-hybrid \
-  --bootloaders "grub-efi,grub-pc" \
+  --bootloader grub \
   --archive-areas "main contrib non-free-firmware" \
   --debian-installer false \
   --apt-recommends false \
