@@ -126,7 +126,8 @@ smithos::core::Result<void> ApprovalManager::consume(
 
     auto& entry = it->second;
     if (std::chrono::system_clock::now() >= entry.expiresAt) {
-        entries_.erase(it);
+        // Preserve the expiry record until purgeExpired() can notify runtime
+        // observers and reconcile any correlated execution handle.
         return smithos::core::Result<void>(approvalError("approval request expired"));
     }
     if (entry.state != State::Approved) return smithos::core::Result<void>(approvalError("operation has not been approved"));
