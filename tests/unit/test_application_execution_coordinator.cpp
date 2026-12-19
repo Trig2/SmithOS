@@ -14,9 +14,12 @@ public:
         ++calls;
         if (fail) return smithos::core::SmithError(
             smithos::core::ErrorCategory::Permission, 0, "approval request denied");
-        return ApprovedLaunchSubmission{approvalId};
+        if (reuseApprovalId) return ApprovedLaunchSubmission{approvalId};
+        return ApprovedLaunchSubmission{
+            calls == 1 ? approvalId : approvalId + "-" + std::to_string(calls)};
     }
     bool fail = false;
+    bool reuseApprovalId = false;
     std::string approvalId = "approval-123";
     int calls = 0;
 };
@@ -323,6 +326,7 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsDuplicateApprovalRequestIdBindi
     ApplicationRegistry registry;
     populateRegistry(registry);
     FakeApprovedLauncher launcher;
+    launcher.reuseApprovalId = true;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
 
     auto first = coordinator.requestLaunch(
