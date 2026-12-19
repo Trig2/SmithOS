@@ -52,8 +52,8 @@ struct Fixture {
     ApplicationRegistry registry;
     FakeLauncher launcher;
     ApplicationExecutionCoordinator coordinator{registry, launcher};
-    ApplicationId appId = *ApplicationId::parse("org.example.Lifecycle").value();
-    LaunchCorrelationId correlationId = *LaunchCorrelationId::parse("lifecycle-1").value();
+    ApplicationId appId = ApplicationId::parse("org.example.Lifecycle").value();
+    LaunchCorrelationId correlationId = LaunchCorrelationId::parse("lifecycle-1").value();
     std::uint64_t executionId = 0;
 };
 }
