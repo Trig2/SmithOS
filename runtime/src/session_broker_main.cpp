@@ -149,6 +149,8 @@ int main() {
                 signalfd_siginfo info{};
                 const ssize_t bytesRead = read(signalFd, &info, sizeof(info));
                 if (bytesRead != static_cast<ssize_t>(sizeof(info))) {
+                    monitorFailure.store(true, std::memory_order_relaxed);
+                    SMITHOS_ERROR("session-broker", "could not read shutdown signal descriptor");
                     requestShutdown(shutdownPipe[1]);
                     return;
                 }
@@ -157,6 +159,14 @@ int main() {
                 return;
             }
             if (ready < 0 && errno != EINTR) {
+                monitorFailure.store(true, std::memory_order_relaxed);
+                SMITHOS_ERROR("session-broker", "logind monitor poll failed");
+                requestShutdown(shutdownPipe[1]);
+                return;
+            }
+            if (ready > 0 && (signal.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                monitorFailure.store(true, std::memory_order_relaxed);
+                SMITHOS_ERROR("session-broker", "shutdown signal descriptor became unavailable");
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
