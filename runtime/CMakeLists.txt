@@ -64,7 +64,7 @@ install(TARGETS smithos-session-broker
 # not accept a session ID or runtime path from this desktop entry. This avoids
 # the per-UID singleton semantics of systemd --user.
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/autostart/smithos-session-broker.desktop
-    DESTINATION share/xdg/autostart
+    DESTINATION /etc/xdg/autostart
 )
 # Keep the prototype systemd user unit out of installation: a user manager is
 # shared across sessions and cannot provide the required per-session boundary.
