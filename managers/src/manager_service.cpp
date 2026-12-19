@@ -54,7 +54,7 @@ static std::string permissionToolFor(const std::string& service, const std::stri
         } else if (domain == "application") {
             if (starts("List")) return "application.list";
             if (starts("Get")) return "application.info";
-            if (method == "LaunchApplication") return "application.launch";
+            if (method == "LaunchApplication" || method == "RequestApplicationLaunch") return "application.launch";
             if (method == "TerminateApplication") return "application.terminate";
             if (method == "InstallPackage") return "application.install";
             if (method == "RemovePackage") return "application.remove";
@@ -257,6 +257,15 @@ Result<void> ManagerService::start() {
 
         if (decision.decision == PermissionDecision::RequireConfirmation ||
             decision.decision == PermissionDecision::RequireElevation) {
+            // The execution coordinator owns the application-launch approval
+            // record so denial/expiry can reconcile its lifecycle state. Let
+            // this one context-authenticated request reach its handler; that
+            // handler creates the registered application.launch approval.
+            if (member == "RequestApplicationLaunch") {
+                return auditDecision(requestId,
+                    "approval creation delegated to application execution coordinator",
+                    true);
+            }
             if (!securityRuntime_ || context.sender.empty() ||
                 !context.hasUnixProcess || context.processId == 0) {
                 const std::string reason =
