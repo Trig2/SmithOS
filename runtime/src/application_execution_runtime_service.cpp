@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <utility>
+#include <unistd.h>
 
 namespace smithos::runtime {
 
@@ -31,6 +32,59 @@ ApplicationExecutionRuntimeService::ApplicationExecutionRuntimeService(
             auto execution = coordinator_.requestLaunch(request, caller);
             if (!execution.ok()) return execution.error();
             return execution.value().executionId;
+        });
+
+    applications_.setExecutionTerminateHandler(
+        [this](std::uint64_t executionId,
+               const smithos::ipc::DBusCallContext& caller)
+            -> smithos::core::Result<void> {
+            using smithos::core::ErrorCategory;
+            using smithos::core::SmithError;
+            if (caller.sender.empty() || !caller.hasUnixUser ||
+                !caller.hasUnixProcess || caller.userId == 0 ||
+                caller.processId <= 1 || caller.processStartTimeTicks == 0) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "application termination requires a verified caller process incarnation");
+            }
+            auto principal = caller.verifiedPrincipal();
+            if (!principal.ok()) return principal.error();
+            auto callerStart = smithos::ipc::getProcessStartTimeTicks(
+                static_cast<pid_t>(caller.processId),
+                static_cast<uid_t>(caller.userId));
+            if (!callerStart.ok() ||
+                callerStart.value() != caller.processStartTimeTicks) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "application termination caller process incarnation is no longer current");
+            }
+
+            auto execution = coordinator_.find(executionId);
+            if (!execution.ok()) return execution.error();
+            if (execution.value().requesterUserId != caller.userId) {
+                return SmithError(ErrorCategory::Permission, 0,
+                    "only the original requesting user may terminate this application execution");
+            }
+
+            auto terminated = terminationController_.terminate(executionId);
+            const std::string auditDetails =
+                "execution_id=" + std::to_string(executionId) +
+                "; application=" + execution.value().applicationId.value +
+                "; pid=" + std::to_string(execution.value().process.pid) +
+                "; process_start_ticks=" +
+                    std::to_string(execution.value().process.startTimeTicks);
+            auto audit = security_.auditLogger().logToolExecution(
+                std::to_string(caller.userId), "applications",
+                "application.terminate", auditDetails, terminated.ok(),
+                terminated.ok() ? std::string{} : terminated.error().message());
+            if (!audit.ok()) {
+                return SmithError(ErrorCategory::Database, audit.error().code(),
+                    terminated.ok()
+                        ? "application termination was dispatched but its outcome could not be audited: " +
+                            audit.error().message()
+                        : "application termination failed and its outcome could not be audited: " +
+                            audit.error().message());
+            }
+            if (!terminated.ok()) return terminated.error();
+            return {};
         });
     auto decision = security_.setApprovalDecisionObserver(
         approvalObserver_.decisionObserver());
