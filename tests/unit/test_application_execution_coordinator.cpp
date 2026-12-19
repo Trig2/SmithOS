@@ -314,7 +314,7 @@ TEST(ApplicationExecutionCoordinatorTest, FindsExecutionByApprovalRequestId) {
     EXPECT_FALSE(coordinator.findByApprovalRequestId("").ok());
 }
 
-TEST(ApplicationExecutionCoordinatorTest, RejectsAmbiguousApprovalRequestIdLookup) {
+TEST(ApplicationExecutionCoordinatorTest, RejectsDuplicateApprovalRequestIdBinding) {
     auto id = ApplicationId::parse("org.example.Editor");
     auto correlation = LaunchCorrelationId::parse("approval-duplicate");
     ASSERT_TRUE(id.ok());
@@ -324,14 +324,22 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsAmbiguousApprovalRequestIdLooku
     FakeApprovedLauncher launcher;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
 
-    ASSERT_TRUE(coordinator.requestLaunch(
-        {id.value(), correlation.value()}, verifiedCaller()).ok());
-    ASSERT_TRUE(coordinator.requestLaunch(
-        {id.value(), correlation.value()}, verifiedCaller()).ok());
+    auto first = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    ASSERT_TRUE(first.ok());
 
-    auto ambiguous = coordinator.findByApprovalRequestId("approval-123");
-    EXPECT_FALSE(ambiguous.ok());
-    EXPECT_EQ(ambiguous.error().category(), smithos::core::ErrorCategory::Service);
+    auto duplicate = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    EXPECT_FALSE(duplicate.ok());
+    EXPECT_EQ(duplicate.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto bound = coordinator.findByApprovalRequestId("approval-123");
+    ASSERT_TRUE(bound.ok());
+    EXPECT_EQ(bound.value().executionId, first.value().executionId);
+
+    auto executions = coordinator.snapshot();
+    ASSERT_EQ(executions.size(), 2u);
+    EXPECT_EQ(executions[1].state, ApplicationExecutionState::Failed);
 }
 
 
