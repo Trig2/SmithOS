@@ -1,6 +1,7 @@
 #include "smithos/runtime/backend_composition.hpp"
 
 #include "smithos/managers/application_manager.hpp"
+#include "smithos/runtime/application_execution_runtime_service.hpp"
 #include "smithos/managers/filesystem_manager.hpp"
 #include "smithos/managers/hardware_monitor.hpp"
 #include "smithos/managers/network_manager.hpp"
@@ -21,6 +22,8 @@ BackendComposition::createDefaultServices() {
     auto hardware = std::make_shared<smithos::managers::HardwareMonitor>();
     auto network = std::make_shared<smithos::managers::NetworkManager>();
     auto power = std::make_shared<smithos::managers::PowerManager>();
+    auto applicationRuntime = std::make_shared<ApplicationExecutionRuntimeService>(
+        *applications, *security);
 
     // Every manager receives the same process-wide security runtime. The
     // runtime is initialized first, and managers register trusted executors
@@ -36,7 +39,8 @@ BackendComposition::createDefaultServices() {
         manager->setSecurityRuntime(security.get());
     }
 
-    return {security, filesystem, applications, processes, services, hardware, network, power};
+    return {security, filesystem, applications, processes, services, hardware, network, power,
+            applicationRuntime};
 }
 
 smithos::core::Result<void> BackendComposition::registerDefaultServices(
