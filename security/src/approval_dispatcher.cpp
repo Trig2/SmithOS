@@ -74,7 +74,15 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
         return dispatcherError(smithos::core::ErrorCategory::Service,
             "approval request disappeared before requester context could be bound");
     }
-    pending->second.requesterContext = verifiedRequester;
+    auto capturedContext = verifiedRequester;
+    auto processStart = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(verifiedRequester.processId));
+    if (!processStart.ok()) {
+        requests_.erase(pending);
+        return processStart.error();
+    }
+    capturedContext.processStartTimeTicks = processStart.value();
+    pending->second.requesterContext = std::move(capturedContext);
     return requestId.value();
 }
 
