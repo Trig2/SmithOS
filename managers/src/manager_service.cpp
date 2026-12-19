@@ -314,7 +314,7 @@ Result<void> ManagerService::start() {
 
         if (!granted) {
             return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                "operation denied by policy " + policyName + ": " + decision.value().reason));
+                "operation denied by policy " + policyName + ": " + decision.reason));
         }
         return Result<void>(SmithError::Ok());
     });
