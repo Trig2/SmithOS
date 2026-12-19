@@ -218,6 +218,22 @@ TEST(ApprovalManagerTest, BoundsStoredApprovalRequests) {
 }
 
 
+TEST(ApprovalManagerTest, ExpiredDecisionAttemptPreservesExpiryEvent) {
+    ApprovalHarness h;
+    ASSERT_TRUE(h.auditReady);
+    auto request = sampleRequest();
+    request.lifetime = std::chrono::seconds(1);
+    auto id = h.manager.requestApproval(request);
+    ASSERT_TRUE(id.ok());
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1010));
+    EXPECT_FALSE(h.broker.decide(h.caller, id.value(), true).ok());
+
+    const auto expired = h.manager.purgeExpired();
+    ASSERT_EQ(expired.size(), 1u);
+    EXPECT_EQ(expired.front(), id.value());
+}
+
 TEST(ApprovalManagerTest, ListingExpiredRequestsDoesNotHideExpiryEvents) {
     ApprovalManager manager;
     auto request = sampleRequest();
