@@ -24,6 +24,8 @@ using DBusValue = std::variant<std::string, bool, int32_t, uint32_t, int64_t, ui
 
 // Produces a deterministic, type-preserving representation suitable for binding
 // an approval to the exact decoded D-Bus argument values. Keys are arg0, arg1, ...
+Result<uint64_t> getProcessStartTimeTicks(pid_t processId);
+
 std::map<std::string, std::string> canonicalizeArguments(
     const std::vector<DBusValue>& arguments);
 
@@ -34,6 +36,9 @@ struct DBusCallContext {
     uint32_t processId = 0;
     bool hasUnixUser = false;
     bool hasUnixProcess = false;
+    // Captured by the backend when an approval is created; detects PID reuse
+    // before a delayed, session-bound operation is executed.
+    uint64_t processStartTimeTicks = 0;
 
     // Returns a stable approval principal only when all identity fields were
     // supplied by the bus daemon. The UID remains the final component so
