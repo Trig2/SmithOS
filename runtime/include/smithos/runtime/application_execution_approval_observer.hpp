@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "smithos/runtime/application_execution_coordinator.hpp"
 #include "smithos/security/approval_service.hpp"
 
@@ -17,11 +19,8 @@ public:
     smithos::security::ApprovalService::ExpirationObserver expirationObserver();
 
 private:
-    smithos::core::Result<void> onDecision(
-        const std::string& requestId, bool approved);
-    smithos::core::Result<void> onExpired(const std::string& requestId);
-
-    ApplicationExecutionCoordinator& coordinator_;
+    struct SharedState;
+    std::shared_ptr<SharedState> state_;
 };
 
 } // namespace smithos::runtime
