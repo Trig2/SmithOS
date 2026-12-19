@@ -4,15 +4,8 @@
 #include <utility>
 
 namespace {
-using smithos::core::ErrorCategory;
 using smithos::core::Result;
-using smithos::core::SmithError;
 using smithos::runtime::ApplicationExecutionCoordinator;
-
-Result<void> ignoreUnrelatedApproval(const SmithError& error) {
-    if (error.category() == ErrorCategory::NotFound) return {};
-    return error;
-}
 
 Result<void> observerUnavailable() {
     return SmithError(ErrorCategory::Service, 0,
@@ -22,33 +15,10 @@ Result<void> observerUnavailable() {
 Result<void> reconcilePendingFailure(
     ApplicationExecutionCoordinator& coordinator,
     const std::string& requestId) {
-    auto existing = coordinator.findByApprovalRequestId(requestId);
-    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
-
-    // Approval lifecycle events are only allowed to close a launch that is
-    // still awaiting approval. Duplicate failure notifications are idempotent;
-    // a delayed event must never overwrite a launch that has advanced.
-    if (existing.value().state !=
-        smithos::runtime::ApplicationExecutionState::LaunchPending) {
-        return {};
-    }
-
-    auto failed = coordinator.markFailedByApprovalRequestId(requestId);
-    if (failed.ok()) return {};
-
-    // Reconcile a race with execution/eviction after the initial lookup.
-    if (failed.error().category() == ErrorCategory::NotFound) return {};
-    if (failed.error().category() == ErrorCategory::InvalidArgument) {
-        auto latest = coordinator.findByApprovalRequestId(requestId);
-        if (!latest.ok() && latest.error().category() == ErrorCategory::NotFound) {
-            return {};
-        }
-        if (latest.ok() && latest.value().state !=
-            smithos::runtime::ApplicationExecutionState::LaunchPending) {
-            return {};
-        }
-    }
-    return failed.error();
+    // The coordinator records a bounded tombstone if the launcher has not
+    // yet returned this approval ID. This closes decision-before-correlation
+    // races without allowing delayed events to regress advanced executions.
+    return coordinator.reconcileApprovalFailureByRequestId(requestId);
 }
 
 Result<void> reconcileDecision(
