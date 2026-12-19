@@ -28,6 +28,10 @@ public:
         const smithos::ipc::DBusCallContext&,
         const std::vector<smithos::ipc::DBusValue>&,
         const std::string& approvalRequestId)>;
+    using ContextResultExecutor = std::function<smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
+        const smithos::ipc::DBusCallContext&,
+        const std::vector<smithos::ipc::DBusValue>&,
+        const std::string& approvalRequestId)>;
 
     ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate);
     ApprovalDispatcher(const ApprovalDispatcher&) = delete;
@@ -37,6 +41,8 @@ public:
         const std::string& operation, Executor executor);
     smithos::core::Result<void> registerContextOperation(
         const std::string& operation, ContextExecutor executor);
+    smithos::core::Result<void> registerContextResultOperation(
+        const std::string& operation, ContextResultExecutor executor);
 
     smithos::core::Result<std::string> request(
         const smithos::ipc::DBusCallContext& verifiedRequester,
@@ -63,6 +69,10 @@ public:
         const std::string& requestId,
         const std::string& trustedRequesterPrincipal,
         const std::string& auditUserId);
+    smithos::core::Result<std::vector<smithos::ipc::DBusValue>> executeStoredWithResult(
+        const std::string& requestId,
+        const std::string& trustedRequesterPrincipal,
+        const std::string& auditUserId);
 
 private:
     struct PendingExecution {
@@ -86,6 +96,7 @@ private:
     std::mutex mutex_;
     std::unordered_map<std::string, Executor> executors_;
     std::unordered_map<std::string, ContextExecutor> contextExecutors_;
+    std::unordered_map<std::string, ContextResultExecutor> contextResultExecutors_;
     std::unordered_map<std::string, PendingExecution> requests_;
 };
 
