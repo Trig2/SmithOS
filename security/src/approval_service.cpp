@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <utility>
 
@@ -41,7 +42,8 @@ std::vector<std::string> encodeSummary(const ApprovalSummary& item) {
 ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                                  PolkitAuthority& authority,
                                  ApprovedExecutionHandler executeApproved,
-                                 DecisionObserver decisionObserver,\n                                 ExpirationObserver expirationObserver)
+                                 DecisionObserver decisionObserver,
+                                 ExpirationObserver expirationObserver)
     : Service("approval"),
       manager_(manager),
       auditLogger_(auditLogger),
@@ -49,7 +51,8 @@ ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLog
       authenticator_(authority),
       broker_(manager, authenticator_, auditLogger),
       executeApproved_(std::move(executeApproved)),
-      decisionObserver_(std::move(decisionObserver)),\n      expirationObserver_(std::move(expirationObserver)) {}
+      decisionObserver_(std::move(decisionObserver)),
+      expirationObserver_(std::move(expirationObserver)) {}
 
 ApprovalService::~ApprovalService() {
     shutdown();
@@ -141,11 +144,22 @@ void ApprovalService::eventLoop() {
         const auto expired = manager_.purgeExpired();
         if (expirationObserver_) {
             for (const auto& requestId : expired) {
+                std::string failure;
                 try {
-                    expirationObserver_(requestId);
+                    auto notified = expirationObserver_(requestId);
+                    if (!notified.ok()) failure = notified.error().message();
+                } catch (const std::exception& error) {
+                    failure = error.what();
                 } catch (...) {
-                    // Expiration is already committed. A notification failure
-                    // must not terminate the approval service event loop.
+                    failure = "expiration observer threw an unknown exception";
+                }
+
+                if (!failure.empty()) {
+                    // Expiry is committed already. Record failed reconciliation
+                    // while keeping the service loop alive for other requests.
+                    (void)auditLogger_.logToolExecution(
+                        "", "approval.expiration", "ReconcileRuntime",
+                        "request_id=" + requestId, false, failure);
                 }
             }
         }
