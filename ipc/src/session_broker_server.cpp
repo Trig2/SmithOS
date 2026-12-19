@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <spawn.h>
+#include <signal.h>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -134,10 +135,32 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
                                        "could not restrict inherited file descriptors"));
     }
 
+    // The broker blocks SIGINT/SIGTERM and consumes them through signalfd.
+    // Do not leak that management signal mask into desktop applications.
+    posix_spawnattr_t spawnAttributes;
+    spawnError = posix_spawnattr_init(&spawnAttributes);
+    if (spawnError != 0) {
+        posix_spawn_file_actions_destroy(&fileActions);
+        return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
+            "could not initialize session broker spawn attributes"));
+    }
+    sigset_t childSignalMask;
+    sigemptyset(&childSignalMask);
+    spawnError = posix_spawnattr_setsigmask(&spawnAttributes, &childSignalMask);
+    if (spawnError == 0)
+        spawnError = posix_spawnattr_setflags(&spawnAttributes, POSIX_SPAWN_SETSIGMASK);
+    if (spawnError != 0) {
+        posix_spawnattr_destroy(&spawnAttributes);
+        posix_spawn_file_actions_destroy(&fileActions);
+        return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
+            "could not configure application signal mask"));
+    }
+
     pid_t child = -1;
     spawnError = posix_spawn(
-        &child, request.value().executable.c_str(), &fileActions, nullptr,
+        &child, request.value().executable.c_str(), &fileActions, &spawnAttributes,
         argv.data(), environment.data());
+    posix_spawnattr_destroy(&spawnAttributes);
     posix_spawn_file_actions_destroy(&fileActions);
 
     LaunchResponse response;
