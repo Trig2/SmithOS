@@ -5,6 +5,7 @@
 
 namespace {
 using smithos::core::Result;
+using smithos::core::SmithError;
 using smithos::runtime::ApplicationExecutionCoordinator;
 
 Result<void> observerUnavailable() {
