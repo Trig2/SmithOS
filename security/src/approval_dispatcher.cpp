@@ -332,14 +332,15 @@ ApprovalDispatcher::executeStoredWithOptionalResult(
                 ErrorCategory::Permission, "approval request belongs to a different requester"));
         }
         const auto operation = pending->second.request.operation;
-        if (const auto found = executors_.find(operation); found != executors_.end()) {
-            executor = found->second;
-        } else if (const auto found = contextExecutors_.find(operation);
-                   found != contextExecutors_.end()) {
-            contextExecutor = found->second;
-        } else if (const auto found = contextResultExecutors_.find(operation);
-                   found != contextResultExecutors_.end()) {
-            resultExecutor = found->second;
+        if (const auto plainFound = executors_.find(operation);
+            plainFound != executors_.end()) {
+            executor = plainFound->second;
+        } else if (const auto contextFound = contextExecutors_.find(operation);
+                   contextFound != contextExecutors_.end()) {
+            contextExecutor = contextFound->second;
+        } else if (const auto resultFound = contextResultExecutors_.find(operation);
+                   resultFound != contextResultExecutors_.end()) {
+            resultExecutor = resultFound->second;
         } else {
             return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
                 ErrorCategory::NotFound, "trusted executor is no longer registered for operation: " + operation));
