@@ -1269,9 +1269,9 @@ Result<void> FilesystemManager::watchDirectoryForOwner(
                             const auto* event = reinterpret_cast<const inotify_event*>(
                                 buffer.data() + offset);
                             std::string watchedPath;
+                            std::string watchOwner;
                             {
                                 std::lock_guard<std::mutex> eventLock(watchMutex_);
-                                std::string watchOwner;
                                 for (const auto& [candidate, watch] : watchDescriptors_) {
                                     if (watch.descriptor == event->wd) {
                                         watchedPath = candidate;
