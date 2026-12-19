@@ -601,19 +601,31 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                     return process.error();
                 }
 
+                // Capture the launched process incarnation immediately. A PID
+                // without its kernel start-time is not a safe execution identity.
+                auto processStart = smithos::ipc::getProcessStartTimeTicks(
+                    static_cast<pid_t>(process.value()),
+                    static_cast<uid_t>(requester.userId));
+                const uint64_t processStartTicks =
+                    processStart.ok() ? processStart.value() : 0;
+
                 auto audit = securityRuntime()->auditLogger().logToolExecution(
                     auditUser, "applications", "application.launch",
-                    launchAuditContext + "; pid=" + std::to_string(process.value()), true);
+                    launchAuditContext + "; pid=" + std::to_string(process.value()) +
+                        "; process_start_ticks=" + std::to_string(processStartTicks),
+                    true);
                 if (!audit.ok()) {
                     return SmithError(ErrorCategory::Database, audit.error().code(),
                         "application launched as PID " + std::to_string(process.value()) +
                         " but launch-result auditing failed: " + audit.error().message());
                 }
 
-                // Keep the receipt typed and internal. The legacy approval
-                // D-Bus endpoint discards it; the trusted coordinator consumes it.
+                // A zero start-time explicitly signals that the broker launched
+                // the process but its durable identity could not be captured.
+                // The coordinator must refuse to mark such a receipt Running.
                 return std::vector<smithos::ipc::DBusValue>{
-                    brokerRequestId, static_cast<int32_t>(process.value())};
+                    brokerRequestId, static_cast<int32_t>(process.value()),
+                    processStartTicks};
             });
         });
     if (!registered.ok()) return registered;
