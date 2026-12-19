@@ -14,9 +14,10 @@ public:
         ++calls;
         if (fail) return smithos::core::SmithError(
             smithos::core::ErrorCategory::Permission, 0, "approval request denied");
-        return ApprovedLaunchSubmission{"approval-123"};
+        return ApprovedLaunchSubmission{approvalId};
     }
     bool fail = false;
+    std::string approvalId = "approval-123";
     int calls = 0;
 };
 
@@ -392,3 +393,44 @@ TEST(ApplicationExecutionCoordinatorTest, ApprovalFailureCannotFailRunningExecut
     EXPECT_EQ(unchanged.value().state, ApplicationExecutionState::Running);
 }
 
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsEmptyApprovalCorrelation) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-empty");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    launcher.approvalId.clear();
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto result = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    EXPECT_FALSE(result.ok());
+    auto tracked = coordinator.find(1);
+    ASSERT_TRUE(tracked.ok());
+    EXPECT_EQ(tracked.value().state, ApplicationExecutionState::Failed);
+    EXPECT_TRUE(tracked.value().approvalRequestId.empty());
+}
+
+TEST(ApplicationExecutionCoordinatorTest, RejectsOversizedApprovalCorrelation) {
+    auto id = ApplicationId::parse("org.example.Editor");
+    auto correlation = LaunchCorrelationId::parse("approval-oversized");
+    ASSERT_TRUE(id.ok());
+    ASSERT_TRUE(correlation.ok());
+    ApplicationRegistry registry;
+    populateRegistry(registry);
+    FakeApprovedLauncher launcher;
+    launcher.approvalId.assign(
+        ApplicationExecutionCoordinator::kMaximumApprovalIdBytes + 1, 'x');
+    ApplicationExecutionCoordinator coordinator(registry, launcher);
+
+    auto result = coordinator.requestLaunch(
+        {id.value(), correlation.value()}, verifiedCaller());
+    EXPECT_FALSE(result.ok());
+    auto tracked = coordinator.find(1);
+    ASSERT_TRUE(tracked.ok());
+    EXPECT_EQ(tracked.value().state, ApplicationExecutionState::Failed);
+    EXPECT_TRUE(tracked.value().approvalRequestId.empty());
+}
