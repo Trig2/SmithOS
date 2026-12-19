@@ -71,8 +71,9 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
         sigaddset(&brokerSignalMask, SIGINT);
         sigaddset(&brokerSignalMask, SIGTERM);
         signalMaskSetupResult = pthread_sigmask(SIG_BLOCK, &brokerSignalMask, nullptr);
-        umask(0077);
+        const mode_t previousUmask = umask(0077);
         serverResult = handleLaunchConnection(sockets[1], getuid());
+        umask(previousUmask);
         close(sockets[1]);
     });
 
