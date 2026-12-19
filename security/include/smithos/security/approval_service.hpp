@@ -24,11 +24,15 @@ public:
     // correlated pending runtime records; approval alone is not execution.
     using DecisionObserver = std::function<smithos::core::Result<void>(
         const std::string&, bool)>;
+    // Reports reconciliation failures after expiry has already been committed.
+    using ExpirationObserver = std::function<smithos::core::Result<void>(
+        const std::string&)>;
 
     ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                     PolkitAuthority& authority,
                     ApprovedExecutionHandler executeApproved,
-                    DecisionObserver decisionObserver = {},\n                    ExpirationObserver expirationObserver = {});
+                    DecisionObserver decisionObserver = {},
+                    ExpirationObserver expirationObserver = {});
     ~ApprovalService() override;
 
     ApprovalService(const ApprovalService&) = delete;
@@ -59,7 +63,8 @@ private:
     PolkitApprovalAuthenticator authenticator_;
     ApprovalBroker broker_;
     ApprovedExecutionHandler executeApproved_;
-    DecisionObserver decisionObserver_;\n    ExpirationObserver expirationObserver_;
+    DecisionObserver decisionObserver_;
+    ExpirationObserver expirationObserver_;
     smithos::ipc::DbusConnection dbus_;
     std::atomic<bool> running_{false};
     std::thread eventThread_;
