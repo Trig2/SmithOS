@@ -46,7 +46,7 @@ The broker is a narrow execution boundary, not a general-purpose root-to-user sh
 - Accept only absolute executable paths or a validated desktop application identifier resolved by the broker. Never use `system()`, `popen()`, `/bin/sh -c`, or PATH lookup for privileged-backend-selected commands.
 - Build argv and the permitted environment before forking. The child performs only async-signal-safe setup before `execve()`.
 - Start with a minimal environment derived from the broker's verified session. Do not inherit environment variables from the system daemon or accept arbitrary environment entries from the caller.
-- Close inherited file descriptors, set a restrictive umask, and establish a controlled working directory.
+- Close inherited file descriptors, restore an unblocked application signal mask (the broker consumes its own shutdown signals through `signalfd`), set a restrictive umask, and establish a controlled working directory.
 - Return a PID only after successful exec has been confirmed through a close-on-exec error pipe; a successful fork alone is not launch success.
 - Apply per-user rate limits and bounded concurrent launch limits.
 - Log broker start/stop and launch failures without logging secrets or full sensitive argument payloads.
