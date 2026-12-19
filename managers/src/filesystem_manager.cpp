@@ -1201,16 +1201,24 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
     }
 
     std::lock_guard<std::mutex> lock(watchMutex_);
-    if (watchDescriptors_.find(path) != watchDescriptors_.end())
+    if (watchDescriptors_.find(path) != watchDescriptors_.end()) {
+        close(directoryFd);
         return Result<void>(SmithError(ErrorCategory::InvalidArgument, EEXIST,
             "directory is already being watched"));
-    if (watchDescriptors_.size() >= 128)
+    }
+    if (watchDescriptors_.size() >= 128) {
+        close(directoryFd);
         return Result<void>(SmithError(ErrorCategory::Permission, ENOSPC,
             "filesystem manager watch limit reached"));
+    }
 
     if (watchFd_ < 0) {
         watchFd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-        if (watchFd_ < 0) return Result<void>(SmithError::fromErrno(errno));
+        if (watchFd_ < 0) {
+            const int error = errno;
+            close(directoryFd);
+            return Result<void>(SmithError::fromErrno(error));
+        }
     }
 
     constexpr uint32_t watchMask = IN_CREATE | IN_DELETE | IN_MOVED_FROM |
