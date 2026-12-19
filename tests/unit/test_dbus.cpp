@@ -418,11 +418,54 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     EXPECT_EQ(std::get<uint32_t>(typedReply[1]), static_cast<uint32_t>(getuid()));
     EXPECT_EQ(std::get<uint32_t>(typedReply[2]), static_cast<uint32_t>(getpid()));
 
-    const std::string uniqueDestination = std::get<std::string>(typedReply[0]);
-    EXPECT_TRUE(server.emitSignalTo(uniqueDestination, interface, "TestSignal", path,
+    DBusError receiverError;
+    dbus_error_init(&receiverError);
+    DBusConnection* receiverA = dbus_bus_get_private(DBUS_BUS_SESSION, &receiverError);
+    ASSERT_NE(receiverA, nullptr);
+    ASSERT_FALSE(dbus_error_is_set(&receiverError));
+    DBusConnection* receiverB = dbus_bus_get_private(DBUS_BUS_SESSION, &receiverError);
+    ASSERT_NE(receiverB, nullptr);
+    ASSERT_FALSE(dbus_error_is_set(&receiverError));
+    const char* receiverAName = dbus_bus_get_unique_name(receiverA);
+    const char* receiverBName = dbus_bus_get_unique_name(receiverB);
+    ASSERT_NE(receiverAName, nullptr);
+    ASSERT_NE(receiverBName, nullptr);
+    const std::string receiverADestination(receiverAName);
+    const std::string receiverBDestination(receiverBName);
+    const char* matchRule =
+        "type='signal',interface='org.smithos.Test',member='TestSignal',path='/org/smithos/Test'";
+    dbus_bus_add_match(receiverA, matchRule, &receiverError);
+    ASSERT_FALSE(dbus_error_is_set(&receiverError));
+    dbus_bus_add_match(receiverB, matchRule, &receiverError);
+    ASSERT_FALSE(dbus_error_is_set(&receiverError));
+    dbus_connection_flush(receiverA);
+    dbus_connection_flush(receiverB);
+
+    ASSERT_TRUE(server.emitSignalTo(receiverADestination, interface, "TestSignal", path,
         std::vector<DBusValue>{std::string("private-payload")}).ok());
+    ASSERT_TRUE(dbus_connection_read_write(receiverA, 1000));
+    DBusMessage* privateSignal = dbus_connection_pop_message(receiverA);
+    ASSERT_NE(privateSignal, nullptr);
+    EXPECT_TRUE(dbus_message_is_signal(privateSignal, interface.c_str(), "TestSignal"));
+    DBusMessageIter privateArgs;
+    ASSERT_TRUE(dbus_message_iter_init(privateSignal, &privateArgs));
+    const char* privatePayload = nullptr;
+    dbus_message_iter_get_basic(&privateArgs, &privatePayload);
+    EXPECT_STREQ(privatePayload, "private-payload");
+    dbus_message_unref(privateSignal);
+
+    ASSERT_TRUE(dbus_connection_read_write(receiverB, 100));
+    EXPECT_EQ(dbus_connection_pop_message(receiverB), nullptr);
     EXPECT_FALSE(server.emitSignalTo("org.smithos.TestTransport", interface, "TestSignal", path,
         std::vector<DBusValue>{std::string("must-not-broadcast")}).ok());
+
+    dbus_bus_remove_match(receiverA, matchRule, &receiverError);
+    dbus_bus_remove_match(receiverB, matchRule, &receiverError);
+    dbus_connection_close(receiverA);
+    dbus_connection_unref(receiverA);
+    dbus_connection_close(receiverB);
+    dbus_connection_unref(receiverB);
+    if (dbus_error_is_set(&receiverError)) dbus_error_free(&receiverError);
 
     typedReply.clear();
     auto deniedCall = client.callMethod(destination, path, interface, "DeniedEcho",
