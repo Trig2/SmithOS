@@ -1,5 +1,6 @@
 #include "smithos/runtime/application_execution_approval_observer.hpp"
 
+#include <mutex>
 #include <utility>
 
 namespace {
@@ -48,6 +49,7 @@ namespace smithos::runtime {
 struct ApplicationExecutionApprovalObserver::SharedState {
     explicit SharedState(ApplicationExecutionCoordinator& value)
         : coordinator(&value) {}
+    std::mutex mutex;
     ApplicationExecutionCoordinator* coordinator;
 };
 
@@ -55,12 +57,20 @@ ApplicationExecutionApprovalObserver::ApplicationExecutionApprovalObserver(
     ApplicationExecutionCoordinator& coordinator)
     : state_(std::make_shared<SharedState>(coordinator)) {}
 
+ApplicationExecutionApprovalObserver::~ApplicationExecutionApprovalObserver() {
+    if (!state_) return;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->coordinator = nullptr;
+}
+
 smithos::security::ApprovalService::DecisionObserver
 ApplicationExecutionApprovalObserver::decisionObserver() {
     std::weak_ptr<SharedState> weakState = state_;
     return [weakState](const std::string& requestId, bool approved) {
         auto state = weakState.lock();
-        if (!state || !state->coordinator) return observerUnavailable();
+        if (!state) return observerUnavailable();
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->coordinator) return observerUnavailable();
         return reconcileDecision(*state->coordinator, requestId, approved);
     };
 }
@@ -70,7 +80,9 @@ ApplicationExecutionApprovalObserver::expirationObserver() {
     std::weak_ptr<SharedState> weakState = state_;
     return [weakState](const std::string& requestId) {
         auto state = weakState.lock();
-        if (!state || !state->coordinator) return observerUnavailable();
+        if (!state) return observerUnavailable();
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->coordinator) return observerUnavailable();
         return reconcileExpiry(*state->coordinator, requestId);
     };
 }
