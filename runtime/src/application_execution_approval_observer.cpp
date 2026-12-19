@@ -3,53 +3,76 @@
 #include <utility>
 
 namespace {
-smithos::core::Result<void> ignoreUnrelatedApproval(
-    const smithos::core::SmithError& error) {
-    if (error.category() == smithos::core::ErrorCategory::NotFound) return {};
+using smithos::core::ErrorCategory;
+using smithos::core::Result;
+using smithos::core::SmithError;
+using smithos::runtime::ApplicationExecutionCoordinator;
+
+Result<void> ignoreUnrelatedApproval(const SmithError& error) {
+    if (error.category() == ErrorCategory::NotFound) return {};
     return error;
+}
+
+Result<void> observerUnavailable() {
+    return SmithError(ErrorCategory::Service, 0,
+        "application execution approval observer is no longer available");
+}
+
+Result<void> reconcileDecision(
+    ApplicationExecutionCoordinator& coordinator,
+    const std::string& requestId, bool approved) {
+    if (approved) return {};
+
+    auto existing = coordinator.findByApprovalRequestId(requestId);
+    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
+
+    auto failed = coordinator.markFailedByApprovalRequestId(requestId);
+    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
+    return {};
+}
+
+Result<void> reconcileExpiry(
+    ApplicationExecutionCoordinator& coordinator,
+    const std::string& requestId) {
+    auto existing = coordinator.findByApprovalRequestId(requestId);
+    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
+
+    auto failed = coordinator.markFailedByApprovalRequestId(requestId);
+    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
+    return {};
 }
 } // namespace
 
 namespace smithos::runtime {
 
+struct ApplicationExecutionApprovalObserver::SharedState {
+    explicit SharedState(ApplicationExecutionCoordinator& value)
+        : coordinator(&value) {}
+    ApplicationExecutionCoordinator* coordinator;
+};
+
 ApplicationExecutionApprovalObserver::ApplicationExecutionApprovalObserver(
     ApplicationExecutionCoordinator& coordinator)
-    : coordinator_(coordinator) {}
+    : state_(std::make_shared<SharedState>(coordinator)) {}
 
 smithos::security::ApprovalService::DecisionObserver
 ApplicationExecutionApprovalObserver::decisionObserver() {
-    return [this](const std::string& requestId, bool approved) {
-        return onDecision(requestId, approved);
+    std::weak_ptr<SharedState> weakState = state_;
+    return [weakState](const std::string& requestId, bool approved) {
+        auto state = weakState.lock();
+        if (!state || !state->coordinator) return observerUnavailable();
+        return reconcileDecision(*state->coordinator, requestId, approved);
     };
 }
 
 smithos::security::ApprovalService::ExpirationObserver
 ApplicationExecutionApprovalObserver::expirationObserver() {
-    return [this](const std::string& requestId) {
-        return onExpired(requestId);
+    std::weak_ptr<SharedState> weakState = state_;
+    return [weakState](const std::string& requestId) {
+        auto state = weakState.lock();
+        if (!state || !state->coordinator) return observerUnavailable();
+        return reconcileExpiry(*state->coordinator, requestId);
     };
-}
-
-smithos::core::Result<void> ApplicationExecutionApprovalObserver::onDecision(
-    const std::string& requestId, bool approved) {
-    if (approved) return {};
-
-    auto existing = coordinator_.findByApprovalRequestId(requestId);
-    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
-
-    auto failed = coordinator_.markFailedByApprovalRequestId(requestId);
-    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
-    return {};
-}
-
-smithos::core::Result<void> ApplicationExecutionApprovalObserver::onExpired(
-    const std::string& requestId) {
-    auto existing = coordinator_.findByApprovalRequestId(requestId);
-    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
-
-    auto failed = coordinator_.markFailedByApprovalRequestId(requestId);
-    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
-    return {};
 }
 
 } // namespace smithos::runtime
