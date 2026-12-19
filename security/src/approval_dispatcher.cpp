@@ -300,6 +300,81 @@ smithos::core::Result<bool> ApprovalDispatcher::storedExecutionHasResult(
         contextResultExecutors_.end();
 }
 
+smithos::core::Result<std::optional<std::vector<smithos::ipc::DBusValue>>>
+ApprovalDispatcher::executeStoredWithOptionalResult(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& auditUserId) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+    if (requestId.empty() || trustedRequesterPrincipal.empty() || auditUserId.empty()) {
+        return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
+            ErrorCategory::InvalidArgument,
+            "stored dispatch requires request ID, trusted requester, and audit identity"));
+    }
+
+    Executor executor;
+    ContextExecutor contextExecutor;
+    ContextResultExecutor resultExecutor;
+    std::optional<smithos::ipc::DBusCallContext> requesterContext;
+    ApprovalRequest originalRequest;
+    std::vector<smithos::ipc::DBusValue> arguments;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        purgeExpiredLocked(std::chrono::system_clock::now());
+        const auto pending = requests_.find(requestId);
+        if (pending == requests_.end()) {
+            return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
+                ErrorCategory::NotFound, "approval request is unknown to this dispatcher"));
+        }
+        if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal) {
+            return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
+                ErrorCategory::Permission, "approval request belongs to a different requester"));
+        }
+        const auto operation = pending->second.request.operation;
+        if (const auto found = executors_.find(operation); found != executors_.end()) {
+            executor = found->second;
+        } else if (const auto found = contextExecutors_.find(operation);
+                   found != contextExecutors_.end()) {
+            contextExecutor = found->second;
+        } else if (const auto found = contextResultExecutors_.find(operation);
+                   found != contextResultExecutors_.end()) {
+            resultExecutor = found->second;
+        } else {
+            return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
+                ErrorCategory::NotFound, "trusted executor is no longer registered for operation: " + operation));
+        }
+        if ((contextExecutor || resultExecutor) && !pending->second.requesterContext) {
+            return Result<std::optional<std::vector<smithos::ipc::DBusValue>>>(dispatcherError(
+                ErrorCategory::Permission,
+                "context-aware approved operation has no verified original requester context"));
+        }
+        requesterContext = pending->second.requesterContext;
+        originalRequest = pending->second.request;
+        arguments = pending->second.arguments;
+    }
+
+    bool executorInvoked = false;
+    std::optional<std::vector<smithos::ipc::DBusValue>> receipt;
+    auto gated = gate_.execute(requestId, originalRequest, auditUserId, [&]() -> Result<void> {
+        executorInvoked = true;
+        if (resultExecutor) {
+            auto value = resultExecutor(*requesterContext, arguments, requestId);
+            if (!value.ok()) return Result<void>(value.error());
+            receipt = std::move(value.value());
+            return {};
+        }
+        if (contextExecutor) return contextExecutor(*requesterContext, arguments, requestId);
+        return executor(arguments);
+    });
+    if (executorInvoked) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        requests_.erase(requestId);
+    }
+    if (!gated.ok()) return gated.error();
+    return receipt;
+}
+
 smithos::core::Result<std::vector<smithos::ipc::DBusValue>>
 ApprovalDispatcher::executeStoredWithResult(
     const std::string& requestId,
