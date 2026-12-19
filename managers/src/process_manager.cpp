@@ -338,51 +338,22 @@ public:
     }
 
     Result<int> startProcess(const std::string& command, const std::vector<std::string>& args) {
-        // The system daemon may run as root. Never launch caller-selected
-        // executables with daemon credentials; a user-session launch broker
-        // must supply a verified desktop UID before this capability is enabled.
-        if (geteuid() == 0) {
-            return Result<int>(SmithError(ErrorCategory::Permission, 0,
-                "process launch is disabled in the privileged daemon until a verified user-session launcher is available"));
-        }
-        if (command.empty() || command.size() > 4096 || args.size() > 128) {
-            return Result<int>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
-                "process command or argument count exceeds its allowed bounds"));
-        }
-        std::size_t totalArgumentBytes = command.size();
-        for (const auto& argument : args) {
-            if (argument.size() > 4096 ||
-                totalArgumentBytes > 64 * 1024 - argument.size()) {
-                return Result<int>(SmithError(ErrorCategory::InvalidArgument, E2BIG,
-                    "process argument data exceeds the 64 KiB limit"));
-            }
-            totalArgumentBytes += argument.size();
-        }
-
-        // Construct argv before fork. The system daemon is multithreaded,
-        // and heap allocation in the post-fork child can deadlock on allocator
-        // locks owned by threads that were not copied into the child.
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 2);
-        argv.push_back(const_cast<char*>(command.c_str()));
-        for (const auto& arg : args) {
-            argv.push_back(const_cast<char*>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
-
-        pid_t pid = fork();
-        if (pid < 0) {
-            return Result<int>(SmithError::fromErrno(errno));
-        }
-        if (pid == 0) {
-            execvp(command.c_str(), argv.data());
-            _exit(127);
-        }
-        return Result<int>(pid);
+        (void)command;
+        (void)args;
+        // Generic process creation is not a substitute for the verified
+        // per-session application broker. Keep this disabled even for an
+        // unprivileged daemon until a policy-bound execution contract exists.
+        return Result<int>(SmithError(ErrorCategory::Service, ENOTSUP,
+            "generic process creation is disabled; use an authorized session execution service"));
     }
 
     Result<void> terminateProcess(int pid, int signal) {
-        return signalProcessWithPidFd(pid, signal);
+        (void)pid;
+        (void)signal;
+        // The legacy API carries only a PID, not the coordinator's verified
+        // PID + kernel start-time incarnation.
+        return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+            "PID-only process termination is disabled; use a tracked process incarnation"));
     }
 
     Result<void> killProcess(int pid) {
