@@ -1,6 +1,8 @@
 #include "smithos/ipc/session_broker_client.hpp"
 
 #include <cerrno>
+#include <atomic>
+#include <sys/time.h>
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -113,6 +115,64 @@ Result<int> connectToVerifiedSessionBroker(
     }
 
     return Result<int>(descriptor);
+}
+
+
+Result<pid_t> requestLaunch(
+    int connectedSocket, const LaunchRequest& request, int timeoutMilliseconds) {
+    if (timeoutMilliseconds <= 0 || timeoutMilliseconds > 60000)
+        return Result<pid_t>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+            "session broker timeout must be between 1 and 60000 milliseconds"));
+
+    timeval timeout{};
+    timeout.tv_sec = timeoutMilliseconds / 1000;
+    timeout.tv_usec = (timeoutMilliseconds % 1000) * 1000;
+    if (setsockopt(connectedSocket, SOL_SOCKET, SO_RCVTIMEO,
+                   &timeout, sizeof(timeout)) != 0 ||
+        setsockopt(connectedSocket, SOL_SOCKET, SO_SNDTIMEO,
+                   &timeout, sizeof(timeout)) != 0)
+        return Result<pid_t>(SmithError::fromErrno(errno));
+
+    auto encoded = encodeLaunchRequest(request);
+    if (!encoded.ok()) return Result<pid_t>(encoded.error());
+    auto sent = sendPacket(connectedSocket, encoded.value());
+    if (!sent.ok()) return Result<pid_t>(sent.error());
+
+    auto packet = receivePacket(connectedSocket);
+    if (!packet.ok()) return Result<pid_t>(packet.error());
+    auto response = decodeLaunchResponse(packet.value());
+    if (!response.ok()) return Result<pid_t>(response.error());
+    if (response.value().requestId != request.requestId)
+        return Result<pid_t>(SmithError(ErrorCategory::Ipc, EPROTO,
+            "session broker response request identifier mismatch"));
+    if (response.value().errorCode != 0)
+        return Result<pid_t>(SmithError(ErrorCategory::Service,
+            response.value().errorCode, "session broker could not execute the application"));
+    return Result<pid_t>(static_cast<pid_t>(response.value().processId));
+}
+
+Result<pid_t> launchInVerifiedSession(
+    const VerifiedUserSession& session,
+    const std::string& executable,
+    const std::vector<std::string>& arguments,
+    uid_t expectedBackendUid) {
+    static std::atomic<uint32_t> nextRequestId{1};
+    uint32_t requestId = nextRequestId.fetch_add(1, std::memory_order_relaxed);
+    if (requestId == 0)
+        requestId = nextRequestId.fetch_add(1, std::memory_order_relaxed);
+
+    LaunchRequest request{requestId, executable, arguments};
+    auto validated = encodeLaunchRequest(request);
+    if (!validated.ok()) return Result<pid_t>(validated.error());
+
+    auto connection = connectToVerifiedSessionBroker(session, expectedBackendUid);
+    if (!connection.ok()) return Result<pid_t>(connection.error());
+
+    auto launched = requestLaunch(connection.value(), request);
+    const int savedErrno = errno;
+    close(connection.value());
+    errno = savedErrno;
+    return launched;
 }
 
 } // namespace smithos::ipc::session_broker
