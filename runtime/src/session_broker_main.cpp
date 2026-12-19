@@ -173,6 +173,10 @@ int main() {
     // the session supervisor can restart an unexpectedly interrupted broker.
     // When the supervisor itself is stopping, its own signal trap exits after
     // terminating this child, so this nonzero status cannot trigger a restart.
-    if (interruptedBySignal.load(std::memory_order_relaxed)) return 1;
+    if (interruptedBySignal.load(std::memory_order_relaxed)) {
+        SMITHOS_INFO("session-broker", "broker interrupted; session supervisor may restart it");
+        return 1;
+    }
+    SMITHOS_INFO("session-broker", "verified logind session ended; broker stopped cleanly");
     return 0;
 }
