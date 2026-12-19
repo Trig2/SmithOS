@@ -42,8 +42,21 @@ ApplicationExecutionCoordinator::requestLaunch(
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (executions_.size() >= kMaximumTrackedExecutions) {
-            return coordinatorError(ErrorCategory::Service,
-                "application execution tracking capacity is full");
+            // Keep active records intact. Reclaim only the oldest terminal
+            // record; map order is execution-ID order and IDs are monotonic.
+            auto reclaimable = executions_.end();
+            for (auto candidate = executions_.begin();
+                 candidate != executions_.end(); ++candidate) {
+                if (isTerminal(candidate->second.state)) {
+                    reclaimable = candidate;
+                    break;
+                }
+            }
+            if (reclaimable == executions_.end()) {
+                return coordinatorError(ErrorCategory::Service,
+                    "application execution tracking capacity is full of active executions");
+            }
+            executions_.erase(reclaimable);
         }
         if (nextExecutionId_ == 0 ||
             nextExecutionId_ == std::numeric_limits<std::uint64_t>::max()) {
@@ -51,9 +64,6 @@ ApplicationExecutionCoordinator::requestLaunch(
                 "application execution ID space is exhausted");
         }
         handle.executionId = nextExecutionId_++;
-        handle.applicationId = request.applicationId;
-        handle.correlationId = request.correlationId;
-        handle.state = ApplicationExecutionState::LaunchPending;
         executions_.emplace(handle.executionId, handle);
     }
 
