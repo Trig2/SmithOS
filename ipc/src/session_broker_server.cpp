@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <spawn.h>
 #include <signal.h>
@@ -116,6 +117,14 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     // per-process rlimits before replacing itself with the requested app.
     // The application runs as the unprivileged per-session broker user.
     constexpr const char* kExecGuard = "/usr/lib/smithos/smithos-app-exec-guard";
+    struct stat guardMetadata {};
+    if (lstat(kExecGuard, &guardMetadata) != 0 ||
+        !S_ISREG(guardMetadata.st_mode) || guardMetadata.st_uid != 0 ||
+        (guardMetadata.st_mode & (S_ISUID | S_ISGID | 0022)) != 0 ||
+        (guardMetadata.st_mode & 0111) == 0) {
+        return Result<void>(SmithError(ErrorCategory::Permission, EACCES,
+            "trusted application exec guard is missing or has unsafe ownership/mode"));
+    }
     std::vector<char*> argv;
     argv.reserve(request.value().arguments.size() + 3);
     argv.push_back(const_cast<char*>(kExecGuard));
