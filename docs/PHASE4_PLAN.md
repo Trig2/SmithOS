@@ -87,7 +87,7 @@ Phase 4 is complete only when:
 
 ## Current implementation notes
 
-- Runtime contracts, bounded registry, application catalog, execution-coordinator foundation, procfs incarnation monitoring, and pidfd-based termination controller have been added on the Phase 4 branch.
+- Runtime contracts, bounded registry, application catalog, execution-coordinator foundation, procfs incarnation monitoring, and pidfd-based termination controller have been added on the Phase 4 branch. Lifecycle reconciliation performs at most 256 procfs inspections per pass and advances a round-robin cursor so large registries are covered over successive passes.
 - Isolation profile validation and an enforcement interface are defined. The current production placeholder deliberately returns `ENOTSUP`; it does not enforce cgroups, namespaces, seccomp, or private temporary storage. Callers must fail closed rather than launch under a requested profile.
 - The legacy Application Manager termination endpoint accepts only a PID, so its implementation now returns `ENOTSUP` instead of signaling a potentially reused PID. The runtime pidfd controller requires a tracked PID + kernel start-time incarnation, but is not yet wired into that D-Bus endpoint.
 - The isolation interface is not yet wired into the approved launch path. Therefore SmithOS must not claim that application launches are sandboxed.
