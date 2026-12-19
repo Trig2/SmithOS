@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include "smithos/managers/manager_service.hpp"
 #include "smithos/system/capabilities.hpp"
