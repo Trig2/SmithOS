@@ -19,28 +19,49 @@ Result<void> observerUnavailable() {
         "application execution approval observer is no longer available");
 }
 
-Result<void> reconcileDecision(
-    ApplicationExecutionCoordinator& coordinator,
-    const std::string& requestId, bool approved) {
-    if (approved) return {};
-
-    auto existing = coordinator.findByApprovalRequestId(requestId);
-    if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
-
-    auto failed = coordinator.markFailedByApprovalRequestId(requestId);
-    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
-    return {};
-}
-
-Result<void> reconcileExpiry(
+Result<void> reconcilePendingFailure(
     ApplicationExecutionCoordinator& coordinator,
     const std::string& requestId) {
     auto existing = coordinator.findByApprovalRequestId(requestId);
     if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
 
+    // Approval lifecycle events are only allowed to close a launch that is
+    // still awaiting approval. Duplicate failure notifications are idempotent;
+    // a delayed event must never overwrite a launch that has advanced.
+    if (existing.value().state !=
+        smithos::runtime::ApplicationExecutionState::LaunchPending) {
+        return {};
+    }
+
     auto failed = coordinator.markFailedByApprovalRequestId(requestId);
-    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
-    return {};
+    if (failed.ok()) return {};
+
+    // Reconcile a race with execution/eviction after the initial lookup.
+    if (failed.error().category() == ErrorCategory::NotFound) return {};
+    if (failed.error().category() == ErrorCategory::InvalidArgument) {
+        auto latest = coordinator.findByApprovalRequestId(requestId);
+        if (!latest.ok() && latest.error().category() == ErrorCategory::NotFound) {
+            return {};
+        }
+        if (latest.ok() && latest.value().state !=
+            smithos::runtime::ApplicationExecutionState::LaunchPending) {
+            return {};
+        }
+    }
+    return failed.error();
+}
+
+Result<void> reconcileDecision(
+    ApplicationExecutionCoordinator& coordinator,
+    const std::string& requestId, bool approved) {
+    if (approved) return {};
+    return reconcilePendingFailure(coordinator, requestId);
+}
+
+Result<void> reconcileExpiry(
+    ApplicationExecutionCoordinator& coordinator,
+    const std::string& requestId) {
+    return reconcilePendingFailure(coordinator, requestId);
 }
 } // namespace
 
