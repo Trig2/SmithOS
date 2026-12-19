@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <set>
 #include <vector>
 
 #include "smithos/runtime/application_lifecycle_monitor.hpp"
@@ -115,8 +116,18 @@ TEST(ApplicationLifecycleMonitorTest, BoundsEachPassAndEventuallyVisitsAllExecut
     EXPECT_EQ(probe.inspected.size(),
               ApplicationLifecycleMonitor::kMaximumInspectionsPerPass);
 
+    const std::set<pid_t> firstPassPids = [&]() {
+        std::set<pid_t> values;
+        for (const auto& process : probe.inspected) values.insert(process.pid);
+        return values;
+    }();
+
     probe.inspected.clear();
     EXPECT_EQ(monitor.reconcile(), 0u);
-    EXPECT_EQ(probe.inspected.size(), 300u -
+    EXPECT_EQ(probe.inspected.size(),
               ApplicationLifecycleMonitor::kMaximumInspectionsPerPass);
+
+    std::set<pid_t> visited = firstPassPids;
+    for (const auto& process : probe.inspected) visited.insert(process.pid);
+    EXPECT_EQ(visited.size(), 300u);
 }
