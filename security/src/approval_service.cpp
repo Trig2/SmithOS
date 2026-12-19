@@ -40,14 +40,16 @@ std::vector<std::string> encodeSummary(const ApprovalSummary& item) {
 
 ApprovalService::ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                                  PolkitAuthority& authority,
-                                 ApprovedExecutionHandler executeApproved)
+                                 ApprovedExecutionHandler executeApproved,
+                                 DecisionObserver decisionObserver)
     : Service("approval"),
       manager_(manager),
       auditLogger_(auditLogger),
       authority_(authority),
       authenticator_(authority),
       broker_(manager, authenticator_, auditLogger),
-      executeApproved_(std::move(executeApproved)) {}
+      executeApproved_(std::move(executeApproved)),
+      decisionObserver_(std::move(decisionObserver)) {}
 
 ApprovalService::~ApprovalService() {
     shutdown();
@@ -200,6 +202,14 @@ Result<std::vector<DBusValue>> ApprovalService::decide(
 
     auto result = broker_.decide(caller, requestId, approved);
     if (!result.ok()) return result.error();
+
+    // ApprovalBroker has already authenticated and committed the decision.
+    // Notify only after that succeeds; observers must not be used to execute
+    // the operation merely because an approval was granted.
+    if (decisionObserver_) {
+        auto observed = decisionObserver_(requestId, approved);
+        if (!observed.ok()) return observed.error();
+    }
     return std::vector<DBusValue>{};
 }
 
