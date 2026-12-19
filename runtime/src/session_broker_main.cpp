@@ -24,7 +24,10 @@ namespace {
 void requestShutdown(int descriptor) {
     const unsigned char byte = 1;
     // The pipe is nonblocking. EAGAIN means shutdown is already pending.
-    (void)write(descriptor, &byte, sizeof(byte));
+    const ssize_t written = write(descriptor, &byte, sizeof(byte));
+    if (written < 0 && errno != EAGAIN && errno != EINTR) {
+        // The accept loop will also observe descriptor errors and terminate.
+    }
 }
 
 bool stillInVerifiedSession(const std::string& expectedSession) {
@@ -120,7 +123,11 @@ int main() {
             const int ready = poll(&signal, 1, 1000);
             if (ready > 0 && (signal.revents & POLLIN)) {
                 signalfd_siginfo info{};
-                (void)read(signalFd, &info, sizeof(info));
+                const ssize_t bytesRead = read(signalFd, &info, sizeof(info));
+                if (bytesRead != static_cast<ssize_t>(sizeof(info))) {
+                    requestShutdown(shutdownPipe[1]);
+                    return;
+                }
                 requestShutdown(shutdownPipe[1]);
                 return;
             }
