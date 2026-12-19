@@ -586,10 +586,16 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 auto process = impl_->launchApplicationInSession(
                     applicationId, session.value(), requester);
                 const std::string auditUser = std::to_string(requester.userId);
+                const std::string launchAuditContext =
+                    "application=" + applicationId +
+                    "; session=" + session.value().sessionId +
+                    "; requester_pid=" + std::to_string(requester.processId) +
+                    "; requester_start_ticks=" +
+                        std::to_string(requester.processStartTimeTicks);
                 if (!process.ok()) {
                     auto audit = securityRuntime()->auditLogger().logToolExecution(
                         auditUser, "applications", "application.launch",
-                        "application=" + applicationId + "; session=" + session.value().sessionId,
+                        launchAuditContext,
                         false, process.error().message());
                     if (!audit.ok()) {
                         return Result<void>(SmithError(ErrorCategory::Database, audit.error().code(),
@@ -600,8 +606,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
 
                 auto audit = securityRuntime()->auditLogger().logToolExecution(
                     auditUser, "applications", "application.launch",
-                    "application=" + applicationId + "; session=" + session.value().sessionId +
-                        "; pid=" + std::to_string(process.value()),
+                    launchAuditContext + "; pid=" + std::to_string(process.value()),
                     true);
                 if (!audit.ok()) {
                     // The process already exists. Report the audit failure
