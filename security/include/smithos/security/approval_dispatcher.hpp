@@ -74,6 +74,13 @@ private:
 
     void purgeExpiredLocked(std::chrono::system_clock::time_point now);
 
+    smithos::core::Result<std::string> requestInternal(
+        const std::string& trustedRequesterPrincipal,
+        const std::string& operation,
+        const std::vector<smithos::ipc::DBusValue>& arguments,
+        std::chrono::seconds lifetime,
+        std::optional<smithos::ipc::DBusCallContext> requesterContext);
+
     ApprovalManager& manager_;
     ApprovalExecutionGate& gate_;
     std::mutex mutex_;
