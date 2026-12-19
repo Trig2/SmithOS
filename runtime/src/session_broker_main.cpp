@@ -13,6 +13,7 @@
 #include <thread>
 #include <systemd/sd-login.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "smithos/core/logging.hpp"
@@ -69,6 +70,10 @@ int main() {
         SMITHOS_CRITICAL("session-broker", "refusing root or mismatched real/effective UID/GID identity");
         return 1;
     }
+
+    // Desktop applications inherit this restrictive default for files they
+    // create. The listener also applies explicit ownership and mode checks.
+    umask(0077);
 
     // Prove this broker process belongs to one active local graphical logind
     // session. Never accept a session ID or runtime path from its environment.
