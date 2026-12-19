@@ -19,13 +19,11 @@ public:
     int calls = 0;
 };
 
-ApplicationRegistry makeRegistry() {
-    ApplicationRegistry registry;
+void populateRegistry(ApplicationRegistry& registry) {
     auto id = ApplicationId::parse("org.example.Editor");
     EXPECT_TRUE(id.ok());
     ApplicationMetadata metadata{id.value(), "Editor", "/usr/share/applications/editor.desktop", true, 0};
     EXPECT_TRUE(registry.replaceSnapshot({metadata}).ok());
-    return registry;
 }
 
 smithos::ipc::DBusCallContext verifiedCaller() {
@@ -44,7 +42,8 @@ TEST(ApplicationExecutionCoordinatorTest, RequestsApprovalAndTracksPendingExecut
     auto correlation = LaunchCorrelationId::parse("launch-1");
     ASSERT_TRUE(id.ok());
     ASSERT_TRUE(correlation.ok());
-    auto registry = makeRegistry();
+    ApplicationRegistry registry;
+    populateRegistry(registry);
     FakeApprovedLauncher launcher;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
 
@@ -62,7 +61,8 @@ TEST(ApplicationExecutionCoordinatorTest, RejectsUnverifiedCallerAndNonLaunchabl
     auto correlation = LaunchCorrelationId::parse("launch-2");
     ASSERT_TRUE(id.ok());
     ASSERT_TRUE(correlation.ok());
-    auto registry = makeRegistry();
+    ApplicationRegistry registry;
+    populateRegistry(registry);
     FakeApprovedLauncher launcher;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
 
@@ -86,7 +86,8 @@ TEST(ApplicationExecutionCoordinatorTest, FailedApprovalLeavesTerminalFailure) {
     auto correlation = LaunchCorrelationId::parse("launch-3");
     ASSERT_TRUE(id.ok());
     ASSERT_TRUE(correlation.ok());
-    auto registry = makeRegistry();
+    ApplicationRegistry registry;
+    populateRegistry(registry);
     FakeApprovedLauncher launcher;
     launcher.fail = true;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
