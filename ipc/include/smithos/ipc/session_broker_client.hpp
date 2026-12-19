@@ -27,6 +27,7 @@ smithos::core::Result<pid_t> launchInVerifiedSession(
     const VerifiedUserSession& session,
     const std::string& executable,
     const std::vector<std::string>& arguments,
-    uid_t expectedBackendUid = 0);
+    uid_t expectedBackendUid = 0,
+    uint32_t* brokerRequestId = nullptr);
 
 } // namespace smithos::ipc::session_broker
