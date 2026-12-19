@@ -97,6 +97,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     bool foundUid = false;
     bool foundGid = false;
     bool foundSignalMask = false;
+    bool foundSignalDefaults = false;
     bool foundUmask = false;
     while (std::getline(statusFile, line)) {
         if (line.rfind("Uid:", 0) == 0) {
@@ -120,6 +121,15 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
             EXPECT_EQ(blockedSignals, 0u)
                 << "desktop applications must not inherit broker-blocked signals";
             foundSignalMask = true;
+        } else if (line.rfind("SigIgn:", 0) == 0) {
+            std::istringstream values(line.substr(7));
+            unsigned long long ignoredSignals = 0;
+            ASSERT_TRUE(static_cast<bool>(values >> std::hex >> ignoredSignals));
+            EXPECT_EQ(ignoredSignals & (1ULL << (SIGINT - 1)), 0u)
+                << "desktop applications must not inherit an ignored SIGINT disposition";
+            EXPECT_EQ(ignoredSignals & (1ULL << (SIGTERM - 1)), 0u)
+                << "desktop applications must not inherit an ignored SIGTERM disposition";
+            foundSignalDefaults = true;
         } else if (line.rfind("Umask:", 0) == 0) {
             std::istringstream values(line.substr(6));
             unsigned int childUmask = 0;
@@ -132,6 +142,7 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
     EXPECT_TRUE(foundUid);
     EXPECT_TRUE(foundGid);
     EXPECT_TRUE(foundSignalMask);
+    EXPECT_TRUE(foundSignalDefaults);
     EXPECT_TRUE(foundUmask);
 
     int status = 0;
