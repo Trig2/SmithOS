@@ -14,6 +14,9 @@
 #include <limits>
 #include <cstdlib>
 #include <cerrno>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
 
 namespace smithos::ipc {
 
@@ -72,6 +75,42 @@ Result<std::string> DBusCallContext::verifiedPrincipal() const {
     return std::string("dbus-sender:") + sender +
         "|unix-process:" + std::to_string(processId) +
         "|unix-user:" + std::to_string(userId);
+}
+
+Result<uint64_t> getProcessStartTimeTicks(pid_t processId) {
+    if (processId <= 0) {
+        return SmithError(ErrorCategory::InvalidArgument, 0,
+            "process start-time lookup requires a positive PID");
+    }
+    std::ifstream input("/proc/" + std::to_string(processId) + "/stat");
+    if (!input) {
+        return SmithError(ErrorCategory::Permission, errno,
+            "cannot inspect the original requester process");
+    }
+    std::string statLine;
+    std::getline(input, statLine);
+    const auto commandEnd = statLine.rfind(')');
+    if (commandEnd == std::string::npos || commandEnd + 2 >= statLine.size()) {
+        return SmithError(ErrorCategory::Service, 0,
+            "kernel process stat record is malformed");
+    }
+    std::istringstream fields(statLine.substr(commandEnd + 2));
+    std::string field;
+    // The first token is field 3 (state); starttime is field 22.
+    for (int index = 0; index <= 19; ++index) {
+        if (!(fields >> field)) {
+            return SmithError(ErrorCategory::Service, 0,
+                "kernel process stat record is incomplete");
+        }
+    }
+    uint64_t startTime = 0;
+    const auto parsed = std::from_chars(field.data(), field.data() + field.size(), startTime);
+    if (parsed.ec != std::errc{} || parsed.ptr != field.data() + field.size() ||
+        startTime == 0) {
+        return SmithError(ErrorCategory::Service, 0,
+            "kernel process start time is invalid");
+    }
+    return startTime;
 }
 
 std::map<std::string, std::string> canonicalizeArguments(
