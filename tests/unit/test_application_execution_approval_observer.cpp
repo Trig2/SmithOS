@@ -35,13 +35,12 @@ smithos::ipc::DBusCallContext verifiedCaller() {
 }
 
 struct Fixture {
-    Fixture() {
+    Fixture()
+        : request{
+              ApplicationId::parse("org.example.Editor").value(),
+              LaunchCorrelationId::parse("observer-test").value()} {
         auto app = ApplicationId::parse("org.example.Editor");
-        auto correlation = LaunchCorrelationId::parse("observer-test");
-        EXPECT_TRUE(app.ok());
-        EXPECT_TRUE(correlation.ok());
-        applicationId = app.value();
-        request = {app.value(), correlation.value()};
+        ASSERT_TRUE(app.ok());
         ApplicationMetadata metadata{app.value(), "Editor",
             "/usr/share/applications/editor.desktop", true, 0};
         EXPECT_TRUE(registry.replaceSnapshot({metadata}).ok());
@@ -49,7 +48,6 @@ struct Fixture {
 
     ApplicationRegistry registry;
     FakeApprovedLauncher launcher;
-    ApplicationId applicationId;
     ApplicationLaunchRequest request;
 };
 } // namespace
