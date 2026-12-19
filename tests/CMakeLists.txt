@@ -9,6 +9,7 @@ add_executable(smithos_tests
     unit/test_session_broker_protocol.cpp
     unit/test_session_broker_listener.cpp
     unit/test_session_broker_server.cpp
+    unit/test_session_broker_client.cpp
     unit/test_logind_session.cpp
     unit/test_permission_manager.cpp
     unit/test_audit_logger.cpp
