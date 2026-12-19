@@ -51,7 +51,9 @@ Result<int> connectToVerifiedSessionBroker(
         return Result<int>(denied("session broker connection attempted by an unexpected backend identity"));
     if (session.userId == 0 || session.userId == static_cast<uid_t>(-1) ||
         session.sessionId.empty() || session.sessionId.size() > 128 ||
-        session.runtimePath.empty() || session.runtimePath.front() != '/' ||
+        (session.type != "wayland" && session.type != "x11") ||
+        session.runtimePath != "/run/user/" + std::to_string(session.userId) ||
+        session.runtimePath.find('\\0') != std::string::npos ||
         session.sessionId.find_first_not_of(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
         return Result<int>(denied("invalid verified session data for broker routing"));
