@@ -52,8 +52,9 @@ SecurityRuntime::SecurityRuntime()
               return executeApprovalForCaller(caller, requestId);
           },
           ApprovalService::DecisionObserver{},
-          [this](const std::string& requestId) {
-              if (expirationObserver_) expirationObserver_(requestId);
+          [this](const std::string& requestId) -> Result<void> {
+              if (expirationObserver_) return expirationObserver_(requestId);
+              return {};
           }),
       executionGate_(approvalManager_, auditLogger_),
       approvalDispatcher_(approvalManager_, executionGate_) {}
