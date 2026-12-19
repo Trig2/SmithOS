@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <thread>
 #include <unistd.h>
 
 #include "smithos/runtime/application_execution_approval_observer.hpp"
@@ -237,4 +238,25 @@ TEST(ApplicationExecutionApprovalObserverTest, EarlyFailureTombstonesAreBoundedA
     EXPECT_EQ(overflow.error().category(), smithos::core::ErrorCategory::Service);
     EXPECT_TRUE(coordinator.reconcileApprovalFailureByRequestId(
         "unmatched-approval-9999").ok());
+}
+
+
+TEST(ApplicationExecutionApprovalObserverTest, ConcurrentDenialRacingApprovalIdBindingFailsExecution) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    std::thread notification;
+    fixture.launcher.onRequest = [&](const std::string& id) {
+        notification = std::thread([&, id] {
+            EXPECT_TRUE(observer.decisionObserver()(id, false).ok());
+        });
+    };
+
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    ASSERT_TRUE(notification.joinable());
+    notification.join();
+    auto state = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(state.ok());
+    EXPECT_EQ(state.value().state, ApplicationExecutionState::Failed);
 }
