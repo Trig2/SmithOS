@@ -38,7 +38,7 @@ smithos::core::Result<void> ApplicationExecutionApprovalObserver::onDecision(
     if (!existing.ok()) return ignoreUnrelatedApproval(existing.error());
 
     auto failed = coordinator_.markFailedByApprovalRequestId(requestId);
-    if (!failed.ok()) return failed.error();
+    if (!failed.ok()) return ignoreUnrelatedApproval(failed.error());
     return {};
 }
 
