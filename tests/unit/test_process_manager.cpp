@@ -1,6 +1,10 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
+#include <csignal>
+#include <sys/prctl.h>
+#include <unistd.h>
 #include <smithos/managers/process_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -110,12 +114,8 @@ TEST(ProcessManagerTest, StartTerminateProcess) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.startProcess("sleep", {"10"});
-    ASSERT_TRUE(result.ok());
-    int pid = result.value();
-    EXPECT_GT(pid, 0);
-
-    auto terminateRes = mgr.terminateProcess(pid, SIGTERM);
-    ASSERT_TRUE(terminateRes.ok());
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
     ASSERT_TRUE(mgr.stop().ok());
 }
@@ -127,12 +127,82 @@ TEST(ProcessManagerTest, KillProcess) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.startProcess("sleep", {"10"});
-    ASSERT_TRUE(result.ok());
-    int pid = result.value();
-    EXPECT_GT(pid, 0);
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
-    auto killRes = mgr.killProcess(pid);
-    ASSERT_TRUE(killRes.ok());
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ProcessManagerTest, RejectsInvalidProcessLaunchAndTerminationArguments) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    auto emptyCommand = mgr.startProcess("", {});
+    ASSERT_FALSE(emptyCommand.ok());
+    EXPECT_EQ(emptyCommand.error().category(), smithos::core::ErrorCategory::Permission);
+
+    auto initProcessTermination = mgr.terminateProcess(1, SIGTERM);
+    ASSERT_FALSE(initProcessTermination.ok());
+    EXPECT_EQ(initProcessTermination.error().category(), smithos::core::ErrorCategory::Permission);
+
+    auto invalidSignal = mgr.terminateProcess(12345, 0);
+    ASSERT_FALSE(invalidSignal.ok());
+    EXPECT_EQ(invalidSignal.error().category(), smithos::core::ErrorCategory::Permission);
+}
+
+TEST(ProcessManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    ProcessManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+
+    EXPECT_FALSE(security.registerApprovedOperation("process.start", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("process.terminate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("process.kill", duplicateExecutor).ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(ProcessManagerTest, ParsesProcStatWhenProcessNameContainsSpacesAndParentheses) {
+    setupTest();
+    char originalName[16]{};
+    ASSERT_EQ(prctl(PR_GET_NAME, originalName), 0);
+    ASSERT_EQ(prctl(PR_SET_NAME, "smith (worker)"), 0);
+
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto result = mgr.getProcessInfo(static_cast<int>(getpid()));
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().name, "smith (worker)");
+    EXPECT_FALSE(result.value().state.empty());
+    EXPECT_GT(result.value().startTime, 0);
+    EXPECT_GE(result.value().cpuPercent, 0.0);
+
+    ASSERT_EQ(prctl(PR_SET_NAME, originalName), 0);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(ProcessManagerTest, RejectsNonPositiveProcessIdentifiers) {
+    setupTest();
+    ProcessManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    auto zero = mgr.getProcessInfo(0);
+    ASSERT_FALSE(zero.ok());
+    EXPECT_EQ(zero.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    auto negative = mgr.getProcessInfo(-7);
+    ASSERT_FALSE(negative.ok());
+    EXPECT_EQ(negative.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+
+    ASSERT_TRUE(mgr.shutdown().ok());
 }

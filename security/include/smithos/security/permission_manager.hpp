@@ -5,6 +5,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <deque>
+#include <chrono>
 
 #include "smithos/core/error.hpp"
 #include "smithos/core/config.hpp"
@@ -79,7 +81,9 @@ public:
 private:
     std::shared_ptr<smithos::core::Config> config_;
     std::map<std::string, PermissionPolicy> policies_;
+    std::map<std::string, PermissionPolicy> builtInPolicies_;
     std::map<std::string, std::map<std::string, bool>> userPermissions_;
+    std::map<std::string, std::deque<std::chrono::steady_clock::time_point>> requestHistory_;
     mutable std::mutex mutex_;
 
     void loadDefaultPolicies();

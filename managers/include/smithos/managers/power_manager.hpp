@@ -23,6 +23,11 @@ public:
     PowerManager& operator=(const PowerManager&) = delete;
 
     Result<void> registerMethods() override;
+
+protected:
+    Result<void> registerSecurityOperations() override;
+
+public:
     Result<void> unregisterMethods() override;
 
     Result<std::string> getBatteryInfo();
@@ -32,7 +37,7 @@ public:
     Result<bool> isOnBattery();
     Result<void> suspend();
     Result<void> hibernate();
-    Result<void> shutdown();
+    Result<void> requestShutdown();
     Result<void> reboot();
     Result<void> setBrightness(int percent);
     Result<int> getBrightness();

@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 #include <smithos/system/agent.hpp>
+#include <smithos/system/application_capability.hpp>
 #include <smithos/system/filesystem_capability.hpp>
 #include <smithos/system/process_capability.hpp>
 #include <smithos/system/hardware_capability.hpp>
 #include <filesystem>
 #include <fstream>
+#include <csignal>
 
 using namespace smithos::system;
 
@@ -167,4 +169,40 @@ TEST(HardwareCapabilityTest, GetSystemUptime) {
     auto result = hw.getSystemUptime();
     ASSERT_TRUE(result.ok());
     EXPECT_FALSE(result.value().empty());
+}
+
+TEST(ProcessCapabilityTest, RejectsUnsafeProcessArguments) {
+    ProcessCapability proc;
+
+    EXPECT_FALSE(proc.startProcess("", {}).ok());
+    EXPECT_FALSE(proc.terminateProcess(1, SIGTERM).ok());
+    EXPECT_FALSE(proc.terminateProcess(12345, 0).ok());
+}
+
+TEST(ApplicationCapabilityTest, LegacyProcessControlsFailClosed) {
+    ApplicationCapability applications;
+
+    auto launch = applications.launchApplication("example.desktop");
+    ASSERT_FALSE(launch.ok());
+    EXPECT_EQ(launch.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto terminate = applications.terminateApplication(1);
+    ASSERT_FALSE(terminate.ok());
+    EXPECT_EQ(terminate.error().category(), smithos::core::ErrorCategory::Service);
+}
+
+TEST(ProcessCapabilityTest, DirectProcessControlsFailClosed) {
+    ProcessCapability processes;
+
+    auto launch = processes.startProcess("/usr/bin/true", {});
+    ASSERT_FALSE(launch.ok());
+    EXPECT_EQ(launch.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto terminate = processes.terminateProcess(12345, SIGTERM);
+    ASSERT_FALSE(terminate.ok());
+    EXPECT_EQ(terminate.error().category(), smithos::core::ErrorCategory::Service);
+
+    auto kill = processes.killProcess(12345);
+    ASSERT_FALSE(kill.ok());
+    EXPECT_EQ(kill.error().category(), smithos::core::ErrorCategory::Service);
 }

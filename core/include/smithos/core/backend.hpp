@@ -30,7 +30,7 @@ public:
     Config& config() { return config_; }
     const Config& config() const { return config_; }
 
-    bool isRunning() const { return running_; }
+    bool isRunning() const;
 
 private:
     Backend() = default;
@@ -42,6 +42,8 @@ private:
     Config config_;
     std::map<std::string, std::shared_ptr<Service>> services_;
     mutable std::mutex mutex_;
+    std::mutex lifecycle_mutex_;
+    bool initialized_ = false;
     bool running_ = false;
 };
 

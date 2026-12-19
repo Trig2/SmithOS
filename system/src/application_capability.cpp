@@ -108,51 +108,21 @@ Result<ApplicationInfo> ApplicationCapability::getApplicationInfo(const std::str
 }
 
 Result<int> ApplicationCapability::launchApplication(const std::string& id) {
-    auto appResult = getApplicationInfo(id);
-    if (!appResult.ok()) return Result<int>(appResult.error());
-
-    ApplicationInfo app = appResult.value();
-    if (app.exec.empty()) {
-        return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
-            "application has no exec command: " + id));
-    }
-
-    std::vector<std::string> parts;
-    std::stringstream ss(app.exec);
-    std::string part;
-    while (ss >> part) {
-        if (part != "%f" && part != "%u" && part != "%F" && part != "%U") {
-            parts.push_back(part);
-        }
-    }
-    if (parts.empty()) {
-        return Result<int>(SmithError(ErrorCategory::InvalidArgument, 0,
-            "invalid exec command: " + app.exec));
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        return Result<int>(SmithError::fromErrno(errno));
-    }
-    if (pid == 0) {
-        std::vector<char*> argv;
-        for (const auto& p : parts) {
-            argv.push_back(const_cast<char*>(p.c_str()));
-        }
-        argv.push_back(nullptr);
-        execvp(parts[0].c_str(), argv.data());
-        _exit(127);
-    }
-    return Result<int>(pid);
+    (void)id;
+    // This low-level capability has no verified D-Bus caller, logind session,
+    // approval binding, or broker receipt. Direct fork/exec here would bypass
+    // the application runtime's security boundary.
+    return Result<int>(SmithError(ErrorCategory::Service, ENOTSUP,
+        "direct application launch is disabled; use the verified per-session application runtime"));
 }
 
 Result<void> ApplicationCapability::terminateApplication(int pid) {
-    if (kill(pid, SIGTERM) != 0) {
-        return Result<void>(SmithError::fromErrno(errno));
-    }
-    return Result<void>(SmithError::Ok());
+    (void)pid;
+    // PID-only signaling is vulnerable to PID reuse and cannot prove that the
+    // target belongs to a tracked SmithOS application execution.
+    return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+        "PID-only application termination is disabled; use a tracked process incarnation"));
 }
-
 Result<void> ApplicationCapability::installPackage(const std::string& packageName) {
     pid_t pid = fork();
     if (pid < 0) {

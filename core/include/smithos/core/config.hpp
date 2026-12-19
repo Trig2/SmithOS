@@ -21,13 +21,13 @@ public:
 
     template <typename T>
     Result<T> get(const std::string& key) const {
-        auto it = data_.find(key);
-        if (it == data_.end()) {
+        const auto* value = findValue(key);
+        if (!value) {
             return Result<T>(SmithError(ErrorCategory::NotFound, 0,
                 "configuration key not found: " + key));
         }
         try {
-            return Result<T>(it->get<T>());
+            return Result<T>(value->get<T>());
         } catch (const nlohmann::json::exception& ex) {
             return Result<T>(SmithError(ErrorCategory::InvalidArgument, 0,
                 "configuration key '" + key + "' type mismatch: " + ex.what()));
@@ -37,10 +37,12 @@ public:
     Result<void> set(const std::string& key, const nlohmann::json& value);
 
     bool has(const std::string& key) const {
-        return data_.contains(key);
+        return findValue(key) != nullptr;
     }
 
 private:
+    const nlohmann::json* findValue(const std::string& key) const;
+
     nlohmann::json data_ = nlohmann::json::object();
     std::string path_;
 };

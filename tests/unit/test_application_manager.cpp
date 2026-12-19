@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/application_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -80,7 +81,55 @@ TEST(ApplicationManagerTest, LaunchInvalidApplication) {
 
     auto result = mgr.launchApplication("nonexistent_application_xyz");
     EXPECT_FALSE(result.ok());
-    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(ApplicationManagerTest, RegistersApprovalExecutorsForLaunchAndTermination) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    ApplicationManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+
+    EXPECT_FALSE(security.registerApprovedOperation("application.launch", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.terminate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.install", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("application.remove", duplicateExecutor).ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(ApplicationManagerTest, DirectPackageMutationsRequireApproval) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto install = mgr.installPackage("example-package");
+    ASSERT_FALSE(install.ok());
+    EXPECT_EQ(install.error().category(), smithos::core::ErrorCategory::Permission);
+    auto remove = mgr.removePackage("example-package");
+    ASSERT_FALSE(remove.ok());
+    EXPECT_EQ(remove.error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(ApplicationManagerTest, RejectsDesktopIdsThatCouldEscapeApplicationDirectories) {
+    setupTest();
+    ApplicationManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    EXPECT_FALSE(mgr.getApplicationInfo("../outside").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("../../etc/passwd").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("nested/app").ok());
+    EXPECT_FALSE(mgr.getApplicationInfo("").ok());
+
+    ASSERT_TRUE(mgr.shutdown().ok());
 }

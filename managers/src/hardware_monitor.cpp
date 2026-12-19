@@ -15,6 +15,11 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <arpa/inet.h>
+#include <charconv>
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace smithos::managers {
 
@@ -27,12 +32,91 @@ using smithos::system::PowerInfo;
 using smithos::ipc::DBusMethodInfo;
 using smithos::ipc::DBusSignalInfo;
 
+template <typename Integer>
+static bool parseInteger(const std::string& raw, Integer& value) {
+    const char* begin = raw.data();
+    const char* end = begin + raw.size();
+    while (begin != end && (*begin == ' ' || *begin == '\t' ||
+           *begin == '\n' || *begin == '\r')) ++begin;
+    while (end != begin && (end[-1] == ' ' || end[-1] == '\t' ||
+           end[-1] == '\n' || end[-1] == '\r')) --end;
+    if (begin == end) return false;
+    const auto parsed = std::from_chars(begin, end, value, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
+static bool parseUptimeSeconds(const std::string& raw, double& value) {
+    const char* begin = raw.c_str();
+    char* end = nullptr;
+    errno = 0;
+    value = std::strtod(begin, &end);
+    return errno == 0 && end != begin && std::isfinite(value) &&
+           value >= 0.0 && (*end == ' ' || *end == '\t' ||
+           *end == '\n' || *end == '\r' || *end == '\0');
+}
+
+static Result<std::vector<std::filesystem::directory_entry>> listDirectoryEntries(
+    const std::string& path) {
+    constexpr std::size_t maximumEntries = 4096;
+    std::vector<std::filesystem::directory_entry> entries;
+    std::error_code error;
+    std::filesystem::directory_iterator it(path, error);
+    const std::filesystem::directory_iterator end;
+    if (error) {
+        return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+            ErrorCategory::Io, error.value(),
+            "failed to enumerate " + path + ": " + error.message()));
+    }
+    while (it != end) {
+        if (entries.size() >= maximumEntries) {
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::InvalidArgument, E2BIG,
+                "hardware sysfs directory exceeds the 4096-entry limit: " + path));
+        }
+        entries.push_back(*it);
+        it.increment(error);
+        if (error) {
+            return Result<std::vector<std::filesystem::directory_entry>>(SmithError(
+                ErrorCategory::Io, error.value(),
+                "failed while enumerating " + path + ": " + error.message()));
+        }
+    }
+    return Result<std::vector<std::filesystem::directory_entry>>(std::move(entries));
+}
+
+static bool validInterfaceName(const char* name) {
+    if (!name) return false;
+    const std::size_t length = std::strlen(name);
+    if (length == 0 || length >= IFNAMSIZ) return false;
+    for (std::size_t i = 0; i < length; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(name[i]);
+        if (!((ch >= 'a' && ch <= 'z') ||
+              (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') ||
+              ch == '_' || ch == '-' || ch == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static std::string readFile(const std::string& path) {
-    std::ifstream file(path);
+    // procfs and sysfs expose kernel-generated data. Bound every read so an
+    // unexpected or substituted source cannot cause unbounded memory growth.
+    constexpr std::size_t kMaximumReadBytes = 1024 * 1024;
+    std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file) return "";
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+
+    std::string content(kMaximumReadBytes + 1, '\0');
+    file.read(content.data(), static_cast<std::streamsize>(content.size()));
+    const std::streamsize bytesRead = file.gcount();
+    if (file.bad() || bytesRead < 0 ||
+        static_cast<std::size_t>(bytesRead) > kMaximumReadBytes) {
+        return "";
+    }
+
+    content.resize(static_cast<std::size_t>(bytesRead));
+    return content;
 }
 
 static std::vector<std::string> split(const std::string& s, char delim) {
@@ -67,25 +151,38 @@ public:
 
         struct sysinfo si;
         if (sysinfo(&si) == 0) {
-            info.totalMemory = si.totalram * si.mem_unit;
-            info.availableMemory = si.freeram * si.mem_unit;
+            const uint64_t unit = static_cast<uint64_t>(si.mem_unit);
+            const uint64_t total = static_cast<uint64_t>(si.totalram);
+            const uint64_t free = static_cast<uint64_t>(si.freeram);
+            if (unit != 0 &&
+                total <= std::numeric_limits<uint64_t>::max() / unit &&
+                free <= std::numeric_limits<uint64_t>::max() / unit) {
+                info.totalMemory = total * unit;
+                info.availableMemory = free * unit;
+            }
         }
 
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/block")) {
+        auto blockEntries = listDirectoryEntries("/sys/block");
+        if (!blockEntries.ok()) return Result<HardwareInfo>(blockEntries.error());
+        for (const auto& entry : blockEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("loop", 0) == 0 || name.rfind("ram", 0) == 0) continue;
 
             std::string sizeStr = readFile("/sys/block/" + name + "/size");
             if (!sizeStr.empty()) {
-                uint64_t sectors = std::stoull(sizeStr);
-                uint64_t bytes = sectors * 512;
-                info.storageDevices.emplace_back(name, bytes);
+                uint64_t sectors = 0;
+                if (parseInteger(sizeStr, sectors) &&
+                    sectors <= std::numeric_limits<uint64_t>::max() / 512) {
+                    info.storageDevices.emplace_back(name, sectors * 512);
+                }
             }
         }
 
         std::string gpuInfo = readFile("/proc/driver/nvidia/version");
         if (gpuInfo.empty()) {
-            for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm")) {
+            auto drmEntries = listDirectoryEntries("/sys/class/drm");
+            if (!drmEntries.ok()) return Result<HardwareInfo>(drmEntries.error());
+            for (const auto& entry : drmEntries.value()) {
                 std::string name = entry.path().filename().string();
                 if (name.rfind("card", 0) == 0) {
                     gpuInfo += name + " ";
@@ -106,21 +203,24 @@ public:
         }
 
         for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr) continue;
+            if (!ifa->ifa_addr || !validInterfaceName(ifa->ifa_name)) continue;
             if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
 
             NetworkInfo info;
             info.interface = ifa->ifa_name;
             info.isUp = (ifa->ifa_flags & IFF_UP) != 0;
 
-            char ip[INET6_ADDRSTRLEN];
-            if (ifa->ifa_addr->sa_family == AF_INET) {
-                struct sockaddr_in* sa = (struct sockaddr_in*)ifa->ifa_addr;
-                inet_ntop(AF_INET, &sa->sin_addr, ip, sizeof(ip));
+            char ip[INET6_ADDRSTRLEN] = {};
+            const void* address = nullptr;
+            int addressFamily = ifa->ifa_addr->sa_family;
+            if (addressFamily == AF_INET) {
+                const auto* sa = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr);
+                address = &sa->sin_addr;
             } else {
-                struct sockaddr_in6* sa = (struct sockaddr_in6*)ifa->ifa_addr;
-                inet_ntop(AF_INET6, &sa->sin6_addr, ip, sizeof(ip));
+                const auto* sa = reinterpret_cast<const struct sockaddr_in6*>(ifa->ifa_addr);
+                address = &sa->sin6_addr;
             }
+            if (!inet_ntop(addressFamily, address, ip, sizeof(ip))) continue;
             info.ipAddress = ip;
 
             std::string macPath = "/sys/class/net/" + info.interface + "/address";
@@ -133,8 +233,10 @@ public:
             std::string txPath = "/sys/class/net/" + info.interface + "/statistics/tx_bytes";
             std::string rxStr = readFile(rxPath);
             std::string txStr = readFile(txPath);
-            info.rxBytes = rxStr.empty() ? 0 : std::stoull(rxStr);
-            info.txBytes = txStr.empty() ? 0 : std::stoull(txStr);
+            uint64_t rxBytes = 0;
+            uint64_t txBytes = 0;
+            info.rxBytes = parseInteger(rxStr, rxBytes) ? rxBytes : 0;
+            info.txBytes = parseInteger(txStr, txBytes) ? txBytes : 0;
 
             result.push_back(std::move(info));
         }
@@ -150,7 +252,9 @@ public:
         info.batteryState = "unknown";
         info.timeRemainingMinutes = -1;
 
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply")) {
+        auto supplyEntries = listDirectoryEntries("/sys/class/power_supply");
+        if (!supplyEntries.ok()) return Result<PowerInfo>(supplyEntries.error());
+        for (const auto& entry : supplyEntries.value()) {
             std::string name = entry.path().filename().string();
             std::string type = readFile(entry.path() / "type");
             if (!type.empty() && type.back() == '\n') type.pop_back();
@@ -158,8 +262,10 @@ public:
             if (type == "Battery") {
                 info.onBattery = true;
                 std::string capacityStr = readFile(entry.path() / "capacity");
-                if (!capacityStr.empty()) {
-                    info.batteryPercent = std::stoi(capacityStr);
+                int capacity = 0;
+                if (parseInteger(capacityStr, capacity) &&
+                    capacity >= 0 && capacity <= 100) {
+                    info.batteryPercent = capacity;
                 }
                 std::string status = readFile(entry.path() / "status");
                 if (!status.empty() && status.back() == '\n') status.pop_back();
@@ -168,10 +274,17 @@ public:
                 std::string energyNow = readFile(entry.path() / "energy_now");
                 std::string powerNow = readFile(entry.path() / "power_now");
                 if (!energyNow.empty() && !powerNow.empty()) {
-                    uint64_t energy = std::stoull(energyNow);
-                    uint64_t power = std::stoull(powerNow);
-                    if (power > 0) {
-                        info.timeRemainingMinutes = (int)(energy * 60 / power);
+                    uint64_t energy = 0;
+                    uint64_t power = 0;
+                    if (parseInteger(energyNow, energy) &&
+                        parseInteger(powerNow, power) && power > 0) {
+                        const long double minutes =
+                            (static_cast<long double>(energy) * 60.0L) /
+                            static_cast<long double>(power);
+                        if (minutes >= 0.0L &&
+                            minutes <= static_cast<long double>(std::numeric_limits<int>::max())) {
+                            info.timeRemainingMinutes = static_cast<int>(minutes);
+                        }
                     }
                 }
                 break;
@@ -190,10 +303,15 @@ public:
         if (uptimeStr.empty()) {
             return Result<std::string>(SmithError(ErrorCategory::Io, 0, "failed to read uptime"));
         }
-        double uptime = std::stod(uptimeStr);
-        int days = (int)(uptime / 86400);
-        int hours = (int)((uptime - days * 86400) / 3600);
-        int minutes = (int)((uptime - days * 86400 - hours * 3600) / 60);
+        double uptime = 0.0;
+        if (!parseUptimeSeconds(uptimeStr, uptime) ||
+            uptime / 86400.0 > static_cast<double>(std::numeric_limits<int>::max())) {
+            return Result<std::string>(SmithError(ErrorCategory::Io, 0,
+                "system uptime contains an invalid or out-of-range value"));
+        }
+        const int days = static_cast<int>(uptime / 86400.0);
+        const int hours = static_cast<int>(std::fmod(uptime, 86400.0) / 3600.0);
+        const int minutes = static_cast<int>(std::fmod(uptime, 3600.0) / 60.0);
 
         std::stringstream ss;
         if (days > 0) ss << days << "d ";
@@ -204,13 +322,18 @@ public:
 
     Result<std::vector<std::string>> getTemperatureSensors() {
         std::vector<std::string> sensors;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/thermal")) {
+        auto thermalEntries = listDirectoryEntries("/sys/class/thermal");
+        if (!thermalEntries.ok())
+            return Result<std::vector<std::string>>(thermalEntries.error());
+        for (const auto& entry : thermalEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("thermal_zone", 0) == 0) {
                 std::string tempStr = readFile(entry.path() / "temp");
                 std::string typeStr = readFile(entry.path() / "type");
                 if (!tempStr.empty() && !typeStr.empty()) {
-                    long temp = std::stol(tempStr) / 1000;
+                    long rawTemperature = 0;
+                    if (!parseInteger(tempStr, rawTemperature)) continue;
+                    const long temp = rawTemperature / 1000;
                     if (!typeStr.empty() && typeStr.back() == '\n') typeStr.pop_back();
                     sensors.push_back(name + " (" + typeStr + "): " + std::to_string(temp) + "°C");
                 }
@@ -241,16 +364,21 @@ public:
 
     Result<std::string> getDiskInfo() {
         std::string result;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/block")) {
+        auto blockEntries = listDirectoryEntries("/sys/block");
+        if (!blockEntries.ok()) return Result<std::string>(blockEntries.error());
+        for (const auto& entry : blockEntries.value()) {
             std::string name = entry.path().filename().string();
             if (name.rfind("loop", 0) == 0 || name.rfind("ram", 0) == 0) continue;
 
             std::string sizeStr = readFile("/sys/block/" + name + "/size");
             std::string modelStr = readFile("/sys/block/" + name + "/device/model");
             if (!sizeStr.empty()) {
-                uint64_t sectors = std::stoull(sizeStr);
-                uint64_t bytes = sectors * 512;
-                double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+                uint64_t sectors = 0;
+                if (!parseInteger(sizeStr, sectors) ||
+                    sectors > std::numeric_limits<uint64_t>::max() / 512) continue;
+                const uint64_t bytes = sectors * 512;
+                const double gb = static_cast<double>(bytes) /
+                    (1024.0 * 1024.0 * 1024.0);
                 result += name + ": " + std::to_string(gb) + " GB";
                 if (!modelStr.empty()) {
                     if (!modelStr.empty() && modelStr.back() == '\n') modelStr.pop_back();
@@ -270,13 +398,13 @@ HardwareMonitor::HardwareMonitor()
 Result<void> HardwareMonitor::registerMethods() {
     std::vector<DBusMethodInfo> methods = {
         {"GetHardwareInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getHardwareInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value().cpuModel});
          }},
         {"GetNetworkInfo", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getNetworkInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              std::vector<std::string> out;
@@ -284,35 +412,35 @@ Result<void> HardwareMonitor::registerMethods() {
              return Result<std::vector<std::string>>(std::move(out));
          }},
         {"GetPowerInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getPowerInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({std::to_string(res.value().batteryPercent) + "%"});
          }},
         {"GetSystemUptime", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getSystemUptime();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetTemperatureSensors", "", "as",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              return getTemperatureSensors();
          }},
         {"GetCpuInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getCpuInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetMemoryInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getMemoryInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});
          }},
         {"GetDiskInfo", "", "s",
-         [this](const std::vector<std::string>& args) -> Result<std::vector<std::string>> {
+         [this](const std::vector<std::string>&) -> Result<std::vector<std::string>> {
              auto res = getDiskInfo();
              if (!res.ok()) return Result<std::vector<std::string>>(res.error());
              return Result<std::vector<std::string>>({res.value()});

@@ -1,0 +1,55 @@
+name: Build and test
+
+on:
+  push:
+    branches:
+      - fix/backend-foundation-lifecycle
+  pull_request:
+    branches:
+      - fix/backend-foundation-lifecycle
+
+concurrency:
+  group: smithos-phase3-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++ pkg-config \
+            libsqlite3-dev libdbus-1-dev libgtest-dev \
+            nlohmann-json3-dev libpolkit-gobject-1-dev libsystemd-dev
+
+      - name: Configure
+        run: |
+          # The repository may contain a developer-local CMake cache.
+          rm -rf build
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Verify staged installation
+        run: |
+          rm -rf stage
+          DESTDIR="$PWD/stage" cmake --install build --prefix /usr
+          test -x stage/usr/lib/smithos/smithos-session-broker
+          test -x stage/usr/lib/smithos/smithos-session-broker-supervisor
+          test -f stage/etc/xdg/autostart/smithos-session-broker.desktop
+          test -f stage/usr/share/dbus-1/system.d/org.smithos.conf
+          test -f stage/usr/share/polkit-1/actions/org.smithos.policy
+
+      # Includes filesystem watcher, broker lifecycle, and environment-aware logind integration tests.
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure

@@ -3,6 +3,9 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 #include "smithos/managers/manager_service.hpp"
 #include "smithos/system/capabilities.hpp"
@@ -26,6 +29,7 @@ public:
     FilesystemManager& operator=(const FilesystemManager&) = delete;
 
     Result<void> registerMethods() override;
+    Result<void> registerSecurityOperations() override;
     Result<void> unregisterMethods() override;
 
     Result<std::vector<FileInfo>> listDirectory(const std::string& path);
@@ -43,8 +47,19 @@ public:
 
 private:
     class FileSystemCapabilityImpl;
+    struct DirectoryWatch {
+        int descriptor = -1;
+        // Empty only for trusted in-process watches with no D-Bus subscriber.
+        std::string owner;
+    };
+    Result<void> watchDirectoryForOwner(const std::string& path, const std::string& owner);
+    Result<void> unwatchDirectoryForOwner(const std::string& path, const std::string& owner);
     std::unique_ptr<FileSystemCapabilityImpl> impl_;
-    std::map<std::string, int> watchDescriptors_;
+    std::map<std::string, DirectoryWatch> watchDescriptors_;
+    int watchFd_ = -1;
+    std::atomic<bool> watchRunning_{false};
+    std::thread watchThread_;
+    std::mutex watchMutex_;
 };
 
 }

@@ -30,6 +30,10 @@ public:
     virtual bool isHealthy() const = 0;
     virtual std::string healthDetails() const { return ""; }
 
+    // Lower values initialize/start earlier and stop/shut down later.
+    // Services with no dependency requirements retain the default order.
+    virtual int startupOrder() const { return 0; }
+
 private:
     std::string id_;
     ServiceState state_ = ServiceState::Stopped;

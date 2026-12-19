@@ -177,10 +177,15 @@ smithos/
 
 ## Next Phases
 
-Phase 3 will add:
-- Filesystem Manager service
-- Application Manager service
-- Process Manager service
-- Service Manager service
-- Hardware and System Monitor service
-- Network and Power management
+Phase 3 implementation now includes:
+- Filesystem, Application, Process, Service, Hardware Monitor, Network, and Power Manager services
+- Bounded inotify directory watches using pinned no-follow directory descriptors; D-Bus change notifications are unicast to the authenticated requesting client and never broadcast private paths
+- D-Bus caller identity verification, authorization middleware, explicit approval dispatch, and audit integration
+- Session-scoped desktop launch broker with versioned IPC, logind session routing, peer credential/executable verification, approval-bound application launch, and XDG autostart supervision
+- Bounded broker recovery, stale endpoint cleanup, child signal/descriptor hygiene, deterministic launch working directory, and exited-child reaping
+
+Phase 3 still has explicit completion gates:
+- Run filesystem watcher integration tests against a live D-Bus connection and verify `DirectoryChanged` delivery and teardown under concurrent manager shutdown
+- Run live graphical-session deployment tests covering two simultaneous sessions for one UID, session switching, logout cleanup, and broker restart
+- Verify installation paths, ownership, and autostart behavior on a clean target system
+- Preserve fail-closed behavior for privileged operations whose complete approval/elevation workflow is not yet integrated

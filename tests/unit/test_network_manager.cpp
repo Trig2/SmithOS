@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/network_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -81,4 +82,46 @@ TEST(NetworkManagerTest, GetConnectionInfo) {
     EXPECT_NE(result.value().find(firstIface), std::string::npos);
 
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(NetworkManagerTest, RegistersApprovalExecutorsForEveryMutation) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    NetworkManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+    EXPECT_FALSE(security.registerApprovedOperation("network.interface.up", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.interface.down", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.static_ip", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.dhcp", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("network.dns", duplicateExecutor).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(NetworkManagerTest, DirectNetworkMutationsRequireApproval) {
+    setupTest();
+    NetworkManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    EXPECT_EQ(mgr.setInterfaceUp("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setInterfaceDown("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setDHCP("lo").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setStaticIP("lo", "127.0.0.1", "255.0.0.0", "127.0.0.1").error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setDnsServers({"1.1.1.1"}).error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+TEST(NetworkManagerTest, RejectsInvalidInterfaceNamesForSysfsStatistics) {
+    setupTest();
+    NetworkManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    auto result = mgr.getConnectionInfo("../etc");
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::InvalidArgument);
+    ASSERT_TRUE(mgr.shutdown().ok());
 }

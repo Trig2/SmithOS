@@ -40,6 +40,25 @@ TEST(ConfigTest, HasKey) {
     EXPECT_TRUE(cfg.has("foo"));
 }
 
+TEST(ConfigTest, SupportsNestedDottedPaths) {
+    Config cfg;
+    ASSERT_TRUE(cfg.set("security.policies.filesystem.read", "allow").ok());
+
+    auto value = cfg.get<std::string>("security.policies.filesystem.read");
+    ASSERT_TRUE(value.ok());
+    EXPECT_EQ(value.value(), "allow");
+    EXPECT_TRUE(cfg.has("security.policies.filesystem.read"));
+}
+
+TEST(ConfigTest, RejectsDottedPathConflictingWithScalar) {
+    Config cfg;
+    ASSERT_TRUE(cfg.set("security", true).ok());
+
+    auto result = cfg.set("security.policies", nlohmann::json::object());
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), ErrorCategory::InvalidArgument);
+}
+
 TEST(ConfigTest, LoadAndSaveRoundTrip) {
     namespace fs = std::filesystem;
     fs::path tmp = fs::temp_directory_path() / "smithos_config_test.json";

@@ -4,6 +4,10 @@ project(SmithOS
     LANGUAGES CXX
 )
 
+# Enable CTest and register tests added by subdirectories.
+include(CTest)
+find_package(Threads REQUIRED)
+
 set(SMITHOS_VERSION_MAJOR 0)
 set(SMITHOS_VERSION_MINOR 1)
 set(SMITHOS_VERSION_PATCH 0)
@@ -28,6 +32,7 @@ find_package(DBus1 REQUIRED)
 find_package(GTest REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(POLKIT_GOBJECT_1 REQUIRED polkit-gobject-1)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/core/include
@@ -36,6 +41,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/system/include
     ${CMAKE_SOURCE_DIR}/security/include
     ${CMAKE_SOURCE_DIR}/managers/include
+    ${CMAKE_SOURCE_DIR}/runtime/include
 )
 
 add_subdirectory(core)
@@ -44,4 +50,5 @@ add_subdirectory(ipc)
 add_subdirectory(system)
 add_subdirectory(security)
 add_subdirectory(managers)
+add_subdirectory(runtime)
 add_subdirectory(tests)

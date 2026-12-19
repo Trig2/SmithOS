@@ -25,6 +25,11 @@ public:
     ServiceManager& operator=(const ServiceManager&) = delete;
 
     Result<void> registerMethods() override;
+
+protected:
+    Result<void> registerSecurityOperations() override;
+
+public:
     Result<void> unregisterMethods() override;
 
     Result<std::vector<ServiceInfo>> listServices();

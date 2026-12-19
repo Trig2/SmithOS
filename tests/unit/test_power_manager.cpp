@@ -1,6 +1,7 @@
 #include <smithos/managers/manager_service.hpp>
 #include <gtest/gtest.h>
 #include <smithos/managers/power_manager.hpp>
+#include <smithos/security/security_runtime.hpp>
 
 using namespace smithos::managers;
 static void setupTest() {
@@ -22,10 +23,10 @@ TEST(PowerManagerTest, ShutdownRequiresAuthorization) {
     PowerManager mgr;
     ASSERT_TRUE(mgr.initialize().ok());
     ASSERT_TRUE(mgr.start().ok());
-    auto res = mgr.shutdown();
+    auto res = mgr.requestShutdown();
     EXPECT_FALSE(res.ok());
     EXPECT_EQ(res.error().category(), smithos::core::ErrorCategory::Permission);
-    ASSERT_TRUE(mgr.stop().ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
 }
 
 TEST(PowerManagerTest, GetBatteryInfo) {
@@ -48,7 +49,11 @@ TEST(PowerManagerTest, GetBatteryPercent) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBatteryPercent();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), 0);
     EXPECT_LE(result.value(), 100);
 
@@ -62,7 +67,11 @@ TEST(PowerManagerTest, GetBatteryState) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBatteryState();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_FALSE(result.value().empty());
 
     ASSERT_TRUE(mgr.stop().ok());
@@ -75,7 +84,11 @@ TEST(PowerManagerTest, GetTimeRemaining) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getTimeRemaining();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), -1);
 
     ASSERT_TRUE(mgr.stop().ok());
@@ -100,7 +113,11 @@ TEST(PowerManagerTest, GetBrightness) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBrightness();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), 0);
     EXPECT_LE(result.value(), 100);
 
@@ -131,12 +148,41 @@ TEST(PowerManagerTest, SetBrightness) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.setBrightness(50);
-    if (!result.ok()) {
-        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
-    } else {
-        auto brightness = mgr.getBrightness();
-        ASSERT_TRUE(brightness.ok());
-        mgr.setBrightness(100);
-    }
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::Permission);
     ASSERT_TRUE(mgr.stop().ok());
+}
+
+TEST(PowerManagerTest, RegistersApprovalExecutorsForMutations) {
+    setupTest();
+    smithos::security::SecurityRuntime security;
+    PowerManager mgr;
+    mgr.setSecurityRuntime(&security);
+    ASSERT_TRUE(mgr.initialize().ok());
+
+    const auto duplicateExecutor = [](
+        const std::vector<smithos::ipc::DBusValue>&) -> smithos::core::Result<void> {
+        return smithos::core::Result<void>(smithos::core::SmithError::Ok());
+    };
+    EXPECT_FALSE(security.registerApprovedOperation("power.brightness", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.profile", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.suspend", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.hibernate", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.shutdown", duplicateExecutor).ok());
+    EXPECT_FALSE(security.registerApprovedOperation("power.reboot", duplicateExecutor).ok());
+    ASSERT_TRUE(mgr.shutdown().ok());
+}
+
+
+TEST(PowerManagerTest, DirectPowerMutationsRequireApproval) {
+    setupTest();
+    PowerManager mgr;
+    ASSERT_TRUE(mgr.initialize().ok());
+    EXPECT_EQ(mgr.suspend().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.hibernate().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.requestShutdown().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.reboot().error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setBrightness(40).error().category(), smithos::core::ErrorCategory::Permission);
+    EXPECT_EQ(mgr.setPowerProfile("balanced").error().category(), smithos::core::ErrorCategory::Permission);
+    ASSERT_TRUE(mgr.shutdown().ok());
 }

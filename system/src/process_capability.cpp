@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <pwd.h>
+#include <cerrno>
 
 namespace smithos::system {
 
@@ -204,29 +205,24 @@ Result<ProcessInfo> ProcessCapability::getProcessInfo(int pid) {
     }
 }
 
-Result<int> ProcessCapability::startProcess(const std::string& command, const std::vector<std::string>& args) {
-    pid_t pid = fork();
-    if (pid < 0) {
-        return Result<int>(SmithError::fromErrno(errno));
-    }
-    if (pid == 0) {
-        std::vector<char*> argv;
-        argv.push_back(const_cast<char*>(command.c_str()));
-        for (const auto& arg : args) {
-            argv.push_back(const_cast<char*>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
-        execvp(command.c_str(), argv.data());
-        _exit(127);
-    }
-    return Result<int>(pid);
+Result<int> ProcessCapability::startProcess(
+    const std::string& command, const std::vector<std::string>& args) {
+    (void)command;
+    (void)args;
+    // This low-level capability has no verified requester, authorization
+    // context, or unprivileged session boundary. Process creation belongs to
+    // an explicitly authorized execution service, never this generic API.
+    return Result<int>(SmithError(ErrorCategory::Service, ENOTSUP,
+        "direct process creation is disabled; use an authorized execution service"));
 }
 
 Result<void> ProcessCapability::terminateProcess(int pid, int signal) {
-    if (kill(pid, signal) != 0) {
-        return Result<void>(SmithError::fromErrno(errno));
-    }
-    return Result<void>(SmithError::Ok());
+    (void)pid;
+    (void)signal;
+    // A PID alone is not a stable process identity. Termination must use the
+    // runtime's tracked PID + start-time/pidfd incarnation.
+    return Result<void>(SmithError(ErrorCategory::Service, ENOTSUP,
+        "PID-only process termination is disabled; use a tracked process incarnation"));
 }
 
 Result<void> ProcessCapability::killProcess(int pid) {
