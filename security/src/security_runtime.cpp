@@ -50,6 +50,10 @@ SecurityRuntime::SecurityRuntime()
       approvalService_(approvalManager_, auditLogger_, polkitAuthority_,
           [this](const smithos::ipc::DBusCallContext& caller, const std::string& requestId) {
               return executeApprovalForCaller(caller, requestId);
+          },
+          ApprovalService::DecisionObserver{},
+          [this](const std::string& requestId) {
+              if (expirationObserver_) expirationObserver_(requestId);
           }),
       executionGate_(approvalManager_, auditLogger_),
       approvalDispatcher_(approvalManager_, executionGate_) {}
@@ -125,6 +129,17 @@ Result<void> SecurityRuntime::shutdown() {
 bool SecurityRuntime::isHealthy() const {
     return auditInitialized_ && approvalService_.isHealthy() &&
            state() == smithos::core::ServiceState::Running;
+}
+
+Result<void> SecurityRuntime::setApprovalExpirationObserver(
+    ApprovalService::ExpirationObserver observer) {
+    if (state() == smithos::core::ServiceState::Running ||
+        approvalService_.isHealthy()) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approval expiry observer must be configured before security runtime startup"));
+    }
+    expirationObserver_ = std::move(observer);
+    return {};
 }
 
 Result<std::string> SecurityRuntime::requestApproval(
