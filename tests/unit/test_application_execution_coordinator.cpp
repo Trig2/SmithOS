@@ -105,7 +105,8 @@ TEST(ApplicationExecutionCoordinatorTest, EnforcesBrokerAndProcessIdentityTransi
     auto correlation = LaunchCorrelationId::parse("launch-4");
     ASSERT_TRUE(id.ok());
     ASSERT_TRUE(correlation.ok());
-    auto registry = makeRegistry();
+    ApplicationRegistry registry;
+    populateRegistry(registry);
     FakeApprovedLauncher launcher;
     ApplicationExecutionCoordinator coordinator(registry, launcher);
     auto created = coordinator.requestLaunch({id.value(), correlation.value()}, verifiedCaller());
