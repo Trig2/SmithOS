@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <limits>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -42,7 +44,7 @@ public:
         }
 
         std::unique_lock lock(mutex_);
-        if (generation_ == UINT64_MAX) {
+        if (generation_ == std::numeric_limits<std::uint64_t>::max()) {
             return smithos::core::Result<std::uint64_t>(smithos::core::SmithError(
                 smithos::core::ErrorCategory::Service, 0,
                 "application registry generation exhausted"));
