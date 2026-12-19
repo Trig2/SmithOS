@@ -60,6 +60,9 @@ install(TARGETS smithos-daemon
 install(TARGETS smithos-session-broker
     RUNTIME DESTINATION /usr/lib/smithos
 )
+install(PROGRAMS ${CMAKE_SOURCE_DIR}/packaging/autostart/smithos-session-broker-supervisor
+    DESTINATION /usr/lib/smithos
+)
 # Start one broker from each graphical desktop session's XDG autostart
 # manager. The broker derives its session from its own PID via logind; it does
 # not accept a session ID or runtime path from this desktop entry. This avoids
