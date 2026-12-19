@@ -108,6 +108,19 @@ ApplicationExecutionCoordinator::requestLaunch(
             return coordinatorError(ErrorCategory::Service,
                 "execution state changed before approval request could be recorded");
         }
+
+        // Approval IDs are the correlation key for decision/expiry events.
+        // Reusing one would make those events ambiguous and could fail or
+        // advance the wrong execution. Reject duplicates before publishing it.
+        for (const auto& [existingId, existing] : executions_) {
+            if (existingId != handle.executionId &&
+                existing.approvalRequestId == submitted.value().approvalRequestId) {
+                found->second.state = ApplicationExecutionState::Failed;
+                return coordinatorError(ErrorCategory::Service,
+                    "trusted launcher reused an approval request ID already bound to another execution");
+            }
+        }
+
         found->second.approvalRequestId = submitted.value().approvalRequestId;
         handle = found->second;
     }
