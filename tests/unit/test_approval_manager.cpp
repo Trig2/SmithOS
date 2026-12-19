@@ -216,3 +216,21 @@ TEST(ApprovalManagerTest, BoundsStoredApprovalRequests) {
     auto overflow = manager.requestApproval(request);
     EXPECT_FALSE(overflow.ok());
 }
+
+
+TEST(ApprovalManagerTest, ListingExpiredRequestsDoesNotHideExpiryEvents) {
+    ApprovalManager manager;
+    auto request = sampleRequest();
+    request.lifetime = std::chrono::seconds(1);
+    auto id = manager.requestApproval(request);
+    ASSERT_TRUE(id.ok());
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1010));
+    auto listed = manager.listPending();
+    ASSERT_TRUE(listed.ok());
+    EXPECT_TRUE(listed.value().empty());
+
+    const auto expired = manager.purgeExpired();
+    ASSERT_EQ(expired.size(), 1u);
+    EXPECT_EQ(expired.front(), id.value());
+}
