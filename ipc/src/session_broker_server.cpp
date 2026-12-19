@@ -12,6 +12,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <signal.h>
 #include <string>
@@ -133,22 +135,53 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
         argv.push_back(const_cast<char*>(argument.c_str()));
     argv.push_back(nullptr);
 
-    // Keep the standard streams, but close every other descriptor in the
-    // child. The broker may hold D-Bus, audit, listener, or client descriptors;
-    // none of those capabilities should leak into a launched application.
+    // A close-on-exec status pipe distinguishes successful application exec
+    // from a guard process that starts but later fails its execve().
+    int execStatusPipe[2]{-1, -1};
+    if (pipe2(execStatusPipe, O_CLOEXEC) != 0)
+        return Result<void>(SmithError(ErrorCategory::Ipc, errno,
+            "could not create application exec status pipe"));
+
+    // Reserve descriptor 3 for the guard's status channel. Move both pipe ends
+    // above 3 so dup2 always clears close-on-exec on the child write end.
+    for (int index = 0; index < 2; ++index) {
+        if (execStatusPipe[index] < 4) {
+            const int relocated = fcntl(execStatusPipe[index], F_DUPFD_CLOEXEC, 4);
+            if (relocated < 0) {
+                const int error = errno;
+                close(execStatusPipe[0]);
+                close(execStatusPipe[1]);
+                return Result<void>(SmithError(ErrorCategory::Ipc, error,
+                    "could not reserve application exec status descriptors"));
+            }
+            close(execStatusPipe[index]);
+            execStatusPipe[index] = relocated;
+        }
+    }
+
+    // Keep standard streams and the dedicated status descriptor in the child;
+    // close every other broker capability before executing the guard.
     posix_spawn_file_actions_t fileActions;
     int spawnError = posix_spawn_file_actions_init(&fileActions);
-    if (spawnError != 0)
+    if (spawnError != 0) {
+        close(execStatusPipe[0]);
+        close(execStatusPipe[1]);
         return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
                                        "could not initialize session broker spawn actions"));
+    }
 
     // Give every launched application a deterministic, non-sensitive
     // working directory rather than inheriting the broker's launch context.
     spawnError = posix_spawn_file_actions_addchdir_np(&fileActions, "/");
     if (spawnError == 0)
-        spawnError = posix_spawn_file_actions_addclosefrom_np(&fileActions, 3);
+        spawnError = posix_spawn_file_actions_adddup2(
+            &fileActions, execStatusPipe[1], 3);
+    if (spawnError == 0)
+        spawnError = posix_spawn_file_actions_addclosefrom_np(&fileActions, 4);
     if (spawnError != 0) {
         posix_spawn_file_actions_destroy(&fileActions);
+        close(execStatusPipe[0]);
+        close(execStatusPipe[1]);
         return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
                                        "could not configure application working directory and descriptors"));
     }
@@ -177,6 +210,8 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     if (spawnError != 0) {
         posix_spawnattr_destroy(&spawnAttributes);
         posix_spawn_file_actions_destroy(&fileActions);
+        close(execStatusPipe[0]);
+        close(execStatusPipe[1]);
         return Result<void>(SmithError(ErrorCategory::Ipc, spawnError,
             "could not configure application signal mask"));
     }
@@ -187,13 +222,50 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
         argv.data(), environment.data());
     posix_spawnattr_destroy(&spawnAttributes);
     posix_spawn_file_actions_destroy(&fileActions);
+    close(execStatusPipe[1]);
+
+    // posix_spawn only confirms that the guard started. Wait for its status
+    // channel: EOF means execve replaced the guard; an errno payload means
+    // setup or application execution failed.
+    int applicationExecError = spawnError;
+    if (spawnError == 0) {
+        pollfd statusDescriptor{execStatusPipe[0], POLLIN | POLLHUP, 0};
+        int ready;
+        do {
+            ready = poll(&statusDescriptor, 1, 5000);
+        } while (ready < 0 && errno == EINTR);
+
+        if (ready == 0) {
+            applicationExecError = ETIMEDOUT;
+        } else if (ready < 0) {
+            applicationExecError = errno;
+        } else {
+            int reportedError = 0;
+            ssize_t bytesRead;
+            do {
+                bytesRead = read(execStatusPipe[0], &reportedError, sizeof(reportedError));
+            } while (bytesRead < 0 && errno == EINTR);
+
+            if (bytesRead == static_cast<ssize_t>(sizeof(reportedError)))
+                applicationExecError = reportedError;
+            else if (bytesRead != 0)
+                applicationExecError = bytesRead < 0 ? errno : EIO;
+        }
+
+        if (applicationExecError != 0) {
+            (void)kill(child, SIGKILL);
+            int ignoredStatus = 0;
+            while (waitpid(child, &ignoredStatus, 0) < 0 && errno == EINTR) {}
+        }
+    }
+    close(execStatusPipe[0]);
 
     LaunchResponse response;
     response.requestId = request.value().requestId;
-    if (spawnError != 0) {
+    if (applicationExecError != 0) {
         SMITHOS_WARN("session-broker", "application exec failed with errno " +
-                     std::to_string(spawnError));
-        response.errorCode = spawnError;
+                     std::to_string(applicationExecError));
+        response.errorCode = applicationExecError;
         response.processId = -1;
     } else {
         response.errorCode = 0;
