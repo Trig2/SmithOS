@@ -140,7 +140,10 @@ Result<ListenerSocket> createUserSessionListener(
         if (fstatat(sessionFd, "broker.sock", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
             S_ISSOCK(current.st_mode) && current.st_uid == expectedUid &&
             current.st_dev == socketStatus.st_dev && current.st_ino == socketStatus.st_ino) {
-            (void)unlinkat(sessionFd, "broker.sock", 0);
+            const int unlinkResult = unlinkat(sessionFd, "broker.sock", 0);
+            if (unlinkResult != 0) {
+                // Preserve the original listen error; cleanup is best-effort.
+            }
         }
         close(socketFd);
         close(sessionFd);
