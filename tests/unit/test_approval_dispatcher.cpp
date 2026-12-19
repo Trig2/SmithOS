@@ -260,6 +260,11 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     requester.processId = static_cast<uint32_t>(getpid());
     requester.hasUnixUser = true;
     requester.hasUnixProcess = true;
+    auto requesterStart = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(requester.processId),
+        static_cast<uid_t>(requester.userId));
+    ASSERT_TRUE(requesterStart.ok());
+    requester.processStartTimeTicks = requesterStart.value();
     const std::vector<smithos::ipc::DBusValue> args{std::string("org.example.App")};
     auto id = dispatcher.request(requester, "application.launch", args);
     ASSERT_TRUE(id.ok());
