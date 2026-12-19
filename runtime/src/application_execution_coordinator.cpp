@@ -1,6 +1,7 @@
 #include "smithos/runtime/application_execution_coordinator.hpp"
 
 #include <limits>
+#include <unistd.h>
 #include <utility>
 
 namespace smithos::runtime {
@@ -80,6 +81,7 @@ ApplicationExecutionCoordinator::requestLaunch(
                 "application execution ID space is exhausted");
         }
         handle.executionId = nextExecutionId_++;
+        handle.requesterUserId = requester.userId;
         executions_.emplace(handle.executionId, handle);
     }
 
@@ -235,6 +237,23 @@ ApplicationExecutionCoordinator::applyLaunchReceipt(
     if (rawPid <= 1 || startTimeTicks == 0) {
         return coordinatorError(ErrorCategory::InvalidArgument,
             "trusted application launch receipt has an invalid process incarnation");
+    }
+
+    // The broker receipt is trusted backend data, but still verify that the
+    // reported PID currently belongs to the original requesting UID and that
+    // its kernel start time matches the receipt before publishing Running.
+    auto execution = find(id);
+    if (!execution.ok()) return execution.error();
+    if (execution.value().requesterUserId == 0) {
+        return coordinatorError(ErrorCategory::Permission,
+            "execution record is missing its verified requester UID");
+    }
+    auto observedStartTime = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(rawPid),
+        static_cast<uid_t>(execution.value().requesterUserId));
+    if (!observedStartTime.ok() || observedStartTime.value() != startTimeTicks) {
+        return coordinatorError(ErrorCategory::Permission,
+            "launch receipt process identity does not match the live process owner and incarnation");
     }
 
     return markRunning(id, brokerRequestId,
