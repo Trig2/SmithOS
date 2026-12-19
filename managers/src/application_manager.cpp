@@ -516,8 +516,14 @@ Result<void> ApplicationManager::registerSecurityOperations() {
             return executeApprovedMutation("application.launch", [&]()
                 -> Result<std::vector<smithos::ipc::DBusValue>> {
                 uint32_t brokerRequestId = 0;
-                auto process = impl_->launchApplicationInSession(
-                    applicationId, session.value(), requester, &brokerRequestId);
+                // The production composition does not yet provide a verified
+                // per-session isolation enforcer. Never dispatch an approved
+                // application to the broker without enforcing its isolation
+                // profile first. Approval is authorization, not sandboxing.
+                // Keep the failure inside the audited result path below.
+                auto process = Result<int>(SmithError(
+                    ErrorCategory::Service, ENOTSUP,
+                    "application launch is disabled until per-session isolation enforcement is configured and verified"));
                 const std::string auditUser = std::to_string(requester.userId);
                 const std::string launchAuditContext =
                     "approval_request_id=" + approvalRequestId +
