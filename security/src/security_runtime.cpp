@@ -146,6 +146,17 @@ Result<void> SecurityRuntime::setApprovedExecutionResultObserver(
     return {};
 }
 
+Result<void> SecurityRuntime::setApprovedExecutionFailureObserver(
+    ApprovalDispatcher::ExecutionFailureObserver observer) {
+    if (state() == smithos::core::ServiceState::Running ||
+        approvalService_.isHealthy()) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved execution failure observer must be configured before security runtime startup"));
+    }
+    approvalDispatcher_.setExecutionFailureObserver(std::move(observer));
+    return {};
+}
+
 Result<void> SecurityRuntime::setApprovalDecisionObserver(
     ApprovalService::DecisionObserver observer) {
     if (state() == smithos::core::ServiceState::Running ||
