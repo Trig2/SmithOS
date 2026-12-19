@@ -112,8 +112,13 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
 
     // argv[0] is the executable path. No shell, PATH lookup, or client-supplied
     // arguments/environment are interpreted by a shell or inherited from IPC.
+    // A fixed, root-owned helper applies no_new_privs and conservative
+    // per-process rlimits before replacing itself with the requested app.
+    // The application runs as the unprivileged per-session broker user.
+    constexpr const char* kExecGuard = "/usr/lib/smithos/smithos-app-exec-guard";
     std::vector<char*> argv;
-    argv.reserve(request.value().arguments.size() + 2);
+    argv.reserve(request.value().arguments.size() + 3);
+    argv.push_back(const_cast<char*>(kExecGuard));
     argv.push_back(const_cast<char*>(request.value().executable.c_str()));
     for (auto& argument : request.value().arguments)
         argv.push_back(const_cast<char*>(argument.c_str()));
@@ -169,7 +174,7 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
 
     pid_t child = -1;
     spawnError = posix_spawn(
-        &child, request.value().executable.c_str(), &fileActions, &spawnAttributes,
+        &child, kExecGuard, &fileActions, &spawnAttributes,
         argv.data(), environment.data());
     posix_spawnattr_destroy(&spawnAttributes);
     posix_spawn_file_actions_destroy(&fileActions);
