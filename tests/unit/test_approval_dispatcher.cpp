@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <thread>
+#include <unistd.h>
 
 #include "smithos/security/approval_dispatcher.hpp"
 #include "smithos/security/approval_broker.hpp"
@@ -253,7 +254,7 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     smithos::ipc::DBusCallContext requester;
     requester.sender = ":1.42";
     requester.userId = 1000;
-    requester.processId = 4242;
+    requester.processId = static_cast<uint32_t>(getpid());
     requester.hasUnixUser = true;
     requester.hasUnixProcess = true;
     const std::vector<smithos::ipc::DBusValue> args{std::string("org.example.App")};
@@ -263,17 +264,18 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     smithos::ipc::DBusCallContext approver;
     approver.sender = ":1.50";
     approver.userId = 1001;
-    approver.processId = 5252;
+    approver.processId = static_cast<uint32_t>(getpid() + 1);
     approver.hasUnixUser = true;
     approver.hasUnixProcess = true;
     ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
 
     auto executed = dispatcher.executeStored(id.value(),
-        "dbus-sender::1.42|unix-process:4242|unix-user:1000", "1000");
+        "dbus-sender::1.42|unix-process:" + std::to_string(requester.processId) + "|unix-user:1000", "1000");
     ASSERT_TRUE(executed.ok());
     EXPECT_EQ(captured.sender, ":1.42");
     EXPECT_EQ(captured.userId, 1000u);
-    EXPECT_EQ(captured.processId, 4242u);
+    EXPECT_EQ(captured.processId, requester.processId);
+    EXPECT_GT(captured.processStartTimeTicks, 0u);
     EXPECT_NE(captured.sender, approver.sender);
     EXPECT_NE(captured.processId, approver.processId);
 }
