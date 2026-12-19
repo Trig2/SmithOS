@@ -244,8 +244,10 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     smithos::ipc::DBusCallContext captured;
     ASSERT_TRUE(dispatcher.registerContextOperation("application.launch",
         [&](const smithos::ipc::DBusCallContext& requester,
-            const std::vector<smithos::ipc::DBusValue>& args) {
+            const std::vector<smithos::ipc::DBusValue>& args,
+            const std::string& approvalRequestId) {
             captured = requester;
+            EXPECT_EQ(approvalRequestId, id.value());
             EXPECT_EQ(args.size(), 1u);
             EXPECT_EQ(std::get<std::string>(args.at(0)), "org.example.App");
             return smithos::core::Result<void>{};
@@ -289,7 +291,8 @@ TEST(ApprovalDispatcherTest, ContextExecutorRejectsRequestWithoutVerifiedContext
     int executions = 0;
     ASSERT_TRUE(dispatcher.registerContextOperation("application.launch",
         [&](const smithos::ipc::DBusCallContext&,
-            const std::vector<smithos::ipc::DBusValue>&) {
+            const std::vector<smithos::ipc::DBusValue>&,
+            const std::string&) {
             ++executions;
             return smithos::core::Result<void>{};
         }).ok());
