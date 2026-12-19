@@ -48,7 +48,7 @@ Result<int> connectToVerifiedSessionBroker(
         !secureDirectory(sessionDirectory, session.userId))
         return Result<int>(denied("session broker directory ownership or permissions are unsafe", EACCES));
 
-    if (socketPath.size() >= sizeof(sockaddr_un::sun_path))
+    if (socketPath.size() >= sizeof(((sockaddr_un*)nullptr)->sun_path))
         return Result<int>(denied("session broker socket path exceeds the Unix socket limit", ENAMETOOLONG));
 
     struct stat socketMetadata {};
