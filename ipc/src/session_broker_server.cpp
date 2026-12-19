@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "smithos/ipc/session_broker_protocol.hpp"
+#include "smithos/core/logging.hpp"
 
 namespace smithos::ipc::session_broker {
 namespace {
@@ -142,6 +143,8 @@ Result<void> handleLaunchConnection(int clientSocket, uid_t trustedBackendUid) {
     LaunchResponse response;
     response.requestId = request.value().requestId;
     if (spawnError != 0) {
+        SMITHOS_WARN("session-broker", "application exec failed with errno " +
+                     std::to_string(spawnError));
         response.errorCode = spawnError;
         response.processId = -1;
     } else {
@@ -209,6 +212,7 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
             acceptedInWindow = 0;
         }
         if (++acceptedInWindow > kMaximumConnectionsPerMinute) {
+            SMITHOS_WARN("session-broker", "connection rate limit exceeded; dropping client");
             close(client);
             continue;
         }
@@ -222,7 +226,12 @@ Result<void> runSessionBroker(int listenerSocket, uid_t trustedBackendUid, int s
             close(client);
             continue;
         }
-        (void)handleLaunchConnection(client, trustedBackendUid);
+        auto handled = handleLaunchConnection(client, trustedBackendUid);
+        if (!handled.ok()) {
+            // Do not log request contents or arguments.
+            SMITHOS_WARN("session-broker", "launch request rejected or failed: " +
+                         handled.error().message());
+        }
         close(client);
     }
 }
