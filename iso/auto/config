@@ -11,6 +11,7 @@ lb config noauto \
   --bootloader grub \
   --archive-areas "main contrib non-free-firmware" \
   --security false \
+  --initsystem systemd \
   --debian-installer false \
   --apt-recommends false \
   --iso-application "SmithOS" \
