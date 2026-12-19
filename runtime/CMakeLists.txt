@@ -58,7 +58,7 @@ install(TARGETS smithos-daemon
     RUNTIME DESTINATION lib/smithos
 )
 install(TARGETS smithos-session-broker
-    RUNTIME DESTINATION lib/smithos
+    RUNTIME DESTINATION /usr/lib/smithos
 )
 # Start one broker from each graphical desktop session's XDG autostart
 # manager. The broker derives its session from its own PID via logind; it does
