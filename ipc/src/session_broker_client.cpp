@@ -4,6 +4,7 @@
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <cstdio>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <string>
@@ -16,6 +17,24 @@ using smithos::core::SmithError;
 
 SmithError denied(const std::string& message, int code = 0) {
     return SmithError(ErrorCategory::Permission, code, message);
+}
+
+bool trustedBrokerExecutable(pid_t pid) {
+    // The socket lives in a user-writable runtime tree, so SO_PEERCRED and
+    // session membership alone would let another same-UID process spoof it.
+    // Require the installed broker image to be administrator-owned and fixed.
+    char procPath[64]{};
+    std::snprintf(procPath, sizeof(procPath), "/proc/%ld/exe", static_cast<long>(pid));
+    char executable[4096]{};
+    const ssize_t length = readlink(procPath, executable, sizeof(executable) - 1);
+    if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(executable) - 1)
+        return false;
+    executable[length] = '\\0';
+    if (std::string(executable) != "/usr/lib/smithos/smithos-session-broker")
+        return false;
+    struct stat metadata {};
+    return stat(procPath, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
+        metadata.st_uid == 0 && (metadata.st_mode & 0022) == 0;
 }
 
 bool secureDirectory(const std::string& path, uid_t owner) {
@@ -77,9 +96,10 @@ Result<int> connectToVerifiedSessionBroker(
         close(descriptor);
         return Result<int>(peer.error());
     }
-    if (peer.value().userId != session.userId || peer.value().processId <= 0) {
+    if (peer.value().userId != session.userId || peer.value().processId <= 0 ||
+        !trustedBrokerExecutable(peer.value().processId)) {
         close(descriptor);
-        return Result<int>(denied("session broker peer credentials do not match the verified user"));
+        return Result<int>(denied("session broker peer is not the administrator-installed broker executable"));
     }
 
     // SO_PEERCRED proves the peer UID/PID, while logind proves that the peer
