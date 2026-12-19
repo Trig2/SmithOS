@@ -634,6 +634,13 @@ Result<void> DbusConnection::unregisterObject(const std::string& path) {
 Result<void> DbusConnection::emitSignal(const std::string& interface,
                                         const std::string& member,
                                         const std::string& path) {
+    return emitSignal(interface, member, path, {});
+}
+
+Result<void> DbusConnection::emitSignal(const std::string& interface,
+                                        const std::string& member,
+                                        const std::string& path,
+                                        const std::vector<DBusValue>& args) {
     if (!dbus_validate_path(path.c_str(), nullptr) ||
         !dbus_validate_interface(interface.c_str(), nullptr) ||
         !dbus_validate_member(member.c_str(), nullptr)) {
@@ -641,6 +648,7 @@ Result<void> DbusConnection::emitSignal(const std::string& interface,
             "invalid D-Bus signal path, interface, or member"));
     }
 
+    std::string expectedSignature;
     {
         std::lock_guard<std::mutex> lock(registryMutex_);
         const auto object = objectRegistry_.find(path);
@@ -655,6 +663,7 @@ Result<void> DbusConnection::emitSignal(const std::string& interface,
             return Result<void>(SmithError(ErrorCategory::NotFound, 0,
                 "signal is not registered: " + member));
         }
+        expectedSignature = signal->signature;
     }
 
     if (!connection_) {
@@ -667,6 +676,21 @@ Result<void> DbusConnection::emitSignal(const std::string& interface,
     if (!msg) {
         return Result<void>(SmithError(ErrorCategory::Ipc, 0,
             "failed to allocate dbus signal message"));
+    }
+    DBusMessageIter iter;
+    dbus_message_iter_init_append(msg, &iter);
+    for (const auto& value : args) {
+        if (!appendValue(&iter, value)) {
+            dbus_message_unref(msg);
+            return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+                "failed to encode D-Bus signal arguments"));
+        }
+    }
+    const char* actualSignature = dbus_message_get_signature(msg);
+    if (!actualSignature || expectedSignature != actualSignature) {
+        dbus_message_unref(msg);
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
+            "D-Bus signal arguments do not match the registered signature"));
     }
 
     dbus_bool_t sent = dbus_connection_send(
