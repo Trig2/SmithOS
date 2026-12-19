@@ -188,6 +188,35 @@ ApplicationExecutionCoordinator::markRunning(std::uint64_t id, ProcessIncarnatio
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::markRunning(
+    std::uint64_t id, std::uint32_t brokerId, ProcessIncarnation process) {
+    using smithos::core::ErrorCategory;
+    if (brokerId == 0 || !process.valid()) return coordinatorError(
+        ErrorCategory::InvalidArgument,
+        "launch receipt requires a nonzero broker request ID and valid process incarnation");
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        ErrorCategory::NotFound, "application execution was not found");
+
+    // A completed broker receipt represents both acknowledgement and process
+    // creation. Validate the normal LaunchPending -> Starting -> Running path,
+    // then publish its final state and all identity fields under one lock.
+    if (!canTransition(found->second.state, ApplicationExecutionState::Starting) ||
+        !canTransition(ApplicationExecutionState::Starting,
+                       ApplicationExecutionState::Running)) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "invalid application execution state transition for launch receipt");
+    }
+
+    found->second.state = ApplicationExecutionState::Running;
+    found->second.brokerRequestId = brokerId;
+    found->second.process = process;
+    return found->second;
+}
+
+smithos::core::Result<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::markFailed(std::uint64_t id) {
     return transition(id, ApplicationExecutionState::Failed);
 }
