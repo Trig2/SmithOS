@@ -208,7 +208,14 @@ Result<std::vector<DBusValue>> ApprovalService::decide(
     // the operation merely because an approval was granted.
     if (decisionObserver_) {
         auto observed = decisionObserver_(requestId, approved);
-        if (!observed.ok()) return observed.error();
+        if (!observed.ok()) {
+            // The broker has already committed the decision. Surface the
+            // synchronization failure without implying the decision rolled
+            // back or inviting callers to retry the same decision.
+            return serviceError(ErrorCategory::Service,
+                std::string("approval decision was committed, but runtime notification failed: ") +
+                observed.error().message());
+        }
     }
     return std::vector<DBusValue>{};
 }
