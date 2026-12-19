@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cerrno>
 
 #include "smithos/runtime/application_isolation.hpp"
 
