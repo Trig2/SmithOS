@@ -65,8 +65,8 @@ int main() {
     using namespace smithos::ipc;
     using namespace smithos::ipc::session_broker;
 
-    if (geteuid() == 0 || getuid() != geteuid()) {
-        SMITHOS_CRITICAL("session-broker", "refusing root or mismatched real/effective identity");
+    if (geteuid() == 0 || getuid() != geteuid() || getgid() != getegid()) {
+        SMITHOS_CRITICAL("session-broker", "refusing root or mismatched real/effective UID/GID identity");
         return 1;
     }
 
