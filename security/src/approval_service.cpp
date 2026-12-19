@@ -136,7 +136,20 @@ bool ApprovalService::isHealthy() const {
 }
 
 void ApprovalService::eventLoop() {
-    while (running_.load()) dbus_.processEvents(100);
+    while (running_.load()) {
+        dbus_.processEvents(100);
+        const auto expired = manager_.purgeExpired();
+        if (expirationObserver_) {
+            for (const auto& requestId : expired) {
+                try {
+                    expirationObserver_(requestId);
+                } catch (...) {
+                    // Expiration is already committed. A notification failure
+                    // must not terminate the approval service event loop.
+                }
+            }
+        }
+    }
 }
 
 Result<std::vector<DBusValue>> ApprovalService::listPending(
