@@ -88,3 +88,35 @@ TEST(ApplicationLifecycleMonitorTest, GoneOrReusedPidClosesOriginalIncarnation) 
     EXPECT_EQ(execution.value().process.startTimeTicks, 98765u);
     EXPECT_EQ(monitor.reconcile(), 0u);
 }
+
+TEST(ApplicationLifecycleMonitorTest, BoundsEachPassAndEventuallyVisitsAllExecutions) {
+    Fixture fixture;
+    auto caller = smithos::ipc::DBusCallContext{};
+    caller.sender = ":1.9";
+    caller.userId = 1000;
+    caller.processId = 1234;
+    caller.hasUnixUser = true;
+    caller.hasUnixProcess = true;
+
+    for (std::uint64_t index = 0; index < 299; ++index) {
+        auto pending = fixture.coordinator.requestLaunch(
+            {fixture.appId, fixture.correlationId}, caller);
+        ASSERT_TRUE(pending.ok());
+        ASSERT_TRUE(fixture.coordinator.markStarting(
+            pending.value().executionId, static_cast<std::uint32_t>(index + 10)).ok());
+        ASSERT_TRUE(fixture.coordinator.markRunning(
+            pending.value().executionId,
+            {static_cast<pid_t>(5000 + index), 100000 + index}).ok());
+    }
+
+    FakeProbe probe;
+    ApplicationLifecycleMonitor monitor(fixture.coordinator, probe);
+    EXPECT_EQ(monitor.reconcile(), 0u);
+    EXPECT_EQ(probe.inspected.size(),
+              ApplicationLifecycleMonitor::kMaximumInspectionsPerPass);
+
+    probe.inspected.clear();
+    EXPECT_EQ(monitor.reconcile(), 0u);
+    EXPECT_EQ(probe.inspected.size(), 300u -
+              ApplicationLifecycleMonitor::kMaximumInspectionsPerPass);
+}
