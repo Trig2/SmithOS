@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
+#include <utility>
 
 #include "smithos/runtime/application_registry.hpp"
 
