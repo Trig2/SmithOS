@@ -42,6 +42,9 @@ public:
 
     smithos::core::Result<ApplicationExecutionHandle> markStarting(
         std::uint64_t executionId, std::uint32_t brokerRequestId);
+    smithos::core::Result<ApplicationExecutionHandle> markStarting(
+        std::uint64_t executionId, std::uint32_t brokerRequestId,
+        ProcessIncarnation process);
     smithos::core::Result<ApplicationExecutionHandle> markRunning(
         std::uint64_t executionId, ProcessIncarnation process);
     smithos::core::Result<ApplicationExecutionHandle> markFailed(
