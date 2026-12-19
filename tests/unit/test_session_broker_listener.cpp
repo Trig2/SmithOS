@@ -68,6 +68,31 @@ TEST_F(RuntimeDirectoryFixture, DifferentSessionsReceiveDifferentEndpoints) {
     EXPECT_TRUE(closeUserSessionListener(second.value()).ok());
 }
 
+TEST_F(RuntimeDirectoryFixture, CleanupDoesNotUnlinkAReplacedSocket) {
+    if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
+    auto listener = createUserSessionListener(path, kSession, geteuid());
+    ASSERT_TRUE(listener.ok()) << listener.error().message();
+
+    const std::string socketPath = listener.value().path;
+    ASSERT_EQ(unlink(socketPath.c_str()), 0);
+
+    const int replacement = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    ASSERT_GE(replacement, 0);
+    sockaddr_un address {};
+    address.sun_family = AF_UNIX;
+    ASSERT_LT(socketPath.size(), sizeof(address.sun_path));
+    std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
+    ASSERT_EQ(bind(replacement, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+
+    ASSERT_TRUE(closeUserSessionListener(listener.value()).ok());
+    struct stat replacementStatus {};
+    EXPECT_EQ(lstat(socketPath.c_str(), &replacementStatus), 0);
+    EXPECT_TRUE(S_ISSOCK(replacementStatus.st_mode));
+
+    close(replacement);
+    unlink(socketPath.c_str());
+}
+
 TEST_F(RuntimeDirectoryFixture, RefusesExistingSocketPathWithoutReplacingIt) {
     if (geteuid() == 0) GTEST_SKIP() << "broker must never run as root";
     std::filesystem::create_directories(path + "/smithos/sessions/c42");
