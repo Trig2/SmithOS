@@ -4,6 +4,9 @@
 #include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <systemd/sd-login.h>
+#include <set>
+#include <vector>
 
 #include "smithos/ipc/logind_session.hpp"
 
@@ -108,4 +111,38 @@ TEST(LogindSessionIntegrationTest, ResolvesCurrentGraphicalProcessThroughLogind)
     EXPECT_FALSE(result.value().sessionId.empty());
     EXPECT_TRUE(result.value().type == "wayland" || result.value().type == "x11");
     EXPECT_EQ(result.value().runtimePath, "/run/user/" + std::to_string(getuid()));
+}
+
+
+TEST(LogindSessionIntegrationTest, DistinguishesConcurrentSessionsForSameUid) {
+    if (geteuid() == 0)
+        GTEST_SKIP() << "multi-session integration test requires an unprivileged user";
+
+    char** sessions = nullptr;
+    const int count = sd_get_sessions(&sessions);
+    if (count < 0)
+        GTEST_SKIP() << "logind session enumeration is unavailable";
+    std::set<std::string> resolvedSessionIds;
+    for (int index = 0; index < count; ++index) {
+        const char* sessionId = sessions[index];
+        if (!sessionId) continue;
+        uid_t sessionUid = static_cast<uid_t>(-1);
+        pid_t leader = 0;
+        if (sd_session_get_uid(sessionId, &sessionUid) < 0 ||
+            sessionUid != getuid() ||
+            sd_session_get_leader(sessionId, &leader) < 0 ||
+            leader <= 0) {
+            continue;
+        }
+        auto resolved = smithos::ipc::resolveGraphicalSession(leader, getuid());
+        if (resolved.ok()) resolvedSessionIds.insert(resolved.value().sessionId);
+    }
+    for (int index = 0; index < count; ++index) free(sessions[index]);
+    free(sessions);
+
+    if (resolvedSessionIds.size() < 2)
+        GTEST_SKIP() << "requires two active local graphical sessions for the same UID";
+
+    EXPECT_GE(resolvedSessionIds.size(), 2u)
+        << "session routing must preserve distinct logind session identities";
 }
