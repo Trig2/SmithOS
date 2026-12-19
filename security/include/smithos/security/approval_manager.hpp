@@ -32,6 +32,7 @@ struct ApprovalSummary {
 
 class ApprovalManager {
 public:
+    static constexpr std::size_t kMaximumStoredRequests = 10000;
     ApprovalManager() = default;
     ApprovalManager(const ApprovalManager&) = delete;
     ApprovalManager& operator=(const ApprovalManager&) = delete;
