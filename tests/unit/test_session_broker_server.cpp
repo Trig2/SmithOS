@@ -152,7 +152,7 @@ TEST(SessionBrokerServerTest, AcceptLoopRejectsNonRootPeerAndStopsCleanly) {
     ASSERT_NE(directory, nullptr);
     const std::string runtimeDirectory(directory);
     ASSERT_EQ(chmod(runtimeDirectory.c_str(), 0700), 0);
-    auto listener = createUserSessionListener(runtimeDirectory, geteuid());
+    auto listener = createUserSessionListener(runtimeDirectory, "test-session", geteuid());
     ASSERT_TRUE(listener.ok()) << listener.error().message();
 
     int shutdownPipe[2];
