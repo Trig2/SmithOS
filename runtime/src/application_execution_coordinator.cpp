@@ -323,6 +323,33 @@ ApplicationExecutionCoordinator::find(std::uint64_t id) const {
     return found->second;
 }
 
+smithos::core::Result<ApplicationExecutionHandle>
+ApplicationExecutionCoordinator::findByApprovalRequestId(
+    const std::string& approvalRequestId) const {
+    using smithos::core::ErrorCategory;
+    if (approvalRequestId.empty() ||
+        approvalRequestId.size() > kMaximumApprovalIdBytes) {
+        return coordinatorError(ErrorCategory::InvalidArgument,
+            "approval request ID is empty or exceeds the supported limit");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const ApplicationExecutionHandle* match = nullptr;
+    for (const auto& [id, handle] : executions_) {
+        if (handle.approvalRequestId != approvalRequestId) continue;
+        if (match) {
+            return coordinatorError(ErrorCategory::Service,
+                "approval request ID is bound to multiple execution records");
+        }
+        match = &handle;
+    }
+    if (!match) {
+        return coordinatorError(ErrorCategory::NotFound,
+            "no application execution is bound to the approval request ID");
+    }
+    return *match;
+}
+
 std::vector<ApplicationExecutionHandle>
 ApplicationExecutionCoordinator::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
