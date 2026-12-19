@@ -289,6 +289,13 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
     // Select the registered executor type explicitly before consuming the
     // one-shot approval. Do not infer dispatch type from error-message text.
     if (hasResult.value()) {
+        // A typed result represents backend-owned runtime state (for example,
+        // a launched process incarnation). Never consume approval and execute
+        // such an operation unless its reconciliation observer is installed.
+        if (!approvedExecutionResultObserver_) {
+            return Result<void>(runtimeError(ErrorCategory::Service,
+                "typed approved execution is unavailable because runtime reconciliation is not configured"));
+        }
         auto withResult = approvalDispatcher_.executeStoredWithResult(
             requestId, requesterPrincipal.value(), userId);
         if (!withResult.ok()) return Result<void>(withResult.error());
