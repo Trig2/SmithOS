@@ -1,0 +1,43 @@
+#!/bin/sh
+# Session-scoped supervisor for transient broker failures. The broker itself
+# exits successfully on session logout or an orderly desktop-session shutdown.
+set -eu
+
+broker=/usr/lib/smithos/smithos-session-broker
+child=
+
+stop() {
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+        child=
+    fi
+    exit 0
+}
+
+trap stop HUP INT TERM
+
+delay=1
+while :; do
+    "$broker" &
+    child=$!
+
+    if wait "$child"; then
+        status=0
+    else
+        status=$?
+    fi
+    child=
+
+    # A clean exit means the verified logind session ended or the user
+    # explicitly stopped the supervisor. Do not resurrect a logged-out broker.
+    if [ "$status" -eq 0 ]; then
+        exit 0
+    fi
+
+    sleep "$delay"
+    if [ "$delay" -lt 30 ]; then
+        delay=$((delay * 2))
+        [ "$delay" -le 30 ] || delay=30
+    fi
+done
