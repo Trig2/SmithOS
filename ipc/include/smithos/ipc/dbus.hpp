@@ -116,6 +116,13 @@ public:
                             const std::string& member,
                             const std::string& path,
                             const std::vector<DBusValue>& args);
+    // Sends a signal only to the authenticated unique bus name supplied by
+    // the caller, rather than broadcasting private event data to all clients.
+    Result<void> emitSignalTo(const std::string& destination,
+                              const std::string& interface,
+                              const std::string& member,
+                              const std::string& path,
+                              const std::vector<DBusValue>& args);
 
     Result<void> callMethod(const std::string& destination,
                             const std::string& path,
