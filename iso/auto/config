@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+# SmithOS initial live image: Debian 13 (trixie), amd64.
+# Run this script through live-build from the iso/ directory.
+lb config noauto \
+  --mode debian \
+  --distribution trixie \
+  --architectures amd64 \
+  --binary-images iso-hybrid \
+  --bootloaders "grub-efi,grub-pc" \
+  --archive-areas "main contrib non-free-firmware" \
+  --debian-installer false \
+  --apt-recommends false \
+  --iso-application "SmithOS" \
+  --iso-publisher "SmithOS Project" \
+  --iso-volume "SMITHOS_0_1_0_AMD64" \
+  --memtest none
