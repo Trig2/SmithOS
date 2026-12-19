@@ -420,12 +420,14 @@ TEST(ApprovalDispatcherTest, StoredResultExecutionReturnsTrustedLaunchReceipt) {
     approver.hasUnixProcess = true;
     ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
 
-    auto receipt = dispatcher.executeStoredWithResult(id.value(), principal, "1000");
+    auto receipt = dispatcher.executeStoredWithOptionalResult(id.value(), principal, "1000");
     ASSERT_TRUE(receipt.ok());
-    ASSERT_EQ(receipt.value().size(), 2u);
-    EXPECT_EQ(std::get<uint32_t>(receipt.value()[0]), 23u);
-    EXPECT_EQ(std::get<std::string>(receipt.value()[1]), "process-incarnation");
-    EXPECT_FALSE(dispatcher.executeStoredWithResult(id.value(), principal, "1000").ok());
+    ASSERT_TRUE(receipt.value().has_value());
+    ASSERT_EQ(receipt.value()->size(), 2u);
+    EXPECT_EQ(std::get<uint32_t>((*receipt.value())[0]), 23u);
+    EXPECT_EQ(std::get<std::string>((*receipt.value())[1]), "process-incarnation");
+    EXPECT_FALSE(dispatcher.executeStoredWithOptionalResult(
+        id.value(), principal, "1000").ok());
 }
 
 
@@ -481,4 +483,39 @@ TEST(ApprovalDispatcherTest, InspectsStoredExecutorResultTypeWithoutConsumingReq
     EXPECT_TRUE(resultType.value());
     EXPECT_TRUE(dispatcher.storedExecutionHasResult(resultId.value(), principal).ok());
     EXPECT_FALSE(dispatcher.storedExecutionHasResult(resultId.value(), "different-requester").ok());
+}
+
+
+TEST(ApprovalDispatcherTest, AtomicOptionalResultDispatchDistinguishesVoidExecutor) {
+    ApprovalManager manager;
+    AuditLogger audit;
+    ASSERT_TRUE(audit.initialize(":memory:").ok());
+    ApprovalExecutionGate gate(manager, audit);
+    ApprovalDispatcher dispatcher(manager, gate);
+    DispatcherAuthenticator authenticator;
+    ApprovalBroker broker(manager, authenticator, audit);
+    int executions = 0;
+    ASSERT_TRUE(dispatcher.registerOperation("filesystem.delete",
+        [&](const std::vector<smithos::ipc::DBusValue>&) {
+            ++executions;
+            return smithos::core::Result<void>{};
+        }).ok());
+    const std::string principal = "trusted-requester";
+    auto id = dispatcher.request(principal, "filesystem.delete",
+        {std::string("/tmp/target")});
+    ASSERT_TRUE(id.ok());
+    smithos::ipc::DBusCallContext approver;
+    approver.sender = ":1.50";
+    approver.userId = 1000;
+    approver.hasUnixUser = true;
+    ASSERT_TRUE(broker.decide(approver, id.value(), true).ok());
+
+    auto dispatched = dispatcher.executeStoredWithOptionalResult(
+        id.value(), principal, "1000");
+    ASSERT_TRUE(dispatched.ok());
+    EXPECT_FALSE(dispatched.value().has_value());
+    EXPECT_EQ(executions, 1);
+    EXPECT_FALSE(dispatcher.executeStoredWithOptionalResult(
+        id.value(), principal, "1000").ok());
+    EXPECT_EQ(executions, 1);
 }
