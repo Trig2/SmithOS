@@ -1,0 +1,89 @@
+#include <gtest/gtest.h>
+
+#include "smithos/runtime/application_lifecycle_monitor.hpp"
+
+using namespace smithos::runtime;
+
+namespace {
+class FakeLauncher final : public IApprovedApplicationLauncher {
+public:
+    smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
+        const ApplicationLaunchRequest&,
+        const smithos::ipc::DBusCallContext&) override {
+        return ApprovedLaunchSubmission{"approval-lifecycle"};
+    }
+};
+
+class FakeProbe final : public IProcessIncarnationProbe {
+public:
+    ProcessIncarnationStatus inspect(
+        const ProcessIncarnation& process) override {
+        inspected.push_back(process);
+        return status;
+    }
+    ProcessIncarnationStatus status = ProcessIncarnationStatus::Unknown;
+    std::vector<ProcessIncarnation> inspected;
+};
+
+struct Fixture {
+    Fixture() {
+        auto id = ApplicationId::parse("org.example.Lifecycle");
+        auto correlation = LaunchCorrelationId::parse("lifecycle-1");
+        EXPECT_TRUE(id.ok());
+        EXPECT_TRUE(correlation.ok());
+        appId = id.value();
+        correlationId = correlation.value();
+        EXPECT_TRUE(registry.replaceSnapshot({ApplicationMetadata{
+            appId, "Lifecycle", "/usr/share/applications/lifecycle.desktop", true, 0}}).ok());
+        auto caller = smithos::ipc::DBusCallContext{};
+        caller.sender = ":1.9";
+        caller.userId = 1000;
+        caller.processId = 1234;
+        caller.hasUnixUser = true;
+        caller.hasUnixProcess = true;
+        auto pending = coordinator.requestLaunch({appId, correlationId}, caller);
+        EXPECT_TRUE(pending.ok());
+        EXPECT_TRUE(coordinator.markStarting(pending.value().executionId, 9).ok());
+        EXPECT_TRUE(coordinator.markRunning(pending.value().executionId, {4567, 98765}).ok());
+        executionId = pending.value().executionId;
+    }
+
+    ApplicationRegistry registry;
+    FakeLauncher launcher;
+    ApplicationExecutionCoordinator coordinator{registry, launcher};
+    ApplicationId appId = *ApplicationId::parse("org.example.Lifecycle").value();
+    LaunchCorrelationId correlationId = *LaunchCorrelationId::parse("lifecycle-1").value();
+    std::uint64_t executionId = 0;
+};
+}
+
+TEST(ApplicationLifecycleMonitorTest, UnknownAndLiveProcessesRemainTracked) {
+    Fixture fixture;
+    FakeProbe probe;
+    ApplicationLifecycleMonitor monitor(fixture.coordinator, probe);
+
+    EXPECT_EQ(monitor.reconcile(), 0u);
+    EXPECT_EQ(probe.inspected.size(), 1u);
+    EXPECT_EQ(fixture.coordinator.find(fixture.executionId).value().state,
+              ApplicationExecutionState::Running);
+
+    probe.status = ProcessIncarnationStatus::SameProcess;
+    EXPECT_EQ(monitor.reconcile(), 0u);
+    EXPECT_EQ(fixture.coordinator.find(fixture.executionId).value().state,
+              ApplicationExecutionState::Running);
+}
+
+TEST(ApplicationLifecycleMonitorTest, GoneOrReusedPidClosesOriginalIncarnation) {
+    Fixture fixture;
+    FakeProbe probe;
+    probe.status = ProcessIncarnationStatus::GoneOrReused;
+    ApplicationLifecycleMonitor monitor(fixture.coordinator, probe);
+
+    EXPECT_EQ(monitor.reconcile(), 1u);
+    auto execution = fixture.coordinator.find(fixture.executionId);
+    ASSERT_TRUE(execution.ok());
+    EXPECT_EQ(execution.value().state, ApplicationExecutionState::Exited);
+    EXPECT_EQ(execution.value().process.pid, 4567);
+    EXPECT_EQ(execution.value().process.startTimeTicks, 98765u);
+    EXPECT_EQ(monitor.reconcile(), 0u);
+}
