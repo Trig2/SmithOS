@@ -47,6 +47,9 @@ public:
         ProcessIncarnation process);
     smithos::core::Result<ApplicationExecutionHandle> markRunning(
         std::uint64_t executionId, ProcessIncarnation process);
+    smithos::core::Result<ApplicationExecutionHandle> markRunning(
+        std::uint64_t executionId, std::uint32_t brokerRequestId,
+        ProcessIncarnation process);
     smithos::core::Result<ApplicationExecutionHandle> markFailed(
         std::uint64_t executionId);
     smithos::core::Result<ApplicationExecutionHandle> markStopPending(
