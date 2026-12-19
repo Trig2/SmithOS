@@ -50,6 +50,10 @@ public:
         std::uint64_t executionId);
     smithos::core::Result<ApplicationExecutionHandle> markExited(
         std::uint64_t executionId);
+    // Closes an execution only if its currently tracked process incarnation
+    // still matches the exact PID + kernel start-time observation.
+    smithos::core::Result<ApplicationExecutionHandle> markExitedIfSameProcess(
+        std::uint64_t executionId, ProcessIncarnation expected);
 
     smithos::core::Result<ApplicationExecutionHandle> find(
         std::uint64_t executionId) const;
