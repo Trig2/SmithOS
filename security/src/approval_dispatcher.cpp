@@ -178,6 +178,7 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
 
     Executor executor;
     ContextExecutor contextExecutor;
+    ContextResultExecutor contextResultExecutor;
     std::optional<smithos::ipc::DBusCallContext> requesterContext;
     ApprovalRequest originalRequest;
     {
@@ -196,7 +197,10 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
         }
         const auto registered = executors_.find(operation);
         const auto contextRegistered = contextExecutors_.find(operation);
-        if (registered == executors_.end() && contextRegistered == contextExecutors_.end()) {
+        const auto resultRegistered = contextResultExecutors_.find(operation);
+        if (registered == executors_.end() &&
+            contextRegistered == contextExecutors_.end() &&
+            resultRegistered == contextResultExecutors_.end()) {
             return Result<void>(dispatcherError(ErrorCategory::NotFound,
                 "trusted executor is no longer registered for operation: " + operation));
         }
@@ -208,6 +212,12 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
                     "context-aware approved operation has no verified original requester context"));
             }
             contextExecutor = contextRegistered->second;
+        } else if (resultRegistered != contextResultExecutors_.end()) {
+            if (!requesterContext) {
+                return Result<void>(dispatcherError(ErrorCategory::Permission,
+                    "result-producing approved operation has no verified original requester context"));
+            }
+            contextResultExecutor = resultRegistered->second;
         } else {
             executor = registered->second;
         }
@@ -222,6 +232,14 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     auto result = gate_.execute(requestId, originalRequest, auditUserId, [&]() {
         executorInvoked = true;
         if (contextExecutor) return contextExecutor(*requesterContext, exactArguments, requestId);
+        if (contextResultExecutor) {
+            auto result = contextResultExecutor(*requesterContext, exactArguments, requestId);
+            if (!result.ok()) return Result<void>(result.error());
+            // The legacy approval-confirmation endpoint is intentionally void.
+            // It still dispatches the operation through the same gate, while
+            // trusted backend callers that need the receipt use executeStoredWithResult().
+            return {};
+        }
         return executor(exactArguments);
     });
     if (executorInvoked) {
