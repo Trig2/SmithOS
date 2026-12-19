@@ -187,7 +187,7 @@ smithos::core::Result<void> ApprovalDispatcher::execute(
     bool executorInvoked = false;
     auto result = gate_.execute(requestId, originalRequest, auditUserId, [&]() {
         executorInvoked = true;
-        if (contextExecutor) return contextExecutor(*requesterContext, exactArguments);
+        if (contextExecutor) return contextExecutor(*requesterContext, exactArguments, requestId);
         return executor(exactArguments);
     });
     if (executorInvoked) {
