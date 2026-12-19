@@ -84,6 +84,8 @@ public:
     // returned through the ApprovalService D-Bus method.
     smithos::core::Result<void> setApprovedExecutionResultObserver(
         ApprovedExecutionResultObserver observer);
+    smithos::core::Result<void> setApprovedExecutionFailureObserver(
+        ApprovalDispatcher::ExecutionFailureObserver observer);
 
     smithos::core::Result<void> setApprovalDecisionObserver(
         ApprovalService::DecisionObserver observer);
