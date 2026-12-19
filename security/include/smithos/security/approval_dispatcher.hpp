@@ -29,7 +29,8 @@ public:
         const std::vector<smithos::ipc::DBusValue>&,
         const std::string& approvalRequestId)>;
     using ExecutionFailureObserver = std::function<smithos::core::Result<void>(
-        const std::string& approvalRequestId, const std::string& failureReason)>;
+        const std::string& operation, const std::string& approvalRequestId,
+        const std::string& failureReason)>;
     using ContextResultExecutor = std::function<smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
         const smithos::ipc::DBusCallContext&,
         const std::vector<smithos::ipc::DBusValue>&,
