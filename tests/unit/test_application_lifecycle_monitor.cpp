@@ -13,8 +13,12 @@ public:
     smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
         const ApplicationLaunchRequest&,
         const smithos::ipc::DBusCallContext&) override {
-        return ApprovedLaunchSubmission{"approval-lifecycle"};
+        ++nextApprovalId_;
+        return ApprovedLaunchSubmission{
+            "approval-lifecycle-" + std::to_string(nextApprovalId_)};
     }
+private:
+    std::uint64_t nextApprovalId_ = 0;
 };
 
 class FakeProbe final : public IProcessIncarnationProbe {
