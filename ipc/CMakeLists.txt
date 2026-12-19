@@ -3,6 +3,7 @@ add_library(smithos_ipc STATIC
     src/session_broker_protocol.cpp
     src/session_broker_listener.cpp
     src/session_broker_server.cpp
+    src/session_broker_client.cpp
     src/logind_session.cpp
 )
 
