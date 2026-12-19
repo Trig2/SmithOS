@@ -242,12 +242,13 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     ApprovalBroker broker(manager, authenticator, audit);
 
     smithos::ipc::DBusCallContext captured;
+    std::string expectedApprovalId;
     ASSERT_TRUE(dispatcher.registerContextOperation("application.launch",
         [&](const smithos::ipc::DBusCallContext& requester,
             const std::vector<smithos::ipc::DBusValue>& args,
             const std::string& approvalRequestId) {
             captured = requester;
-            EXPECT_EQ(approvalRequestId, id.value());
+            EXPECT_EQ(approvalRequestId, expectedApprovalId);
             EXPECT_EQ(args.size(), 1u);
             EXPECT_EQ(std::get<std::string>(args.at(0)), "org.example.App");
             return smithos::core::Result<void>{};
@@ -262,6 +263,7 @@ TEST(ApprovalDispatcherTest, ContextExecutorReceivesOriginalVerifiedRequesterNot
     const std::vector<smithos::ipc::DBusValue> args{std::string("org.example.App")};
     auto id = dispatcher.request(requester, "application.launch", args);
     ASSERT_TRUE(id.ok());
+    expectedApprovalId = id.value();
 
     smithos::ipc::DBusCallContext approver;
     approver.sender = ":1.50";
