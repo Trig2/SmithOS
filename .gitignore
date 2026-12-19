@@ -1,5 +1,6 @@
 # Local CMake build output and generated artifacts
 /build/
+/stage/
 /cmake-build-*/
 /CMakeFiles/
 /CMakeCache.txt
