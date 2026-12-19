@@ -174,6 +174,7 @@ bool readExactValue(const std::string& path, std::uint64_t expected) {
 }
 }
 
+
 smithos::core::Result<SystemdApplicationScopeResult>
 SystemdTransientScopeManager::createForBlockedProcess(
     const ApplicationIsolationProfile& profile,
@@ -186,101 +187,148 @@ SystemdTransientScopeManager::createForBlockedProcess(
     if (!configResult.ok()) return configResult.error();
     const auto config = configResult.value();
 
-    BusPtr bus;
-    int r = sd_bus_open_system(&bus.emplace());
+    sd_bus* rawBus = nullptr;
+    int r = sd_bus_open_system(&rawBus);
     if (r < 0) return systemdError(-r, "cannot connect to the system systemd manager");
+    BusPtr bus(rawBus);
 
-    MessagePtr request;
+    sd_bus_message* rawRequest = nullptr;
     r = sd_bus_message_new_method_call(
-        bus.get(), &request.emplace(), "org.freedesktop.systemd1",
+        bus.get(), &rawRequest, "org.freedesktop.systemd1",
         "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
         "StartTransientUnit");
     if (r < 0) return systemdError(-r, "cannot construct StartTransientUnit request");
+    MessagePtr request(rawRequest);
 
     const char* unitName = config.unitName.c_str();
     const char* mode = "fail";
     r = sd_bus_message_append(request.get(), "ss", unitName, mode);
-    if (r < 0) return systemdError(-r, "cannot encode transient scope identity");
-    r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_ARRAY, "(sv)");
-    if (r < 0) return systemdError(-r, "cannot encode transient scope properties");
+    if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_ARRAY, "(sv)");
 
     const char* descriptionName = "Description";
     const char* description = config.description.c_str();
-    r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_STRUCT, "sv");
+    if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_STRUCT, "sv");
     if (r >= 0) r = sd_bus_message_append_basic(request.get(), SD_BUS_TYPE_STRING, &descriptionName);
     if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_VARIANT, "s");
     if (r >= 0) r = sd_bus_message_append_basic(request.get(), SD_BUS_TYPE_STRING, &description);
     if (r >= 0) r = sd_bus_message_close_container(request.get());
     if (r >= 0) r = sd_bus_message_close_container(request.get());
-    if (r < 0) return systemdError(-r, "cannot encode scope description");
 
     const char* pidsName = "PIDs";
-    r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_STRUCT, "sv");
+    const std::uint32_t pid = config.processId;
+    if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_STRUCT, "sv");
     if (r >= 0) r = sd_bus_message_append_basic(request.get(), SD_BUS_TYPE_STRING, &pidsName);
     if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_VARIANT, "au");
     if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_ARRAY, "u");
-    const std::uint32_t pid = config.processId;
     if (r >= 0) r = sd_bus_message_append_basic(request.get(), SD_BUS_TYPE_UINT32, &pid);
     if (r >= 0) r = sd_bus_message_close_container(request.get());
     if (r >= 0) r = sd_bus_message_close_container(request.get());
     if (r >= 0) r = sd_bus_message_close_container(request.get());
-    if (r < 0) return systemdError(-r, "cannot encode scope process membership");
 
     const std::uint64_t memory = config.memoryMaxBytes;
     const std::uint64_t cpu = config.cpuQuotaPerSecondMicros;
     const std::uint64_t tasks = config.tasksMax;
-    r = appendScopeProperty(request.get(), "MemoryMax", "t", &memory);
+    if (r >= 0) r = appendScopeProperty(request.get(), "MemoryMax", "t", &memory);
     if (r >= 0) r = appendScopeProperty(request.get(), "CPUQuotaPerSecUSec", "t", &cpu);
     if (r >= 0) r = appendScopeProperty(request.get(), "TasksMax", "t", &tasks);
     if (r >= 0) r = sd_bus_message_close_container(request.get());
     if (r >= 0) r = sd_bus_message_open_container(request.get(), SD_BUS_TYPE_ARRAY, "(sa(sv))");
     if (r >= 0) r = sd_bus_message_close_container(request.get());
-    if (r < 0) return systemdError(-r, "cannot finish transient scope property message");
+    if (r < 0) return systemdError(-r, "cannot encode transient scope properties");
 
-    MessagePtr reply;
+    sd_bus_message* rawReply = nullptr;
     sd_bus_error error = SD_BUS_ERROR_NULL;
-    r = sd_bus_call(bus.get(), request.get(), 5000000, &error, &reply.emplace());
+    r = sd_bus_call(bus.get(), request.get(), 5000000, &error, &rawReply);
     if (r < 0) {
         const std::string detail = error.message ? error.message : "systemd rejected transient scope";
         sd_bus_error_free(&error);
         return systemdError(-r, detail);
     }
     sd_bus_error_free(&error);
-
+    MessagePtr reply(rawReply);
     const char* jobPath = nullptr;
     r = sd_bus_message_read(reply.get(), "o", &jobPath);
     if (r < 0 || !jobPath)
         return systemdError(EIO, "systemd returned no transient scope job path");
 
-    // Poll the unit's state with a strict deadline. StartTransientUnit only
-    // queues a job; its successful method reply is not proof of activation.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto stopScope = [&]() {
+        sd_bus_error stopError = SD_BUS_ERROR_NULL;
+        sd_bus_message* stopReply = nullptr;
+        (void)sd_bus_call_method(bus.get(), "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+            "StopUnit", &stopError, &stopReply, "ss", config.unitName.c_str(), "fail");
+        sd_bus_error_free(&stopError);
+        if (stopReply) sd_bus_message_unref(stopReply);
+    };
+
     std::string unitPath;
     std::string activeState;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (std::chrono::steady_clock::now() < deadline) {
-        sd_bus_error lookupError = SD_BUS_ERROR_NULL;
-        char* objectPath = nullptr;
-        r = sd_bus_get_property_string(
-            bus.get(), "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager", "Version", &lookupError, &objectPath);
-        if (r >= 0) { free(objectPath); }
-        sd_bus_error_free(&lookupError);
-
         sd_bus_error unitError = SD_BUS_ERROR_NULL;
-        objectPath = nullptr;
+        sd_bus_message* unitReply = nullptr;
         r = sd_bus_call_method(bus.get(), "org.freedesktop.systemd1",
             "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
-            "GetUnit", &unitError, nullptr, "s", config.unitName.c_str());
-        if (r >= 0) {
-            // GetUnit's return object path is read from the reply below.
-            // (The method call above is replaced by the typed call below.)
+            "GetUnit", &unitError, &unitReply, "s", config.unitName.c_str());
+        if (r >= 0 && unitReply) {
+            const char* pathValue = nullptr;
+            if (sd_bus_message_read(unitReply, "o", &pathValue) >= 0 && pathValue)
+                unitPath = pathValue;
         }
+        if (unitReply) sd_bus_message_unref(unitReply);
         sd_bus_error_free(&unitError);
-        (void)objectPath;
-        break;
+
+        if (!unitPath.empty()) {
+            auto state = getUnitPropertyString(bus.get(), unitPath, "ActiveState");
+            if (state.ok()) activeState = state.value();
+            if (activeState == "active") break;
+            if (activeState == "failed" || activeState == "inactive") {
+                stopScope();
+                return systemdError(EIO, "systemd transient scope did not become active");
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    return systemdError(ENOTSUP,
-        "transient scope request submitted, but activation/property verification is not yet available");
+    if (activeState != "active" || unitPath.empty()) {
+        stopScope();
+        return systemdError(ETIMEDOUT, "systemd transient scope activation timed out");
+    }
+
+    auto controlGroup = getUnitPropertyString(bus.get(), unitPath, "ControlGroup");
+    if (!controlGroup.ok() || controlGroup.value().empty() ||
+        controlGroup.value().front() != '/' ||
+        controlGroup.value().find("..") != std::string::npos) {
+        stopScope();
+        return systemdError(EIO, "systemd returned an invalid scope cgroup path");
+    }
+
+    // Confirm the exact PID is now in this scope's cgroup before reporting
+    // success. The caller must still keep the exec guard blocked.
+    std::ifstream procCgroup("/proc/" + std::to_string(processId) + "/cgroup");
+    std::string line;
+    bool membershipVerified = false;
+    while (std::getline(procCgroup, line)) {
+        if (line == "0::" + controlGroup.value()) {
+            membershipVerified = true;
+            break;
+        }
+    }
+    const std::string cgroupRoot = "/sys/fs/cgroup" + controlGroup.value();
+    std::ifstream cpuMax(cgroupRoot + "/cpu.max");
+    std::uint64_t actualQuota = 0, actualPeriod = 0;
+    const bool cpuVerified = static_cast<bool>(cpuMax >> actualQuota >> actualPeriod) &&
+        actualQuota == config.cpuQuotaPerSecondMicros && actualPeriod == 1000000ULL;
+    const bool memoryVerified = readExactValue(
+        cgroupRoot + "/memory.max", config.memoryMaxBytes);
+    const bool tasksVerified = readExactValue(
+        cgroupRoot + "/pids.max", config.tasksMax);
+    if (!membershipVerified || !cpuVerified || !memoryVerified || !tasksVerified) {
+        stopScope();
+        return systemdError(EIO,
+            "scope membership or effective cgroup controller values could not be verified");
+    }
+
+    return SystemdApplicationScopeResult{config, controlGroup.value()};
 }
 
 smithos::core::Result<void> UnavailableApplicationIsolationEnforcer::enforceForLaunch(
