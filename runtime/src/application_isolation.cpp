@@ -2,6 +2,8 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
+#include <limits>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -167,6 +169,39 @@ smithos::core::Result<std::string> getUnitPropertyString(
     return result;
 }
 
+bool verifyProcessIncarnation(std::uint32_t pid, std::uint32_t uid,
+                              std::uint64_t expectedStartTime) {
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string statLine;
+    if (!std::getline(stat, statLine)) return false;
+    const auto close = statLine.rfind(')');
+    if (close == std::string::npos || close + 2 >= statLine.size()) return false;
+    std::istringstream fields(statLine.substr(close + 2));
+    std::string token;
+    // The first token after the comm field is field 3 (state).
+    for (int field = 3; field <= 22; ++field) {
+        if (!(fields >> token)) return false;
+        if (field == 22) {
+            try {
+                if (std::stoull(token) != expectedStartTime) return false;
+            } catch (...) {
+                return false;
+            }
+        }
+    }
+
+    std::ifstream status("/proc/" + std::to_string(pid) + "/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.rfind("Uid:", 0) == 0) {
+            std::istringstream values(line.substr(4));
+            std::uint64_t realUid = std::numeric_limits<std::uint64_t>::max();
+            return static_cast<bool>(values >> realUid) && realUid == uid;
+        }
+    }
+    return false;
+}
+
 bool readExactValue(const std::string& path, std::uint64_t expected) {
     std::ifstream input(path);
     std::uint64_t actual = 0;
@@ -186,6 +221,10 @@ SystemdTransientScopeManager::createForBlockedProcess(
         profile, targetUid, sessionId, processId, processStartTimeTicks);
     if (!configResult.ok()) return configResult.error();
     const auto config = configResult.value();
+    if (!verifyProcessIncarnation(processId, targetUid, processStartTimeTicks)) {
+        return isolationError(smithos::core::ErrorCategory::Security, ESRCH,
+            "target PID, UID, or process start time does not match the requested incarnation");
+    }
 
     sd_bus* rawBus = nullptr;
     int r = sd_bus_open_system(&rawBus);
@@ -322,7 +361,10 @@ SystemdTransientScopeManager::createForBlockedProcess(
         cgroupRoot + "/memory.max", config.memoryMaxBytes);
     const bool tasksVerified = readExactValue(
         cgroupRoot + "/pids.max", config.tasksMax);
-    if (!membershipVerified || !cpuVerified || !memoryVerified || !tasksVerified) {
+    const bool identityVerified = verifyProcessIncarnation(
+        processId, targetUid, processStartTimeTicks);
+    if (!membershipVerified || !cpuVerified || !memoryVerified || !tasksVerified ||
+        !identityVerified) {
         stopScope();
         return systemdError(EIO,
             "scope membership or effective cgroup controller values could not be verified");
