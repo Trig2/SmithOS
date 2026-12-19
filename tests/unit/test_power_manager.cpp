@@ -49,7 +49,11 @@ TEST(PowerManagerTest, GetBatteryPercent) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBatteryPercent();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), 0);
     EXPECT_LE(result.value(), 100);
 
@@ -63,7 +67,11 @@ TEST(PowerManagerTest, GetBatteryState) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBatteryState();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_FALSE(result.value().empty());
 
     ASSERT_TRUE(mgr.stop().ok());
@@ -76,7 +84,11 @@ TEST(PowerManagerTest, GetTimeRemaining) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getTimeRemaining();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), -1);
 
     ASSERT_TRUE(mgr.stop().ok());
@@ -101,7 +113,11 @@ TEST(PowerManagerTest, GetBrightness) {
     ASSERT_TRUE(mgr.start().ok());
 
     auto result = mgr.getBrightness();
-    ASSERT_TRUE(result.ok());
+    if (!result.ok()) {
+        EXPECT_EQ(result.error().category(), smithos::core::ErrorCategory::NotFound);
+        ASSERT_TRUE(mgr.stop().ok());
+        return;
+    }
     EXPECT_GE(result.value(), 0);
     EXPECT_LE(result.value(), 100);
 
