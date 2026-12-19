@@ -71,9 +71,18 @@ TEST(SessionBrokerServerTest, LaunchesWithBrokerRealAndEffectiveIdentity) {
         sigaddset(&brokerSignalMask, SIGINT);
         sigaddset(&brokerSignalMask, SIGTERM);
         signalMaskSetupResult = pthread_sigmask(SIG_BLOCK, &brokerSignalMask, nullptr);
+        struct sigaction ignoredAction{};
+        ignoredAction.sa_handler = SIG_IGN;
+        sigemptyset(&ignoredAction.sa_mask);
+        struct sigaction previousIntAction{};
+        struct sigaction previousTermAction{};
+        const int intActionResult = sigaction(SIGINT, &ignoredAction, &previousIntAction);
+        const int termActionResult = sigaction(SIGTERM, &ignoredAction, &previousTermAction);
         const mode_t previousUmask = umask(0077);
         serverResult = handleLaunchConnection(sockets[1], getuid());
         umask(previousUmask);
+        if (intActionResult == 0) sigaction(SIGINT, &previousIntAction, nullptr);
+        if (termActionResult == 0) sigaction(SIGTERM, &previousTermAction, nullptr);
         close(sockets[1]);
     });
 
