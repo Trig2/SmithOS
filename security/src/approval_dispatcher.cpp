@@ -13,6 +13,11 @@ smithos::core::SmithError dispatcherError(
 ApprovalDispatcher::ApprovalDispatcher(ApprovalManager& manager, ApprovalExecutionGate& gate)
     : manager_(manager), gate_(gate) {}
 
+void ApprovalDispatcher::setExecutionFailureObserver(ExecutionFailureObserver observer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    executionFailureObserver_ = std::move(observer);
+}
+
 void ApprovalDispatcher::purgeExpiredLocked(
     std::chrono::system_clock::time_point now) {
     for (auto it = requests_.begin(); it != requests_.end();) {
@@ -372,7 +377,24 @@ ApprovalDispatcher::executeStoredWithOptionalResult(
         std::lock_guard<std::mutex> lock(mutex_);
         requests_.erase(requestId);
     }
-    if (!gated.ok()) return gated.error();
+    if (!gated.ok()) {
+        if (executorInvoked) {
+            ExecutionFailureObserver observer;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                observer = executionFailureObserver_;
+            }
+            if (observer) {
+                auto reconciled = observer(requestId, gated.error().message());
+                if (!reconciled.ok()) {
+                    return dispatcherError(ErrorCategory::Service,
+                        "approved executor failed and execution failure reconciliation also failed: " +
+                        reconciled.error().message());
+                }
+            }
+        }
+        return gated.error();
+    }
     return receipt;
 }
 
