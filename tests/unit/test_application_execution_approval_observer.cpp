@@ -225,10 +225,16 @@ TEST(ApplicationExecutionApprovalObserverTest, EarlyExpiryIsReconciledWhenApprov
 TEST(ApplicationExecutionApprovalObserverTest, EarlyFailureTombstonesAreBoundedAndDeduplicated) {
     Fixture fixture;
     ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
-    for (int i = 0; i < 10005; ++i) {
+    for (int i = 0; i < 10000; ++i) {
         EXPECT_TRUE(coordinator.reconcileApprovalFailureByRequestId(
             "unmatched-approval-" + std::to_string(i)).ok());
     }
+    // Never evict an earlier lifecycle event silently: once bounded capacity
+    // is exhausted, surface a reconciliation failure instead.
+    auto overflow = coordinator.reconcileApprovalFailureByRequestId(
+        "unmatched-approval-overflow");
+    ASSERT_FALSE(overflow.ok());
+    EXPECT_EQ(overflow.error().category(), smithos::core::ErrorCategory::Service);
     EXPECT_TRUE(coordinator.reconcileApprovalFailureByRequestId(
-        "unmatched-approval-10004").ok());
+        "unmatched-approval-9999").ok());
 }
