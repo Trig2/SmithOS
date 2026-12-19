@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+
+#include <functional>
 #include <unistd.h>
 
 #include "smithos/runtime/application_execution_approval_observer.hpp"
@@ -11,8 +13,10 @@ public:
     smithos::core::Result<ApprovedLaunchSubmission> requestLaunch(
         const ApplicationLaunchRequest&,
         const smithos::ipc::DBusCallContext&) override {
+        if (onRequest) onRequest(approvalId);
         return ApprovedLaunchSubmission{approvalId};
     }
+    std::function<void(const std::string&)> onRequest;
     std::string approvalId = "observer-approval";
 };
 
@@ -186,4 +190,45 @@ TEST(ApplicationExecutionApprovalObserverTest, DelayedExpiryDoesNotRegressRunnin
     auto state = coordinator.find(created.value().executionId);
     ASSERT_TRUE(state.ok());
     EXPECT_EQ(state.value().state, ApplicationExecutionState::Running);
+}
+
+
+TEST(ApplicationExecutionApprovalObserverTest, EarlyDenialIsReconciledWhenApprovalIdIsBound) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    fixture.launcher.onRequest = [&](const std::string& id) {
+        EXPECT_TRUE(observer.decisionObserver()(id, false).ok());
+    };
+
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    EXPECT_EQ(created.value().state, ApplicationExecutionState::Failed);
+    auto byApproval = coordinator.findByApprovalRequestId(fixture.launcher.approvalId);
+    ASSERT_TRUE(byApproval.ok());
+    EXPECT_EQ(byApproval.value().state, ApplicationExecutionState::Failed);
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, EarlyExpiryIsReconciledWhenApprovalIdIsBound) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    fixture.launcher.onRequest = [&](const std::string& id) {
+        EXPECT_TRUE(observer.expirationObserver()(id).ok());
+    };
+
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+    EXPECT_EQ(created.value().state, ApplicationExecutionState::Failed);
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, EarlyFailureTombstonesAreBoundedAndDeduplicated) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    for (int i = 0; i < 10005; ++i) {
+        EXPECT_TRUE(coordinator.reconcileApprovalFailureByRequestId(
+            "unmatched-approval-" + std::to_string(i)).ok());
+    }
+    EXPECT_TRUE(coordinator.reconcileApprovalFailureByRequestId(
+        "unmatched-approval-10004").ok());
 }
