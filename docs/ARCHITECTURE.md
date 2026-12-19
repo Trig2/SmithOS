@@ -184,7 +184,7 @@ Phase 3 implementation now includes:
 - Bounded broker recovery, stale endpoint cleanup, child signal/descriptor hygiene, deterministic launch working directory, and exited-child reaping
 
 Phase 3 still has explicit completion gates:
-- Complete the Filesystem Manager directory watch/unwatch implementation (currently placeholders)
+- Run filesystem watcher integration tests against a live D-Bus connection and verify `DirectoryChanged` delivery and teardown under concurrent manager shutdown
 - Run live graphical-session deployment tests covering two simultaneous sessions for one UID, session switching, logout cleanup, and broker restart
 - Verify installation paths, ownership, and autostart behavior on a clean target system
 - Preserve fail-closed behavior for privileged operations whose complete approval/elevation workflow is not yet integrated
