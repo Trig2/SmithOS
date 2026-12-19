@@ -26,6 +26,7 @@ add_executable(smithos-session-broker
 )
 target_link_libraries(smithos-session-broker PRIVATE
     smithos_ipc
+    Threads::Threads
 )
 set_target_properties(smithos-session-broker PROPERTIES
     CXX_STANDARD 20
