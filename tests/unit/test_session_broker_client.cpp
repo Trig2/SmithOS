@@ -104,3 +104,29 @@ TEST(SessionBrokerClientTest, ReportsBrokerExecError) {
     close(sockets[1]);
     broker.join();
 }
+
+
+TEST(SessionBrokerClientTest, EnforcesResponseTimeout) {
+    int sockets[2]{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    auto result = requestLaunch(sockets[0],
+        LaunchRequest{74, "/usr/bin/true", {}}, 25);
+    EXPECT_FALSE(result.ok());
+    if (!result.ok()) {
+        EXPECT_TRUE(result.error().code() == EAGAIN ||
+                    result.error().code() == EWOULDBLOCK);
+    }
+    close(sockets[0]);
+    close(sockets[1]);
+}
+
+TEST(SessionBrokerClientTest, RejectsInvalidResponseTimeout) {
+    int sockets[2]{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets), 0);
+    auto result = requestLaunch(sockets[0],
+        LaunchRequest{75, "/usr/bin/true", {}}, 0);
+    EXPECT_FALSE(result.ok());
+    if (!result.ok()) EXPECT_EQ(result.error().code(), EINVAL);
+    close(sockets[0]);
+    close(sockets[1]);
+}
