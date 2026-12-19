@@ -1159,22 +1159,41 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
             "directory watch path is empty or too long"));
     }
 
-    struct stat requestedStatus{};
-    if (lstat(requestedPath.c_str(), &requestedStatus) != 0)
-        return Result<void>(SmithError::fromErrno(errno));
-    if (!S_ISDIR(requestedStatus.st_mode) || S_ISLNK(requestedStatus.st_mode)) {
-        return Result<void>(SmithError(ErrorCategory::Permission, ENOTDIR,
-            "directory watches require a real directory, not a symlink"));
-    }
+    // Pin the requested directory without following symlinks in any path
+    // component. inotify_add_watch is then applied through the pinned procfs
+    // descriptor, avoiding a path-replacement race between validation/watch.
+    std::string leaf;
+    const int parentFd = openParentDirectoryNoSymlinks(requestedPath, leaf);
+    if (parentFd < 0) return Result<void>(SmithError::fromErrno(errno));
+    const int directoryFd = openat(parentFd, leaf.c_str(),
+        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const int openError = errno;
+    close(parentFd);
+    if (directoryFd < 0) return Result<void>(SmithError::fromErrno(openError));
 
-    std::error_code pathError;
-    const auto canonical = fs::canonical(requestedPath, pathError);
-    if (pathError || !canonical.is_absolute()) {
-        return Result<void>(SmithError(ErrorCategory::Io,
-            pathError ? pathError.value() : EINVAL,
-            "could not canonicalize directory watch path"));
+    struct stat directoryStatus{};
+    if (fstat(directoryFd, &directoryStatus) != 0 || !S_ISDIR(directoryStatus.st_mode)) {
+        const int error = errno ? errno : ENOTDIR;
+        close(directoryFd);
+        return Result<void>(SmithError::fromErrno(error));
     }
-    const std::string path = canonical.string();
+    char descriptorPath[64]{};
+    std::snprintf(descriptorPath, sizeof(descriptorPath), "/proc/self/fd/%d", directoryFd);
+    std::array<char, 4097> resolvedPath{};
+    const ssize_t resolvedLength = readlink(descriptorPath, resolvedPath.data(),
+                                             resolvedPath.size() - 1);
+    if (resolvedLength <= 0 || static_cast<std::size_t>(resolvedLength) >= resolvedPath.size() - 1) {
+        const int error = resolvedLength < 0 ? errno : ENAMETOOLONG;
+        close(directoryFd);
+        return Result<void>(SmithError::fromErrno(error));
+    }
+    resolvedPath[static_cast<std::size_t>(resolvedLength)] = '\\0';
+    const std::string path(resolvedPath.data(), static_cast<std::size_t>(resolvedLength));
+    if (path.size() >= 10 && path.compare(path.size() - 10, 10, " (deleted)") == 0) {
+        close(directoryFd);
+        return Result<void>(SmithError(ErrorCategory::Io, ENOENT,
+            "cannot watch a deleted directory"));
+    }
 
     std::lock_guard<std::mutex> lock(watchMutex_);
     if (watchDescriptors_.find(path) != watchDescriptors_.end())
@@ -1192,8 +1211,10 @@ Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath)
     constexpr uint32_t watchMask = IN_CREATE | IN_DELETE | IN_MOVED_FROM |
         IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF |
         IN_MOVE_SELF | IN_UNMOUNT;
-    const int descriptor = inotify_add_watch(watchFd_, path.c_str(), watchMask);
-    if (descriptor < 0) return Result<void>(SmithError::fromErrno(errno));
+    const int descriptor = inotify_add_watch(watchFd_, descriptorPath, watchMask);
+    const int watchError = errno;
+    close(directoryFd);
+    if (descriptor < 0) return Result<void>(SmithError::fromErrno(watchError));
     watchDescriptors_.emplace(path, descriptor);
 
     if (!watchRunning_.exchange(true, std::memory_order_acq_rel)) {
