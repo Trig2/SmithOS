@@ -545,37 +545,38 @@ Result<void> ApplicationManager::registerSecurityOperations() {
             "application manager has no shared security runtime"));
     }
 
-    auto registered = securityRuntime()->registerContextApprovedOperation(
+    auto registered = securityRuntime()->registerContextResultApprovedOperation(
         "application.launch",
         [this](const smithos::ipc::DBusCallContext& requester,
                const std::vector<smithos::ipc::DBusValue>& args,
-               const std::string& approvalRequestId) -> Result<void> {
-            // Revalidate the original requester immediately before routing. A
-            // PID may have exited and been reused while approval was pending.
+               const std::string& approvalRequestId)
+            -> Result<std::vector<smithos::ipc::DBusValue>> {
             if (!requester.hasUnixUser || !requester.hasUnixProcess ||
                 requester.processId == 0 || requester.userId == 0 ||
                 requester.processStartTimeTicks == 0) {
-                return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                    "application.launch requires the original verified requester context"));
+                return SmithError(ErrorCategory::Permission, 0,
+                    "application.launch requires the original verified requester context");
             }
             auto currentStart = smithos::ipc::getProcessStartTimeTicks(
                 static_cast<pid_t>(requester.processId),
                 static_cast<uid_t>(requester.userId));
             if (!currentStart.ok() ||
                 currentStart.value() != requester.processStartTimeTicks) {
-                return Result<void>(SmithError(ErrorCategory::Permission, 0,
-                    "original requester process exited or PID was reused before launch"));
+                return SmithError(ErrorCategory::Permission, 0,
+                    "original requester process exited or PID was reused before launch");
             }
             auto session = smithos::ipc::resolveGraphicalSession(
                 static_cast<pid_t>(requester.processId),
                 static_cast<uid_t>(requester.userId));
-            if (!session.ok()) return Result<void>(session.error());
+            if (!session.ok()) return session.error();
             if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) {
-                return Result<void>(SmithError(ErrorCategory::InvalidArgument, 0,
-                    "application.launch expects one application ID"));
+                return SmithError(ErrorCategory::InvalidArgument, 0,
+                    "application.launch expects one application ID");
             }
+
             const std::string applicationId = std::get<std::string>(args[0]);
-            auto launched = executeApprovedMutation("application.launch", [&]() -> Result<void> {
+            return executeApprovedMutation("application.launch", [&]()
+                -> Result<std::vector<smithos::ipc::DBusValue>> {
                 uint32_t brokerRequestId = 0;
                 auto process = impl_->launchApplicationInSession(
                     applicationId, session.value(), requester, &brokerRequestId);
@@ -591,30 +592,29 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                 if (!process.ok()) {
                     auto audit = securityRuntime()->auditLogger().logToolExecution(
                         auditUser, "applications", "application.launch",
-                        launchAuditContext,
-                        false, process.error().message());
+                        launchAuditContext, false, process.error().message());
                     if (!audit.ok()) {
-                        return Result<void>(SmithError(ErrorCategory::Database, audit.error().code(),
-                            "launch failed and its outcome could not be audited: " + audit.error().message()));
+                        return SmithError(ErrorCategory::Database, audit.error().code(),
+                            "launch failed and its outcome could not be audited: " +
+                            audit.error().message());
                     }
-                    return Result<void>(process.error());
+                    return process.error();
                 }
 
                 auto audit = securityRuntime()->auditLogger().logToolExecution(
                     auditUser, "applications", "application.launch",
-                    launchAuditContext + "; pid=" + std::to_string(process.value()),
-                    true);
+                    launchAuditContext + "; pid=" + std::to_string(process.value()), true);
                 if (!audit.ok()) {
-                    // The process already exists. Report the audit failure
-                    // explicitly rather than pretending the launch was rolled back.
-                    return Result<void>(SmithError(ErrorCategory::Database, audit.error().code(),
+                    return SmithError(ErrorCategory::Database, audit.error().code(),
                         "application launched as PID " + std::to_string(process.value()) +
-                        " but launch-result auditing failed: " + audit.error().message()));
+                        " but launch-result auditing failed: " + audit.error().message());
                 }
-                return Result<void>(SmithError::Ok());
+
+                // Keep the receipt typed and internal. The legacy approval
+                // D-Bus endpoint discards it; the trusted coordinator consumes it.
+                return std::vector<smithos::ipc::DBusValue>{
+                    brokerRequestId, static_cast<int32_t>(process.value())};
             });
-            if (!launched.ok()) return Result<void>(launched.error());
-            return Result<void>(SmithError::Ok());
         });
     if (!registered.ok()) return registered;
 
