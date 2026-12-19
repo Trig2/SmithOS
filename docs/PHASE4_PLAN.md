@@ -50,6 +50,15 @@ Phase 3 remains implementation-incomplete at its integration gates. Its outstand
 - Fail closed when a requested isolation profile cannot be applied.
 - Do not describe ordinary process spawning or a systemd scope as a complete security sandbox.
 
+#### Required cgroup-v2 launch architecture
+
+- The session broker is deliberately unprivileged and must not receive general cgroup-management authority. The privileged backend service also retains `ProtectControlGroups=true`; do not weaken this hardening to make direct cgroup writes convenient.
+- Use a systemd transient scope created through the system systemd manager for each approved application. The scope must be bound to the verified session UID and carry explicit `MemoryMax`, `CPUQuotaPerSecUSec`/period, and `TasksMax` properties derived from a validated server-selected profile. Do not accept arbitrary unit properties from D-Bus callers.
+- A normal spawn-then-attach sequence is unsafe: application code could run before systemd moves the PID into the scope. The broker therefore needs a two-stage launch handshake. It spawns the fixed exec guard with a close-on-exec release pipe; the guard applies `no_new_privs` and rlimits, then blocks before `execve`. The broker returns the blocked PID and a launch nonce to the privileged backend. The backend verifies the PID incarnation and session binding, asks systemd to create the transient scope containing that PID, waits for successful scope activation, then sends an authenticated release operation to the broker. Only then may the guard execute the application. Any timeout, identity mismatch, scope failure, or release failure must kill/reap the blocked helper and fail the launch.
+- The broker must retain exclusive ownership of the release pipe; never expose its descriptor to the backend or application. The backend-to-broker release operation must be bound to the original broker peer, request nonce, PID incarnation, and exact session. A stale or duplicate release must be rejected.
+- The backend must verify the resulting unit's cgroup membership and effective controller values before releasing execution. If systemd/cgroup v2 is unavailable, the requested controller is unsupported, or properties cannot be verified, fail closed.
+- Scope cleanup and process exit reconciliation must be explicit. A transient scope provides resource governance, not a complete security sandbox; namespaces, seccomp, filesystem restrictions, and private `/tmp` remain separate controls.
+
 ### 4.6 Security, observability, and integration
 - Bind launch authorization to the exact validated application identity and launch parameters.
 - Audit registration changes, launch decisions, lifecycle transitions, and failures without logging secrets.
