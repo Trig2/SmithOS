@@ -159,6 +159,44 @@ Result<void> ManagerService::initialize() {
     return Result<void>(SmithError::Ok());
 }
 
+Result<ManagerService::PolicyEvaluation> ManagerService::evaluatePolicy(
+    const smithos::ipc::DBusCallContext& context,
+    const std::string& member,
+    const std::string& requestId) {
+    if (requestId.empty() || context.sender.empty() || !context.hasUnixUser ||
+        !context.hasUnixProcess || context.userId == 0 || context.processId <= 1 ||
+        context.processStartTimeTicks == 0) {
+        return Result<PolicyEvaluation>(SmithError(ErrorCategory::Permission, 0,
+            "policy evaluation requires a daemon-verified caller incarnation"));
+    }
+
+    auto currentStartTime = smithos::ipc::getProcessStartTimeTicks(
+        static_cast<pid_t>(context.processId), static_cast<uid_t>(context.userId));
+    if (!currentStartTime.ok() ||
+        currentStartTime.value() != context.processStartTimeTicks) {
+        return Result<PolicyEvaluation>(SmithError(ErrorCategory::Permission, 0,
+            "policy evaluation caller process incarnation is no longer current"));
+    }
+
+    const std::string policyName = permissionToolFor(id(), member);
+    if (policyName.empty()) {
+        return Result<PolicyEvaluation>(SmithError(ErrorCategory::Permission, 0,
+            "no authorization policy is defined for " + id() + "." + member));
+    }
+
+    AuthorizationRequest request;
+    request.requestId = requestId;
+    request.toolName = policyName;
+    request.userId = std::to_string(context.userId);
+    request.operation = member;
+    request.classification = permissionManager_.classifyOperation(policyName, member);
+    request.timestamp = std::chrono::system_clock::now();
+
+    auto authorization = permissionManager_.authorize(request);
+    if (!authorization.ok()) return authorization.error();
+    return PolicyEvaluation{policyName, authorization.value()};
+}
+
 Result<void> ManagerService::start() {
     dbus_.setAuthorizationHandler([this](const smithos::ipc::DBusCallContext& context,
                                          const std::string&, const std::string& member,
@@ -206,27 +244,19 @@ Result<void> ManagerService::start() {
             return Result<void>(SmithError(ErrorCategory::Permission, 0, reason));
         }
 
-        AuthorizationRequest request;
-        request.requestId = requestId;
-        request.toolName = policyName;
-        request.userId = userId;
-        request.operation = member;
-        request.classification = permissionManager_.classifyOperation(policyName, member);
-        request.timestamp = std::chrono::system_clock::now();
-
-        auto decision = permissionManager_.authorize(request);
-        if (!decision.ok()) {
+        auto evaluation = evaluatePolicy(context, member, requestId);
+        if (!evaluation.ok()) {
             const std::string reason = "denied: authorization evaluation failed: " +
-                decision.error().message();
+                evaluation.error().message();
             auto audited = auditDecision(requestId, reason, false);
             if (!audited.ok()) return audited;
-            return Result<void>(decision.error());
+            return Result<void>(evaluation.error());
         }
+        const auto& decision = evaluation.value().authorization;
+        const bool granted = decision.decision == PermissionDecision::Allow;
 
-        const bool granted = decision.value().decision == PermissionDecision::Allow;
-
-        if (decision.value().decision == PermissionDecision::RequireConfirmation ||
-            decision.value().decision == PermissionDecision::RequireElevation) {
+        if (decision.decision == PermissionDecision::RequireConfirmation ||
+            decision.decision == PermissionDecision::RequireElevation) {
             if (!securityRuntime_ || context.sender.empty() ||
                 !context.hasUnixProcess || context.processId == 0) {
                 const std::string reason =
@@ -267,7 +297,7 @@ Result<void> ManagerService::start() {
         }
 
         const std::string reason = (granted ? "granted: " : "denied: ") +
-            decision.value().reason;
+            decision.reason;
         auto audited = auditDecision(requestId, reason, granted);
         if (!audited.ok()) return audited;
 
