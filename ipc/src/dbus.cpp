@@ -77,12 +77,38 @@ Result<std::string> DBusCallContext::verifiedPrincipal() const {
         "|unix-user:" + std::to_string(userId);
 }
 
-Result<uint64_t> getProcessStartTimeTicks(pid_t processId) {
+Result<uint64_t> getProcessStartTimeTicks(pid_t processId, uid_t expectedUid) {
     if (processId <= 0) {
         return SmithError(ErrorCategory::InvalidArgument, 0,
             "process start-time lookup requires a positive PID");
     }
-    std::ifstream input("/proc/" + std::to_string(processId) + "/stat");
+    if (expectedUid == static_cast<uid_t>(-1)) {
+        return SmithError(ErrorCategory::InvalidArgument, 0,
+            "process identity lookup requires an expected UID");
+    }
+    const std::string procRoot = "/proc/" + std::to_string(processId);
+    std::ifstream status(procRoot + "/status");
+    if (!status) {
+        return SmithError(ErrorCategory::Permission, errno,
+            "cannot inspect the original requester credentials");
+    }
+    std::string statusLine;
+    bool uidMatched = false;
+    while (std::getline(status, statusLine)) {
+        if (statusLine.rfind("Uid:", 0) != 0) continue;
+        std::istringstream uidFields(statusLine.substr(4));
+        uid_t realUid = static_cast<uid_t>(-1);
+        uid_t effectiveUid = static_cast<uid_t>(-1);
+        if (uidFields >> realUid >> effectiveUid)
+            uidMatched = realUid == expectedUid && effectiveUid == expectedUid;
+        break;
+    }
+    if (!uidMatched) {
+        return SmithError(ErrorCategory::Permission, 0,
+            "requester PID no longer belongs to the authenticated D-Bus UID");
+    }
+
+    std::ifstream input(procRoot + "/stat");
     if (!input) {
         return SmithError(ErrorCategory::Permission, errno,
             "cannot inspect the original requester process");
