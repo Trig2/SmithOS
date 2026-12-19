@@ -122,3 +122,35 @@ TEST(ApplicationExecutionApprovalObserverTest, CallbacksDoNotRetainDestroyedObse
     EXPECT_EQ(expiryResult.error().category(),
               smithos::core::ErrorCategory::Service);
 }
+
+TEST(ApplicationExecutionApprovalObserverTest, DuplicateDenialIsIdempotent) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    auto first = observer.decisionObserver()("observer-approval", false);
+    ASSERT_TRUE(first.ok());
+    auto duplicate = observer.decisionObserver()("observer-approval", false);
+    EXPECT_TRUE(duplicate.ok());
+}
+
+TEST(ApplicationExecutionApprovalObserverTest, DelayedDenialDoesNotRegressRunningExecution) {
+    Fixture fixture;
+    ApplicationExecutionCoordinator coordinator(fixture.registry, fixture.launcher);
+    ApplicationExecutionApprovalObserver observer(coordinator);
+    auto created = coordinator.requestLaunch(fixture.request, verifiedCaller());
+    ASSERT_TRUE(created.ok());
+
+    const ProcessIncarnation process{
+        getpid(), smithos::ipc::getProcessStartTimeTicks(getpid(), getuid()).value()};
+    ASSERT_TRUE(coordinator.markStarting(created.value().executionId, 77).ok());
+    ASSERT_TRUE(coordinator.markRunning(created.value().executionId, process).ok());
+
+    auto delayed = observer.decisionObserver()("observer-approval", false);
+    ASSERT_TRUE(delayed.ok());
+    auto state = coordinator.find(created.value().executionId);
+    ASSERT_TRUE(state.ok());
+    EXPECT_EQ(state.value().state, ApplicationExecutionState::Running);
+}
