@@ -33,7 +33,8 @@ smithos::core::Result<void> ApprovalDispatcher::registerOperation(
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (executors_.find(operation) != executors_.end() ||
-        contextExecutors_.find(operation) != contextExecutors_.end()) {
+        contextExecutors_.find(operation) != contextExecutors_.end() ||
+        contextResultExecutors_.find(operation) != contextResultExecutors_.end()) {
         return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
             "trusted operation is already registered: " + operation));
     }
@@ -51,11 +52,31 @@ smithos::core::Result<void> ApprovalDispatcher::registerContextOperation(
     }
     std::lock_guard<std::mutex> lock(mutex_);
     if (executors_.find(operation) != executors_.end() ||
-        contextExecutors_.find(operation) != contextExecutors_.end()) {
+        contextExecutors_.find(operation) != contextExecutors_.end() ||
+        contextResultExecutors_.find(operation) != contextResultExecutors_.end()) {
         return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
             "trusted operation is already registered: " + operation));
     }
     contextExecutors_.emplace(operation, std::move(executor));
+    return {};
+}
+
+smithos::core::Result<void> ApprovalDispatcher::registerContextResultOperation(
+    const std::string& operation, ContextResultExecutor executor) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+    if (operation.empty() || !executor) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "trusted result operation registration requires a name and executor"));
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executors_.find(operation) != executors_.end() ||
+        contextExecutors_.find(operation) != contextExecutors_.end() ||
+        contextResultExecutors_.find(operation) != contextResultExecutors_.end()) {
+        return Result<void>(dispatcherError(ErrorCategory::InvalidArgument,
+            "trusted operation is already registered: " + operation));
+    }
+    contextResultExecutors_.emplace(operation, std::move(executor));
     return {};
 }
 
@@ -119,7 +140,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::requestInternal(
     manager_.purgeExpired();
 
     if (executors_.find(operation) == executors_.end() &&
-        contextExecutors_.find(operation) == contextExecutors_.end()) {
+        contextExecutors_.find(operation) == contextExecutors_.end() &&
+        contextResultExecutors_.find(operation) == contextResultExecutors_.end()) {
         return Result<std::string>(dispatcherError(ErrorCategory::NotFound,
             "no trusted executor is registered for operation: " + operation));
     }
@@ -234,6 +256,73 @@ smithos::core::Result<void> ApprovalDispatcher::executeStored(
     }
 
     return execute(requestId, trustedRequesterPrincipal, operation, arguments, auditUserId);
+}
+
+smithos::core::Result<std::vector<smithos::ipc::DBusValue>>
+ApprovalDispatcher::executeStoredWithResult(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& auditUserId) {
+    using smithos::core::ErrorCategory;
+    using smithos::core::Result;
+    if (requestId.empty() || trustedRequesterPrincipal.empty() || auditUserId.empty()) {
+        return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+            ErrorCategory::InvalidArgument,
+            "result dispatch requires request ID, trusted requester, and audit identity"));
+    }
+
+    ContextResultExecutor executor;
+    std::optional<smithos::ipc::DBusCallContext> requesterContext;
+    ApprovalRequest originalRequest;
+    std::vector<smithos::ipc::DBusValue> arguments;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        purgeExpiredLocked(std::chrono::system_clock::now());
+        const auto pending = requests_.find(requestId);
+        if (pending == requests_.end()) {
+            return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+                ErrorCategory::NotFound, "approval request is unknown to this dispatcher"));
+        }
+        if (pending->second.request.requesterPrincipal != trustedRequesterPrincipal) {
+            return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+                ErrorCategory::Permission, "approval request belongs to a different requester"));
+        }
+        const auto registered = contextResultExecutors_.find(pending->second.request.operation);
+        if (registered == contextResultExecutors_.end()) {
+            return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+                ErrorCategory::InvalidArgument,
+                "approved operation does not provide a typed execution result"));
+        }
+        if (!pending->second.requesterContext) {
+            return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+                ErrorCategory::Permission,
+                "result-producing operation has no verified original requester context"));
+        }
+        executor = registered->second;
+        requesterContext = pending->second.requesterContext;
+        originalRequest = pending->second.request;
+        arguments = pending->second.arguments;
+    }
+
+    bool executorInvoked = false;
+    std::optional<std::vector<smithos::ipc::DBusValue>> executionResult;
+    auto gated = gate_.execute(requestId, originalRequest, auditUserId, [&]() -> Result<void> {
+        executorInvoked = true;
+        auto value = executor(*requesterContext, arguments, requestId);
+        if (!value.ok()) return Result<void>(value.error());
+        executionResult = std::move(value.value());
+        return {};
+    });
+    if (executorInvoked) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        requests_.erase(requestId);
+    }
+    if (!gated.ok()) return gated.error();
+    if (!executionResult) {
+        return Result<std::vector<smithos::ipc::DBusValue>>(dispatcherError(
+            ErrorCategory::Service, "approved executor completed without publishing its result"));
+    }
+    return std::move(*executionResult);
 }
 
 } // namespace smithos::security
