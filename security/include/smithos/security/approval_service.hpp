@@ -20,10 +20,15 @@ class ApprovalService final : public smithos::core::Service {
 public:
     using ApprovedExecutionHandler = std::function<smithos::core::Result<void>(
         const smithos::ipc::DBusCallContext&, const std::string&)>;
+    // Observes a successfully committed decision. A denial observer can close
+    // correlated pending runtime records; approval alone is not execution.
+    using DecisionObserver = std::function<smithos::core::Result<void>(
+        const std::string&, bool)>;
 
     ApprovalService(ApprovalManager& manager, AuditLogger& auditLogger,
                     PolkitAuthority& authority,
-                    ApprovedExecutionHandler executeApproved);
+                    ApprovedExecutionHandler executeApproved,
+                    DecisionObserver decisionObserver = {});
     ~ApprovalService() override;
 
     ApprovalService(const ApprovalService&) = delete;
@@ -54,6 +59,7 @@ private:
     PolkitApprovalAuthenticator authenticator_;
     ApprovalBroker broker_;
     ApprovedExecutionHandler executeApproved_;
+    DecisionObserver decisionObserver_;
     smithos::ipc::DbusConnection dbus_;
     std::atomic<bool> running_{false};
     std::thread eventThread_;
