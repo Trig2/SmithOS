@@ -75,6 +75,11 @@ public:
         const std::string& auditUserId,
         const std::function<smithos::core::Result<void>()>& executor);
 
+    // Configure runtime reconciliation before initialize/start. The callback
+    // is invoked for each approval request that expires.
+    smithos::core::Result<void> setApprovalExpirationObserver(
+        ApprovalService::ExpirationObserver observer);
+
     ApprovalManager& approvalManager() { return approvalManager_; }
     AuditLogger& auditLogger() { return auditLogger_; }
 
@@ -89,6 +94,7 @@ private:
     ApprovalService approvalService_;
     ApprovalExecutionGate executionGate_;
     ApprovalDispatcher approvalDispatcher_;
+    ApprovalService::ExpirationObserver expirationObserver_;
     bool auditInitialized_ = false;
 };
 
