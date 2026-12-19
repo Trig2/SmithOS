@@ -108,12 +108,17 @@ ApplicationExecutionCoordinator::markStarting(std::uint64_t id, std::uint32_t br
     if (brokerId == 0) return coordinatorError(
         smithos::core::ErrorCategory::InvalidArgument,
         "broker request ID must be nonzero");
-    auto changed = transition(id, ApplicationExecutionState::Starting);
-    if (!changed.ok()) return changed.error();
     std::lock_guard<std::mutex> lock(mutex_);
-    auto& handle = executions_.at(id);
-    handle.brokerRequestId = brokerId;
-    return handle;
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        smithos::core::ErrorCategory::NotFound, "application execution was not found");
+    if (!canTransition(found->second.state, ApplicationExecutionState::Starting)) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "invalid application execution state transition");
+    }
+    found->second.state = ApplicationExecutionState::Starting;
+    found->second.brokerRequestId = brokerId;
+    return found->second;
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
@@ -121,12 +126,17 @@ ApplicationExecutionCoordinator::markRunning(std::uint64_t id, ProcessIncarnatio
     if (!process.valid()) return coordinatorError(
         smithos::core::ErrorCategory::InvalidArgument,
         "running execution requires a valid PID and kernel start-time incarnation");
-    auto changed = transition(id, ApplicationExecutionState::Running);
-    if (!changed.ok()) return changed.error();
     std::lock_guard<std::mutex> lock(mutex_);
-    auto& handle = executions_.at(id);
-    handle.process = process;
-    return handle;
+    auto found = executions_.find(id);
+    if (found == executions_.end()) return coordinatorError(
+        smithos::core::ErrorCategory::NotFound, "application execution was not found");
+    if (!canTransition(found->second.state, ApplicationExecutionState::Running)) {
+        return coordinatorError(smithos::core::ErrorCategory::InvalidArgument,
+            "invalid application execution state transition");
+    }
+    found->second.state = ApplicationExecutionState::Running;
+    found->second.process = process;
+    return found->second;
 }
 
 smithos::core::Result<ApplicationExecutionHandle>
