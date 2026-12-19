@@ -493,7 +493,8 @@ TEST(FilesystemManagerTest, RejectsSymlinkDirectoryWatches) {
     const fs::path link = root / "link";
     fs::remove_all(root);
     ASSERT_TRUE(fs::create_directories(target));
-    ASSERT_TRUE(fs::create_directory_symlink(target, link));
+    fs::create_directory_symlink(target, link);
+    ASSERT_TRUE(fs::is_symlink(link));
 
     FilesystemManager manager;
     auto result = manager.watchDirectory(link.string());
