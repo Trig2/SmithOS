@@ -70,7 +70,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     // Capture the kernel process incarnation before creating the approval.
     // If it cannot be inspected, do not leave an orphaned approval record.
     auto processStart = smithos::ipc::getProcessStartTimeTicks(
-        static_cast<pid_t>(verifiedRequester.processId));
+        static_cast<pid_t>(verifiedRequester.processId),
+        static_cast<uid_t>(verifiedRequester.userId));
     if (!processStart.ok()) return processStart.error();
 
     auto requestId = request(principal.value(), operation, arguments, lifetime);
