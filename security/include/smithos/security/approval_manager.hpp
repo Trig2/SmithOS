@@ -53,7 +53,7 @@ public:
     smithos::core::Result<std::vector<ApprovalSummary>> listPending(
         std::size_t limit = 100);
 
-    void purgeExpired();
+    // Removes expired entries and returns their IDs for runtime reconciliation.\n    std::vector<std::string> purgeExpired();
 
 private:
     friend class ApprovalBroker;
