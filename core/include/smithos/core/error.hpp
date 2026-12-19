@@ -66,7 +66,7 @@ template <>
 class Result<void> {
 public:
     Result() : ok_(true) {}
-    explicit Result(SmithError error) : error_(std::move(error)), ok_(error_.value().ok()) {}
+    Result(SmithError error) : error_(std::move(error)), ok_(error_.value().ok()) {}
 
     Result(const Result&) = default;
     Result(Result&&) = default;
