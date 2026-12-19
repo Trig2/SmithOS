@@ -193,3 +193,20 @@ TEST(ApplicationIsolationTest, ScopeConfigurationRejectsUnsupportedIsolationLeve
     ASSERT_FALSE(restricted.ok());
     EXPECT_EQ(restricted.error().code(), ENOTSUP);
 }
+
+TEST(ApplicationIsolationTest, SystemdScopeManagerRejectsMissingProcessBeforeSystemdDispatch) {
+    SystemdTransientScopeManager manager;
+    ApplicationIsolationProfile profile;
+    profile.profileId = "desktop.default";
+    profile.level = ApplicationIsolationLevel::ResourceConstrained;
+    profile.limits.memoryMaxBytes = 512ULL * 1024 * 1024;
+    profile.limits.cpuQuotaMicros = 50000;
+    profile.limits.cpuPeriodMicros = 100000;
+    profile.limits.tasksMax = 128;
+    profile.limits.fileSizeMaxBytes = 1024ULL * 1024 * 1024;
+
+    auto result = manager.createForBlockedProcess(
+        profile, 1000, "c2", 2147483000U, 123456789U);
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code(), ESRCH);
+}
