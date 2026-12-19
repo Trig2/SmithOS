@@ -40,7 +40,8 @@ struct Fixture {
               ApplicationId::parse("org.example.Editor").value(),
               LaunchCorrelationId::parse("observer-test").value()} {
         auto app = ApplicationId::parse("org.example.Editor");
-        ASSERT_TRUE(app.ok());
+        EXPECT_TRUE(app.ok());
+        if (!app.ok()) return;
         ApplicationMetadata metadata{app.value(), "Editor",
             "/usr/share/applications/editor.desktop", true, 0};
         EXPECT_TRUE(registry.replaceSnapshot({metadata}).ok());
