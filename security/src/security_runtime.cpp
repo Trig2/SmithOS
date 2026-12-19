@@ -170,6 +170,15 @@ Result<void> SecurityRuntime::registerContextApprovedOperation(
     return approvalDispatcher_.registerContextOperation(operation, std::move(executor));
 }
 
+Result<void> SecurityRuntime::registerContextResultApprovedOperation(
+    const std::string& operation, ApprovalDispatcher::ContextResultExecutor executor) {
+    if (state() == smithos::core::ServiceState::Running) {
+        return Result<void>(runtimeError(ErrorCategory::Permission,
+            "approved operation registration is closed after security runtime startup"));
+    }
+    return approvalDispatcher_.registerContextResultOperation(operation, std::move(executor));
+}
+
 Result<void> SecurityRuntime::executeRegisteredApproval(
     const std::string& requestId,
     const std::string& trustedRequesterPrincipal,
@@ -182,6 +191,18 @@ Result<void> SecurityRuntime::executeRegisteredApproval(
     }
     return approvalDispatcher_.execute(requestId, trustedRequesterPrincipal,
         operation, exactArguments, auditUserId);
+}
+
+Result<std::vector<smithos::ipc::DBusValue>> SecurityRuntime::executeStoredApprovalWithResult(
+    const std::string& requestId,
+    const std::string& trustedRequesterPrincipal,
+    const std::string& auditUserId) {
+    if (!auditInitialized_ || state() != smithos::core::ServiceState::Running) {
+        return Result<std::vector<smithos::ipc::DBusValue>>(runtimeError(
+            ErrorCategory::Service, "security runtime is not running"));
+    }
+    return approvalDispatcher_.executeStoredWithResult(
+        requestId, trustedRequesterPrincipal, auditUserId);
 }
 
 Result<void> SecurityRuntime::executeApproved(
