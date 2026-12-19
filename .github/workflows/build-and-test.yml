@@ -36,6 +36,16 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
+      - name: Verify staged installation
+        run: |
+          rm -rf stage
+          DESTDIR="$PWD/stage" cmake --install build --prefix /usr
+          test -x stage/usr/lib/smithos/smithos-session-broker
+          test -x stage/usr/lib/smithos/smithos-session-broker-supervisor
+          test -f stage/etc/xdg/autostart/smithos-session-broker.desktop
+          test -f stage/usr/share/dbus-1/system.d/org.smithos.conf
+          test -f stage/usr/share/polkit-1/actions/org.smithos.policy
+
       # Includes filesystem watcher, broker lifecycle, and environment-aware logind integration tests.
       - name: Run tests
         run: ctest --test-dir build --output-on-failure
