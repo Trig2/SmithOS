@@ -562,7 +562,8 @@ Result<void> ApplicationManager::registerSecurityOperations() {
     auto registered = securityRuntime()->registerContextApprovedOperation(
         "application.launch",
         [this](const smithos::ipc::DBusCallContext& requester,
-               const std::vector<smithos::ipc::DBusValue>& args) -> Result<void> {
+               const std::vector<smithos::ipc::DBusValue>& args,
+               const std::string& approvalRequestId) -> Result<void> {
             // Revalidate the original requester immediately before routing. A
             // PID may have exited and been reused while approval was pending.
             if (!requester.hasUnixUser || !requester.hasUnixProcess ||
@@ -594,7 +595,8 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                     applicationId, session.value(), requester, &brokerRequestId);
                 const std::string auditUser = std::to_string(requester.userId);
                 const std::string launchAuditContext =
-                    "application=" + applicationId +
+                    "approval_request_id=" + approvalRequestId +
+                    "; application=" + applicationId +
                     "; session=" + session.value().sessionId +
                     "; requester_pid=" + std::to_string(requester.processId) +
                     "; broker_request_id=" + std::to_string(brokerRequestId) +
