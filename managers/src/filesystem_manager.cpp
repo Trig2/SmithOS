@@ -7,6 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <sys/inotify.h>
+#include <poll.h>
+#include <array>
+#include <thread>
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -1099,6 +1102,160 @@ Result<void> FilesystemManager::unwatchDirectory(const std::string&) {
     return Result<void>(SmithError(ErrorCategory::Io, 0, "not implemented"));
 }
 
-FilesystemManager::~FilesystemManager() = default;
+FilesystemManager::~FilesystemManager() {
+    watchRunning_.store(false, std::memory_order_release);
+    if (watchThread_.joinable()) watchThread_.join();
+    std::lock_guard<std::mutex> lock(watchMutex_);
+    if (watchFd_ >= 0) {
+        for (const auto& [path, descriptor] : watchDescriptors_) {
+            (void)path;
+            inotify_rm_watch(watchFd_, descriptor);
+        }
+        close(watchFd_);
+        watchFd_ = -1;
+    }
+    watchDescriptors_.clear();
+}
+
+Result<void> FilesystemManager::watchDirectory(const std::string& requestedPath) {
+    if (requestedPath.empty() || requestedPath.size() > 4096) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+            "directory watch path is empty or too long"));
+    }
+
+    struct stat requestedStatus{};
+    if (lstat(requestedPath.c_str(), &requestedStatus) != 0)
+        return Result<void>(SmithError::fromErrno(errno));
+    if (!S_ISDIR(requestedStatus.st_mode) || S_ISLNK(requestedStatus.st_mode)) {
+        return Result<void>(SmithError(ErrorCategory::Permission, ENOTDIR,
+            "directory watches require a real directory, not a symlink"));
+    }
+
+    std::error_code pathError;
+    const auto canonical = fs::canonical(requestedPath, pathError);
+    if (pathError || !canonical.is_absolute()) {
+        return Result<void>(SmithError(ErrorCategory::Io,
+            pathError ? pathError.value() : EINVAL,
+            "could not canonicalize directory watch path"));
+    }
+    const std::string path = canonical.string();
+
+    std::lock_guard<std::mutex> lock(watchMutex_);
+    if (watchDescriptors_.find(path) != watchDescriptors_.end())
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EEXIST,
+            "directory is already being watched"));
+    if (watchDescriptors_.size() >= 128)
+        return Result<void>(SmithError(ErrorCategory::Permission, ENOSPC,
+            "filesystem manager watch limit reached"));
+
+    if (watchFd_ < 0) {
+        watchFd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (watchFd_ < 0) return Result<void>(SmithError::fromErrno(errno));
+    }
+
+    constexpr uint32_t watchMask = IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+        IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF |
+        IN_MOVE_SELF | IN_UNMOUNT;
+    const int descriptor = inotify_add_watch(watchFd_, path.c_str(), watchMask);
+    if (descriptor < 0) return Result<void>(SmithError::fromErrno(errno));
+    watchDescriptors_.emplace(path, descriptor);
+
+    if (!watchRunning_.exchange(true, std::memory_order_acq_rel)) {
+        if (watchThread_.joinable()) watchThread_.join();
+        try {
+            watchThread_ = std::thread([this] {
+                alignas(inotify_event) std::array<char, 16 * 1024> buffer{};
+                while (watchRunning_.load(std::memory_order_acquire)) {
+                    pollfd descriptor{watchFd_, POLLIN, 0};
+                    const int ready = poll(&descriptor, 1, 250);
+                    if (ready < 0) {
+                        if (errno == EINTR) continue;
+                        SMITHOS_ERROR("filesystem-manager",
+                            std::string("directory watch poll failed: ") + std::strerror(errno));
+                        break;
+                    }
+                    if (ready == 0) continue;
+                    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                        SMITHOS_ERROR("filesystem-manager", "directory watch descriptor became unavailable");
+                        break;
+                    }
+                    if (!(descriptor.revents & POLLIN)) continue;
+
+                    for (;;) {
+                        const ssize_t count = read(watchFd_, buffer.data(), buffer.size());
+                        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                        if (count < 0 && errno == EINTR) continue;
+                        if (count <= 0) {
+                            if (count < 0)
+                                SMITHOS_ERROR("filesystem-manager",
+                                    std::string("directory watch read failed: ") + std::strerror(errno));
+                            watchRunning_.store(false, std::memory_order_release);
+                            return;
+                        }
+                        std::size_t offset = 0;
+                        while (offset + sizeof(inotify_event) <= static_cast<std::size_t>(count)) {
+                            const auto* event = reinterpret_cast<const inotify_event*>(
+                                buffer.data() + offset);
+                            std::string watchedPath;
+                            {
+                                std::lock_guard<std::mutex> eventLock(watchMutex_);
+                                for (const auto& [candidate, wd] : watchDescriptors_) {
+                                    if (wd == event->wd) {
+                                        watchedPath = candidate;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!watchedPath.empty()) {
+                                std::string detail = watchedPath;
+                                if (event->len > 0) {
+                                    const std::size_t nameLength = strnlen(event->name, event->len);
+                                    if (nameLength > 0) detail += "/" + std::string(event->name, nameLength);
+                                }
+                                SMITHOS_INFO("filesystem-manager",
+                                    "directory event mask=" + std::to_string(event->mask) +
+                                    " path=" + detail);
+                            }
+                            offset += sizeof(inotify_event) + event->len;
+                        }
+                    }
+                }
+                watchRunning_.store(false, std::memory_order_release);
+            });
+        } catch (const std::system_error& error) {
+            watchRunning_.store(false, std::memory_order_release);
+            inotify_rm_watch(watchFd_, descriptor);
+            watchDescriptors_.erase(path);
+            return Result<void>(SmithError(ErrorCategory::Service, error.code().value(),
+                "could not start directory watch worker"));
+        }
+    }
+    return Result<void>(SmithError::Ok());
+}
+
+Result<void> FilesystemManager::unwatchDirectory(const std::string& requestedPath) {
+    if (requestedPath.empty() || requestedPath.size() > 4096) {
+        return Result<void>(SmithError(ErrorCategory::InvalidArgument, EINVAL,
+            "directory unwatch path is empty or too long"));
+    }
+    std::error_code pathError;
+    const auto canonical = fs::canonical(requestedPath, pathError);
+    if (pathError || !canonical.is_absolute()) {
+        return Result<void>(SmithError(ErrorCategory::Io,
+            pathError ? pathError.value() : EINVAL,
+            "could not canonicalize directory unwatch path"));
+    }
+    const std::string path = canonical.string();
+
+    std::lock_guard<std::mutex> lock(watchMutex_);
+    const auto found = watchDescriptors_.find(path);
+    if (found == watchDescriptors_.end())
+        return Result<void>(SmithError(ErrorCategory::NotFound, ENOENT,
+            "directory is not being watched"));
+    if (inotify_rm_watch(watchFd_, found->second) != 0 && errno != EINVAL)
+        return Result<void>(SmithError::fromErrno(errno));
+    watchDescriptors_.erase(found);
+    return Result<void>(SmithError::Ok());
+}
 
 }
