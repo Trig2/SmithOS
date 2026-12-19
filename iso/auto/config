@@ -8,11 +8,11 @@ lb config noauto \
   --distribution trixie \
   --architectures amd64 \
   --binary-images iso-hybrid \
-  --bootloader grub \
+  --bootloaders "grub-pc grub-efi" \
   --archive-areas "main contrib non-free-firmware" \
   --security false \
   --initsystem systemd \
-  --debian-installer false \
+  --debian-installer none \
   --apt-recommends false \
   --iso-application "SmithOS" \
   --iso-publisher "SmithOS Project" \
