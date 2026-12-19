@@ -67,9 +67,9 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     auto principal = verifiedRequester.verifiedPrincipal();
     if (!principal.ok()) return principal.error();
 
-    // The dispatch layer must bind the caller to a kernel-derived process
-    // incarnation. Re-read it here, but never replace the earlier observation:
-    // doing so could silently bind a stale D-Bus context to a recycled PID.
+    // Bind the original D-Bus observation to the pending request in the same
+    // critical section that publishes the request. Never refresh and replace
+    // the observed start-time: that could bind a recycled PID.
     if (!verifiedRequester.hasUnixUser || !verifiedRequester.hasUnixProcess ||
         verifiedRequester.processId <= 1 || verifiedRequester.userId == 0 ||
         verifiedRequester.processStartTimeTicks == 0) {
@@ -85,18 +85,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
             "approval requester process incarnation is no longer current");
     }
 
-    auto requestId = request(principal.value(), operation, arguments, lifetime);
-    if (!requestId.ok()) return requestId.error();
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto pending = requests_.find(requestId.value());
-    if (pending == requests_.end()) {
-        return dispatcherError(smithos::core::ErrorCategory::Service,
-            "approval request disappeared before requester context could be bound");
-    }
-    auto capturedContext = verifiedRequester;
-    // Preserve the exact incarnation captured by D-Bus; equality was checked above.
-    pending->second.requesterContext = std::move(capturedContext);
-    return requestId.value();
+    return requestInternal(principal.value(), operation, arguments, lifetime,
+        verifiedRequester);
 }
 
 smithos::core::Result<std::string> ApprovalDispatcher::request(
@@ -104,6 +94,16 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     const std::string& operation,
     const std::vector<smithos::ipc::DBusValue>& arguments,
     std::chrono::seconds lifetime) {
+    return requestInternal(trustedRequesterPrincipal, operation, arguments,
+        lifetime, std::nullopt);
+}
+
+smithos::core::Result<std::string> ApprovalDispatcher::requestInternal(
+    const std::string& trustedRequesterPrincipal,
+    const std::string& operation,
+    const std::vector<smithos::ipc::DBusValue>& arguments,
+    std::chrono::seconds lifetime,
+    std::optional<smithos::ipc::DBusCallContext> requesterContext) {
     using smithos::core::ErrorCategory;
     using smithos::core::Result;
 
@@ -111,8 +111,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
         trustedRequesterPrincipal, operation, arguments, lifetime);
     if (!request.ok()) return request.error();
 
-    // Keep capacity check, manager insertion, and dispatcher insertion under
-    // one lock so concurrent requests cannot create untracked approvals.
+    // Capacity check, approval insertion, and publication of the immutable
+    // caller context are atomic with respect to executeStored().
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = std::chrono::system_clock::now();
     purgeExpiredLocked(now);
@@ -134,7 +134,8 @@ smithos::core::Result<std::string> ApprovalDispatcher::request(
     if (!id.ok()) return id.error();
 
     requests_.emplace(id.value(), PendingExecution{
-        request.value(), arguments, std::nullopt, now + request.value().lifetime});
+        request.value(), arguments, std::move(requesterContext),
+        now + request.value().lifetime});
     return id.value();
 }
 
