@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <vector>
 
 #include "smithos/runtime/application_lifecycle_monitor.hpp"
 
