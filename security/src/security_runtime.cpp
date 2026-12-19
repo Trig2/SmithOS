@@ -282,6 +282,19 @@ Result<void> SecurityRuntime::executeApprovalForCaller(
             "approved execution requires a complete daemon-verified requester identity"));
     }
     const std::string userId = std::to_string(caller.userId);
+    // If reconciliation is unavailable, inspect without consuming the
+    // request and reject typed operations before they can launch anything.
+    // Executor registrations are immutable once the runtime is running.
+    if (!approvedExecutionResultObserver_) {
+        auto hasResult = approvalDispatcher_.storedExecutionHasResult(
+            requestId, requesterPrincipal.value());
+        if (!hasResult.ok()) return Result<void>(hasResult.error());
+        if (hasResult.value()) {
+            return Result<void>(runtimeError(ErrorCategory::Service,
+                "typed approved execution is unavailable because runtime reconciliation is not configured"));
+        }
+    }
+
     // Executor selection and one-shot approval consumption are performed by
     // one dispatcher operation, so a concurrent consumer cannot change the
     // executor type between inspection and execution.
