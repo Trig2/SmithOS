@@ -58,13 +58,25 @@ smithos::core::Result<std::string> ApprovalManager::requestApproval(const Approv
         return approvalError("invalid approval request or lifetime (maximum 5 minutes)");
     }
 
-    const auto id = generateRequestId();
-    if (id.empty()) return approvalError("operating-system random source unavailable");
-
     const auto expiresAt = std::chrono::system_clock::now() + request.lifetime;
     std::lock_guard<std::mutex> lock(mutex_);
-    entries_.emplace(id, Entry{request, expiresAt, State::Pending, {}});
-    return id;
+
+    // Request IDs are CSPRNG-generated, but uniqueness is still an invariant,
+    // not a probability assumption. Never return an ID whose map insertion
+    // failed: doing so could alias an older approval and its execution context.
+    constexpr unsigned int kMaximumIdAttempts = 8;
+    for (unsigned int attempt = 0; attempt < kMaximumIdAttempts; ++attempt) {
+        const auto id = generateRequestId();
+        if (id.empty()) {
+            return approvalError("operating-system random source unavailable");
+        }
+        auto inserted = entries_.emplace(
+            id, Entry{request, expiresAt, State::Pending, {}});
+        if (inserted.second) return id;
+    }
+
+    return approvalError(
+        "could not allocate a unique approval request ID after bounded retries");
 }
 
 smithos::core::Result<void> ApprovalManager::decideAuthenticated(
