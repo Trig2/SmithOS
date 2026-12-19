@@ -28,6 +28,8 @@ public:
         const smithos::ipc::DBusCallContext&,
         const std::vector<smithos::ipc::DBusValue>&,
         const std::string& approvalRequestId)>;
+    using ExecutionFailureObserver = std::function<smithos::core::Result<void>(
+        const std::string& approvalRequestId, const std::string& failureReason)>;
     using ContextResultExecutor = std::function<smithos::core::Result<std::vector<smithos::ipc::DBusValue>>(
         const smithos::ipc::DBusCallContext&,
         const std::vector<smithos::ipc::DBusValue>&,
@@ -43,6 +45,7 @@ public:
         const std::string& operation, ContextExecutor executor);
     smithos::core::Result<void> registerContextResultOperation(
         const std::string& operation, ContextResultExecutor executor);
+    void setExecutionFailureObserver(ExecutionFailureObserver observer);
 
     smithos::core::Result<std::string> request(
         const smithos::ipc::DBusCallContext& verifiedRequester,
@@ -111,6 +114,7 @@ private:
     std::unordered_map<std::string, Executor> executors_;
     std::unordered_map<std::string, ContextExecutor> contextExecutors_;
     std::unordered_map<std::string, ContextResultExecutor> contextResultExecutors_;
+    ExecutionFailureObserver executionFailureObserver_;
     std::unordered_map<std::string, PendingExecution> requests_;
 };
 
