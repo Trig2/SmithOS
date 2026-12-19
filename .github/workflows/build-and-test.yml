@@ -8,6 +8,10 @@ on:
     branches:
       - fix/backend-foundation-lifecycle
 
+concurrency:
+  group: smithos-phase3-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
