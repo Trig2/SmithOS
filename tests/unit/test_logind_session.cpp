@@ -93,3 +93,19 @@ TEST(LogindSessionValidationTest, RejectsMalformedSessionAndRuntimePaths) {
     malformed.runtimePath = "relative/path";
     EXPECT_FALSE(validateLogindSession(malformed, getuid()).ok());
 }
+
+
+TEST(LogindSessionIntegrationTest, ResolvesCurrentGraphicalProcessThroughLogind) {
+    if (geteuid() == 0)
+        GTEST_SKIP() << "integration smoke test requires an unprivileged graphical session";
+
+    auto result = smithos::ipc::resolveGraphicalSession(getpid(), getuid());
+    if (!result.ok())
+        GTEST_SKIP() << "current test process is not in an active local graphical logind session: "
+                     << result.error().message();
+
+    EXPECT_EQ(result.value().userId, getuid());
+    EXPECT_FALSE(result.value().sessionId.empty());
+    EXPECT_TRUE(result.value().type == "wayland" || result.value().type == "x11");
+    EXPECT_EQ(result.value().runtimePath, "/run/user/" + std::to_string(getuid()));
+}
