@@ -505,7 +505,8 @@ Result<void> ApplicationManager::registerSecurityOperations() {
                     "application.launch requires the original verified requester context"));
             }
             auto currentStart = smithos::ipc::getProcessStartTimeTicks(
-                static_cast<pid_t>(requester.processId));
+                static_cast<pid_t>(requester.processId),
+                static_cast<uid_t>(requester.userId));
             if (!currentStart.ok() ||
                 currentStart.value() != requester.processStartTimeTicks) {
                 return Result<void>(SmithError(ErrorCategory::Permission, 0,
