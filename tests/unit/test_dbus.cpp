@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -441,12 +443,40 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     dbus_connection_flush(receiverA);
     dbus_connection_flush(receiverB);
 
+    // Private connections can have unrelated bus-control traffic queued while
+    // AddMatch is being acknowledged. Drain it before asserting signal routing.
+    const auto drainMessages = [](DBusConnection* connection) {
+        while (DBusMessage* message = dbus_connection_pop_message(connection))
+            dbus_message_unref(message);
+    };
+    ASSERT_TRUE(dbus_connection_read_write(receiverA, 0));
+    ASSERT_TRUE(dbus_connection_read_write(receiverB, 0));
+    drainMessages(receiverA);
+    drainMessages(receiverB);
+
     ASSERT_TRUE(server.emitSignalTo(receiverADestination, interface, "TestSignal", path,
         std::vector<DBusValue>{std::string("private-payload")}).ok());
-    ASSERT_TRUE(dbus_connection_read_write(receiverA, 1000));
-    DBusMessage* privateSignal = dbus_connection_pop_message(receiverA);
+
+    const auto waitForTestSignal = [&](DBusConnection* connection, int timeoutMs) {
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(timeoutMs);
+        do {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now()).count();
+            if (!dbus_connection_read_write(connection,
+                    static_cast<int>(std::max<int64_t>(0, remaining))))
+                break;
+            while (DBusMessage* message = dbus_connection_pop_message(connection)) {
+                if (dbus_message_is_signal(message, interface.c_str(), "TestSignal"))
+                    return message;
+                dbus_message_unref(message);
+            }
+        } while (std::chrono::steady_clock::now() < deadline);
+        return static_cast<DBusMessage*>(nullptr);
+    };
+
+    DBusMessage* privateSignal = waitForTestSignal(receiverA, 1000);
     ASSERT_NE(privateSignal, nullptr);
-    EXPECT_TRUE(dbus_message_is_signal(privateSignal, interface.c_str(), "TestSignal"));
     DBusMessageIter privateArgs;
     ASSERT_TRUE(dbus_message_iter_init(privateSignal, &privateArgs));
     const char* privatePayload = nullptr;
@@ -454,8 +484,9 @@ TEST(DBusTransportTest, RoundTripsTypedAndLegacyCallsAndPropagatesErrors) {
     EXPECT_STREQ(privatePayload, "private-payload");
     dbus_message_unref(privateSignal);
 
-    ASSERT_TRUE(dbus_connection_read_write(receiverB, 100));
-    EXPECT_EQ(dbus_connection_pop_message(receiverB), nullptr);
+    DBusMessage* leakedSignal = waitForTestSignal(receiverB, 100);
+    EXPECT_EQ(leakedSignal, nullptr);
+    if (leakedSignal) dbus_message_unref(leakedSignal);
     EXPECT_FALSE(server.emitSignalTo("org.smithos.TestTransport", interface, "TestSignal", path,
         std::vector<DBusValue>{std::string("must-not-broadcast")}).ok());
 
