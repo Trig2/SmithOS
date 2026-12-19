@@ -45,6 +45,22 @@ TEST(DBusCallContextTest, BuildsPrincipalOnlyFromCompleteVerifiedIdentity) {
     EXPECT_FALSE(context.verifiedPrincipal().ok());
 }
 
+
+TEST(DBusProcessIdentityTest, CapturesKernelProcessStartTimeForExpectedUid) {
+    auto startTime = smithos::ipc::getProcessStartTimeTicks(getpid(), geteuid());
+    ASSERT_TRUE(startTime.ok()) << startTime.error().message();
+    EXPECT_GT(startTime.value(), 0u);
+}
+
+TEST(DBusProcessIdentityTest, RejectsWrongUidAndInvalidPid) {
+    auto wrongUid = smithos::ipc::getProcessStartTimeTicks(getpid(),
+        static_cast<uid_t>(geteuid() == 65534 ? 65533 : 65534));
+    EXPECT_FALSE(wrongUid.ok());
+
+    auto invalidPid = smithos::ipc::getProcessStartTimeTicks(0, geteuid());
+    EXPECT_FALSE(invalidPid.ok());
+}
+
 TEST(DBusValueTest, RepresentsSupportedScalarAndArrayTypes) {
     std::vector<DBusValue> values{
         std::string("smithos"), true, int32_t{42}, uint32_t{7},
