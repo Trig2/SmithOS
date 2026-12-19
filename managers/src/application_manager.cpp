@@ -574,7 +574,7 @@ Result<void> ApplicationManager::registerSecurityOperations() {
         });
     if (!registered.ok()) return registered;
 
-    registered = securityRuntime()->registerContextOperation(
+    registered = securityRuntime()->registerContextApprovedOperation(
         "application.terminate",
         [this](const smithos::ipc::DBusCallContext& requester,
                const std::vector<smithos::ipc::DBusValue>& args,
