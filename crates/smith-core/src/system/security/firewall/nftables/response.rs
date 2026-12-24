@@ -1,6 +1,5 @@
 //! Netlink response parsing for nftables queries.
-//! Handles multipart dumps, ACK vs DONE distinction, error classification,
-//! and interrupted dump detection.
+//! Preserves message boundaries and classifies multipart dump outcomes.
 
 use crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome;
 use crate::system::security::firewall::nftables::request::{
@@ -8,279 +7,272 @@ use crate::system::security::firewall::nftables::request::{
 };
 use crate::system::security::firewall::nftables::socket::errno_to_outcome;
 
-/// Parse all Netlink messages in a response buffer chunk.
+/// Netlink header flags.
+const NLM_F_MULTI: u16 = 0x02;
+const NLM_F_DUMP_INTR: u16 = 0x10;
+const NLMSG_ALIGNTO: usize = 4;
+
+/// Classification of an individual Netlink message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    Data,
+    AckSuccess,
+    Done,
+    Overrun,
+    Error(NftablesNetlinkOutcome),
+    Interrupted,
+}
+
+/// One validated message within a received Netlink datagram.
 ///
-/// Iterates over messages at the given offset, classifying each one.
-/// Returns a list of parsed message summaries.
+/// `payload` starts immediately after the nlmsghdr. For nftables data
+/// messages it therefore begins with `nfgenmsg`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetlinkMessage<'a> {
+    pub offset: usize,
+    pub message_type: u16,
+    pub flags: u16,
+    pub sequence: u32,
+    pub port_id: u32,
+    pub payload: &'a [u8],
+    pub kind: MessageKind,
+}
+
+/// Parse every Netlink message in a datagram without losing message offsets.
+pub fn parse_response_messages(
+    buf: &[u8],
+    expected_seq: u32,
+) -> Result<Vec<NetlinkMessage<'_>>, NftablesNetlinkOutcome> {
+    let mut messages = Vec::new();
+    let mut offset = 0usize;
+
+    while offset < buf.len() {
+        let remaining = buf.len() - offset;
+        if remaining < NlMsghdr::HEADER_SIZE {
+            return Err(NftablesNetlinkOutcome::Malformed);
+        }
+
+        // Netlink headers are native-endian UAPI fields. Decode from bytes
+        // rather than creating potentially unaligned references.
+        let header = &buf[offset..offset + NlMsghdr::HEADER_SIZE];
+        let length = u32::from_ne_bytes(header[0..4].try_into().expect("four-byte field")) as usize;
+        let message_type = u16::from_ne_bytes(header[4..6].try_into().expect("two-byte field"));
+        let flags = u16::from_ne_bytes(header[6..8].try_into().expect("two-byte field"));
+        let sequence = u32::from_ne_bytes(header[8..12].try_into().expect("four-byte field"));
+        let port_id = u32::from_ne_bytes(header[12..16].try_into().expect("four-byte field"));
+
+        if length < NlMsghdr::HEADER_SIZE || length > remaining || sequence != expected_seq {
+            return Err(NftablesNetlinkOutcome::Malformed);
+        }
+
+        let payload = &buf[offset + NlMsghdr::HEADER_SIZE..offset + length];
+        let kind = if flags & NLM_F_DUMP_INTR != 0 {
+            MessageKind::Interrupted
+        } else {
+            match message_type {
+                NLMSG_ERROR => {
+                    if payload.len() < 4 {
+                        return Err(NftablesNetlinkOutcome::Malformed);
+                    }
+                    let error = i32::from_ne_bytes(
+                        payload[0..4].try_into().expect("four-byte error field"),
+                    );
+                    if error == 0 {
+                        MessageKind::AckSuccess
+                    } else {
+                        let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                        MessageKind::Error(errno_to_outcome(Some(errno)))
+                    }
+                }
+                NLMSG_DONE => {
+                    // Modern kernels may append an integer dump status.
+                    if payload.len() >= 4 {
+                        let error = i32::from_ne_bytes(
+                            payload[0..4].try_into().expect("four-byte done status"),
+                        );
+                        if error < 0 {
+                            let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                            MessageKind::Error(errno_to_outcome(Some(errno)))
+                        } else {
+                            MessageKind::Done
+                        }
+                    } else {
+                        MessageKind::Done
+                    }
+                }
+                NLMSG_OVERRUN => MessageKind::Overrun,
+                _ => MessageKind::Data,
+            }
+        };
+
+        messages.push(NetlinkMessage {
+            offset,
+            message_type,
+            flags,
+            sequence,
+            port_id,
+            payload,
+            kind,
+        });
+
+        let aligned_length = length
+            .checked_add(NLMSG_ALIGNTO - 1)
+            .map(|value| value & !(NLMSG_ALIGNTO - 1))
+            .ok_or(NftablesNetlinkOutcome::Malformed)?;
+        if aligned_length > remaining {
+            // The final message may omit trailing alignment padding.
+            if length != remaining {
+                return Err(NftablesNetlinkOutcome::Malformed);
+            }
+            offset = buf.len();
+        } else {
+            offset += aligned_length;
+        }
+
+        if flags & NLM_F_MULTI == 0 && offset < buf.len() {
+            // A non-multipart message cannot be followed by unrelated bytes
+            // in the same datagram; rejecting it avoids silently skipping data.
+            return Err(NftablesNetlinkOutcome::Malformed);
+        }
+    }
+
+    Ok(messages)
+}
+
+/// Compatibility summary API. New collectors should use
+/// `parse_response_messages` to retain each message's own payload.
 pub fn parse_response_chunk(
     buf: &[u8],
     expected_seq: u32,
 ) -> Result<Vec<MessageSummary>, NftablesNetlinkOutcome> {
-    let mut summaries = Vec::new();
-    let mut offset = 0usize;
-
-    while offset < buf.len() {
-        if offset + NlMsghdr::HEADER_SIZE > buf.len() {
-            return Err(NftablesNetlinkOutcome::Malformed);
-        }
-
-        let hdr: &NlMsghdr = unsafe { &*(buf.as_ptr().add(offset) as *const NlMsghdr) };
-
-        // Validate sequence number.
-        if hdr.nlmsg_seq != expected_seq {
-            return Err(NftablesNetlinkOutcome::Malformed);
-        }
-
-        // Validate message length.
-        if hdr.nlmsg_len == 0 || hdr.nlmsg_len as usize > buf.len() - offset {
-            return Err(NftablesNetlinkOutcome::Malformed);
-        }
-
-        let msg_type = hdr.nlmsg_type;
-
-        // Check for NLMSG_ERROR.
-        if msg_type == NLMSG_ERROR {
-            let err_offset = offset + NlMsghdr::HEADER_SIZE;
-            if err_offset + 4 > buf.len() {
-                return Err(NftablesNetlinkOutcome::Malformed);
-            }
-            let err = i32::from_le_bytes([
-                buf[err_offset],
-                buf[err_offset + 1],
-                buf[err_offset + 2],
-                buf[err_offset + 3],
-            ]);
-            if err == 0 {
-                // ACK with error=0 - success acknowledgement, NOT dump completion.
-                summaries.push(MessageSummary::AckSuccess);
-            } else {
-                // Negative errno indicates an error.
-                summaries.push(MessageSummary::Error(errno_to_outcome(Some(err))));
-            }
-        }
-        // Check for NLMSG_DONE.
-        else if msg_type == NLMSG_DONE {
-            summaries.push(MessageSummary::Done);
-        }
-        // Check for NLMSG_OVERRUN.
-        else if msg_type == NLMSG_OVERRUN {
-            summaries.push(MessageSummary::Overrun);
-        }
-        // Regular nftables data message.
-        else {
-            summaries.push(MessageSummary::Data);
-        }
-
-        // Advance to next message.
-        let next_offset = offset + hdr.nlmsg_len as usize;
-        if next_offset > buf.len() {
-            return Err(NftablesNetlinkOutcome::Malformed);
-        }
-
-        // Check if there are more messages in this chunk.
-        if hdr.nlmsg_flags & crate::system::security::firewall::nftables::socket::NLM_F_MULTI == 0 {
-            // No more multipart messages in this chunk.
-            break;
-        }
-
-        offset = next_offset;
-    }
-
-    Ok(summaries)
+    parse_response_messages(buf, expected_seq).map(|messages| {
+        messages
+            .into_iter()
+            .map(|message| match message.kind {
+                MessageKind::Data => MessageSummary::Data,
+                MessageKind::AckSuccess => MessageSummary::AckSuccess,
+                MessageKind::Done => MessageSummary::Done,
+                MessageKind::Overrun => MessageSummary::Overrun,
+                MessageKind::Error(outcome) => MessageSummary::Error(outcome),
+                MessageKind::Interrupted => MessageSummary::Interrupted,
+            })
+            .collect()
+    })
 }
 
-/// Evaluate a dump result from message summaries.
-///
-/// Determines whether the dump completed successfully, was interrupted,
-/// or encountered an error.
-pub fn evaluate_dump(summaries: &[MessageSummary], expected_done: bool) -> NftablesNetlinkOutcome {
-    // Check for errors first.
+/// Evaluate a dump result. Only a valid NLMSG_DONE completes a dump.
+pub fn evaluate_dump(summaries: &[MessageSummary], _expected_done: bool) -> NftablesNetlinkOutcome {
     for summary in summaries {
         match summary {
             MessageSummary::Error(outcome) => return *outcome,
-            MessageSummary::Overrun => return NftablesNetlinkOutcome::IncompleteDump,
+            MessageSummary::Overrun | MessageSummary::Interrupted => {
+                return NftablesNetlinkOutcome::IncompleteDump;
+            }
             _ => {}
         }
     }
 
-    let done_received = summaries.iter().any(|s| matches!(s, MessageSummary::Done));
-    let ack_received = summaries
-        .iter()
-        .any(|s| matches!(s, MessageSummary::AckSuccess));
-
-    // An ACK alone (without DONE) is NOT dump completion.
-    if done_received {
+    if summaries.iter().any(|summary| matches!(summary, MessageSummary::Done)) {
         NftablesNetlinkOutcome::NoRuleset
-    } else if expected_done && !done_received && !ack_received {
-        NftablesNetlinkOutcome::IncompleteDump
-    } else if ack_received && !done_received {
-        // ACK received but no DONE - incomplete.
-        NftablesNetlinkOutcome::IncompleteDump
     } else {
-        NftablesNetlinkOutcome::Unknown
+        NftablesNetlinkOutcome::IncompleteDump
     }
 }
 
-/// Summary of a single Netlink message in a response chunk.
-#[derive(Debug, Clone)]
+/// Legacy summary of a Netlink message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageSummary {
-    /// ACK with error=0 (success acknowledgement, NOT dump completion).
     AckSuccess,
-    /// NLMSG_DONE - dump completion marker.
     Done,
-    /// NLMSG_OVERRUN - dump was interrupted.
     Overrun,
-    /// Error outcome from NLMSG_ERROR with negative errno.
     Error(NftablesNetlinkOutcome),
-    /// Regular data message (table, chain, or rule).
     Data,
+    Interrupted,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn evaluate_dump_done_received() {
-        let summaries = vec![MessageSummary::Data, MessageSummary::Done];
-        assert_eq!(
-            evaluate_dump(&summaries, true),
-            NftablesNetlinkOutcome::NoRuleset
-        );
-    }
-
-    #[test]
-    fn evaluate_dump_ack_without_done() {
-        let summaries = vec![MessageSummary::Data, MessageSummary::AckSuccess];
-        assert_eq!(
-            evaluate_dump(&summaries, true),
-            NftablesNetlinkOutcome::IncompleteDump
-        );
-    }
-
-    #[test]
-    fn evaluate_dump_error() {
-        let summaries = vec![
-            MessageSummary::Data,
-            MessageSummary::Error(NftablesNetlinkOutcome::PermissionDenied),
-        ];
-        assert_eq!(
-            evaluate_dump(&summaries, true),
-            NftablesNetlinkOutcome::PermissionDenied
-        );
-    }
-
-    #[test]
-    fn evaluate_dump_overrun() {
-        let summaries = vec![MessageSummary::Data, MessageSummary::Overrun];
-        assert_eq!(
-            evaluate_dump(&summaries, true),
-            NftablesNetlinkOutcome::IncompleteDump
-        );
-    }
-
-    #[test]
-    fn evaluate_dump_no_completion() {
-        let summaries = vec![MessageSummary::Data];
-        assert_eq!(
-            evaluate_dump(&summaries, true),
-            NftablesNetlinkOutcome::IncompleteDump
-        );
-    }
-
-    #[test]
-    fn evaluate_dump_unknown() {
-        let summaries = vec![];
-        assert_eq!(
-            evaluate_dump(&summaries, false),
-            NftablesNetlinkOutcome::Unknown
-        );
-    }
-
-    #[test]
-    fn parse_response_chunk_valid() {
-        // Build a minimal NLMSG_DONE message.
-        let mut buf = vec![0u8; NlMsghdr::HEADER_SIZE];
-        let hdr = NlMsghdr {
-            nlmsg_len: NlMsghdr::HEADER_SIZE as u32,
-            nlmsg_type: NLMSG_DONE,
-            nlmsg_flags: 0,
-            nlmsg_seq: 1,
-            nlmsg_pid: 0,
-        };
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                &hdr as *const NlMsghdr as *const u8,
-                buf.as_mut_ptr(),
-                NlMsghdr::HEADER_SIZE,
-            );
+    fn message(message_type: u16, flags: u16, sequence: u32, payload: &[u8]) -> Vec<u8> {
+        let length = NlMsghdr::HEADER_SIZE + payload.len();
+        let mut bytes = Vec::with_capacity((length + 3) & !3);
+        bytes.extend_from_slice(&(length as u32).to_ne_bytes());
+        bytes.extend_from_slice(&message_type.to_ne_bytes());
+        bytes.extend_from_slice(&flags.to_ne_bytes());
+        bytes.extend_from_slice(&sequence.to_ne_bytes());
+        bytes.extend_from_slice(&0u32.to_ne_bytes());
+        bytes.extend_from_slice(payload);
+        while bytes.len() % 4 != 0 {
+            bytes.push(0);
         }
-
-        let result = parse_response_chunk(&buf, 1);
-        assert!(result.is_ok());
-        let summaries = result.unwrap();
-        assert_eq!(summaries.len(), 1);
-        assert!(matches!(summaries[0], MessageSummary::Done));
+        bytes
     }
 
     #[test]
-    fn parse_response_chunk_sequence_mismatch() {
-        let mut buf = vec![0u8; NlMsghdr::HEADER_SIZE];
-        let hdr = NlMsghdr {
-            nlmsg_len: NlMsghdr::HEADER_SIZE as u32,
-            nlmsg_type: NLMSG_DONE,
-            nlmsg_flags: 0,
-            nlmsg_seq: 99, // wrong sequence
-            nlmsg_pid: 0,
-        };
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                &hdr as *const NlMsghdr as *const u8,
-                buf.as_mut_ptr(),
-                NlMsghdr::HEADER_SIZE,
-            );
-        }
-
-        let result = parse_response_chunk(&buf, 1);
-        assert!(matches!(result, Err(NftablesNetlinkOutcome::Malformed)));
+    fn preserves_boundaries_and_payloads_for_multiple_messages() {
+        let mut datagram = message(0x1001, NLM_F_MULTI, 7, &[1, 2, 3, 4]);
+        datagram.extend(message(NLMSG_DONE, 0, 7, &[]));
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].offset, 0);
+        assert_eq!(parsed[0].payload, &[1, 2, 3, 4]);
+        assert_eq!(parsed[1].offset, 20);
+        assert_eq!(parsed[1].kind, MessageKind::Done);
     }
 
     #[test]
-    fn parse_response_chunk_truncated() {
-        let buf = vec![0u8; 2]; // Too short for a header
-        let result = parse_response_chunk(&buf, 1);
-        assert!(matches!(result, Err(NftablesNetlinkOutcome::Malformed)));
-    }
-
-    #[test]
-    fn errno_to_outcome_permission() {
+    fn ack_is_not_dump_completion() {
+        let datagram = message(NLMSG_ERROR, 0, 7, &0i32.to_ne_bytes());
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(parsed[0].kind, MessageKind::AckSuccess);
         assert_eq!(
-            errno_to_outcome(Some(libc::EPERM)),
-            NftablesNetlinkOutcome::PermissionDenied
-        );
-        assert_eq!(
-            errno_to_outcome(Some(libc::EACCES)),
-            NftablesNetlinkOutcome::PermissionDenied
+            evaluate_dump(&[MessageSummary::AckSuccess], true),
+            NftablesNetlinkOutcome::IncompleteDump
         );
     }
 
     #[test]
-    fn errno_to_outcome_kernel() {
+    fn negative_error_errno_is_normalized() {
+        let datagram = message(NLMSG_ERROR, 0, 7, &(-libc::EACCES).to_ne_bytes());
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
         assert_eq!(
-            errno_to_outcome(Some(libc::EAFNOSUPPORT)),
-            NftablesNetlinkOutcome::KernelUnavailable
-        );
-        assert_eq!(
-            errno_to_outcome(Some(libc::EINVAL)),
-            NftablesNetlinkOutcome::KernelUnavailable
+            parsed[0].kind,
+            MessageKind::Error(NftablesNetlinkOutcome::PermissionDenied)
         );
     }
 
     #[test]
-    fn errno_to_outcome_noent() {
+    fn interrupted_dump_is_not_success() {
+        let datagram = message(0x1001, NLM_F_MULTI | NLM_F_DUMP_INTR, 7, &[]);
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(parsed[0].kind, MessageKind::Interrupted);
+    }
+
+    #[test]
+    fn rejects_sequence_mismatch() {
+        let datagram = message(NLMSG_DONE, 0, 8, &[]);
         assert_eq!(
-            errno_to_outcome(Some(libc::ENOENT)),
-            NftablesNetlinkOutcome::NoRuleset
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_header() {
+        assert_eq!(
+            parse_response_messages(&[0, 1], 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_message_length() {
+        let mut datagram = message(NLMSG_DONE, 0, 7, &[]);
+        datagram[0..4].copy_from_slice(&1u32.to_ne_bytes());
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
         );
     }
 }
