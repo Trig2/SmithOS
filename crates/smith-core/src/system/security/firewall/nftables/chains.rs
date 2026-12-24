@@ -1,7 +1,7 @@
 //! nftables chain inspection via a validated read-only Netlink dump.
 
 use crate::system::security::firewall::nftables::attributes::{
-    attr_to_i32, attr_to_string, attr_to_u32, attr_to_u64, parse_attrs_checked,
+    attr_to_i32_be, attr_to_string, attr_to_u32_be, attr_to_u64_be, parse_attrs_checked,
 };
 use crate::system::security::firewall::nftables::dump::collect_dump;
 use crate::system::security::firewall::nftables::models::{
@@ -49,16 +49,16 @@ fn parse_chain_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<Nft
         match kind {
             NFTA_CHAIN_NAME => name = attr_to_string(&payload),
             NFTA_CHAIN_TABLE => table = attr_to_string(&payload),
-            NFTA_CHAIN_HANDLE => handle = attr_to_u64(&payload),
+            NFTA_CHAIN_HANDLE => handle = attr_to_u64_be(&payload),
             NFTA_CHAIN_TYPE => chain_type = attr_to_string(&payload),
-            NFTA_CHAIN_POLICY => policy_raw = attr_to_u32(&payload),
+            NFTA_CHAIN_POLICY => policy_raw = attr_to_u32_be(&payload),
             NFTA_CHAIN_USE => use_count = attr_to_u32(&payload),
             NFTA_CHAIN_HOOK => {
                 let hook_attrs = parse_attrs_checked(&payload).ok()?;
                 for (hook_kind, hook_payload) in hook_attrs {
                     match hook_kind {
-                        NFTA_HOOK_HOOKNUM => hook_num_raw = attr_to_u32(hook_payload),
-                        NFTA_HOOK_PRIORITY => hook_priority_raw = attr_to_i32(hook_payload),
+                        NFTA_HOOK_HOOKNUM => hook_num_raw = attr_to_u32_be(hook_payload),
+                        NFTA_HOOK_PRIORITY => hook_priority_raw = attr_to_i32_be(hook_payload),
                         NFTA_HOOK_DEV => device = attr_to_string(hook_payload),
                         _ => {}
                     }
@@ -113,15 +113,15 @@ mod tests {
 
     #[test]
     fn parses_base_chain_hook_attributes() {
-        let mut hook = attr(NFTA_HOOK_HOOKNUM, &1u32.to_ne_bytes());
-        hook.extend(attr(NFTA_HOOK_PRIORITY, &(-5i32).to_ne_bytes()));
+        let mut hook = attr(NFTA_HOOK_HOOKNUM, &1u32.to_be_bytes());
+        hook.extend(attr(NFTA_HOOK_PRIORITY, &(-5i32).to_be_bytes()));
         hook.extend(attr(NFTA_HOOK_DEV, b"eth0\\0"));
         let attrs = vec![
             (NFTA_CHAIN_NAME, b"input\\0".to_vec()),
             (NFTA_CHAIN_TABLE, b"filter\\0".to_vec()),
             (NFTA_CHAIN_TYPE, b"filter\\0".to_vec()),
             (NFTA_CHAIN_HOOK, hook),
-            (NFTA_CHAIN_POLICY, 1u32.to_ne_bytes().to_vec()),
+            (NFTA_CHAIN_POLICY, 1u32.to_be_bytes().to_vec()),
         ];
         let chain = parse_chain_attrs(NfFamily::Inet, attrs).unwrap();
         assert!(chain.is_base_chain);
