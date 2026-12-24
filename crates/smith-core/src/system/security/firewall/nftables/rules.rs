@@ -2,7 +2,7 @@
 //! Rule expressions are retained as an observation only, not interpreted.
 
 use crate::system::security::firewall::nftables::attributes::{
-    attr_to_string, attr_to_u64,
+    attr_to_string, attr_to_u64_be,
 };
 use crate::system::security::firewall::nftables::dump::collect_dump;
 use crate::system::security::firewall::nftables::models::{NfFamily, NftRule};
@@ -37,7 +37,7 @@ fn parse_rule_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<NftR
         match kind {
             NFTA_RULE_TABLE => table = attr_to_string(&payload),
             NFTA_RULE_CHAIN => chain = attr_to_string(&payload),
-            NFTA_RULE_HANDLE => handle = attr_to_u64(&payload),
+            NFTA_RULE_HANDLE => handle = attr_to_u64_be(&payload),
             NFTA_RULE_POSITION => position = attr_to_u64(&payload),
             NFTA_RULE_EXPRESSIONS => {
                 // Presence is intentionally not treated as proof of enforcement.
@@ -65,8 +65,8 @@ mod tests {
         let attrs = vec![
             (NFTA_RULE_TABLE, b"filter\\0".to_vec()),
             (NFTA_RULE_CHAIN, b"input\\0".to_vec()),
-            (NFTA_RULE_HANDLE, 7u64.to_ne_bytes().to_vec()),
-            (NFTA_RULE_POSITION, 4u64.to_ne_bytes().to_vec()),
+            (NFTA_RULE_HANDLE, 7u64.to_be_bytes().to_vec()),
+            (NFTA_RULE_POSITION, 4u64.to_be_bytes().to_vec()),
             (NFTA_RULE_EXPRESSIONS, vec![1, 2, 3]),
         ];
         let rule = parse_rule_attrs(NfFamily::Inet, attrs).unwrap();
