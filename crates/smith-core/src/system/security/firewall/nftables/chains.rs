@@ -52,7 +52,7 @@ fn parse_chain_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<Nft
             NFTA_CHAIN_HANDLE => handle = attr_to_u64_be(&payload),
             NFTA_CHAIN_TYPE => chain_type = attr_to_string(&payload),
             NFTA_CHAIN_POLICY => policy_raw = attr_to_u32_be(&payload),
-            NFTA_CHAIN_USE => use_count = attr_to_u32(&payload),
+            NFTA_CHAIN_USE => use_count = attr_to_u32_be(&payload),
             NFTA_CHAIN_HOOK => {
                 let hook_attrs = parse_attrs_checked(&payload).ok()?;
                 for (hook_kind, hook_payload) in hook_attrs {
