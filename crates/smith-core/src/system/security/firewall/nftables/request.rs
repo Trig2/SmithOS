@@ -60,33 +60,17 @@ pub struct NlMsgerr {
 /// Returns the byte buffer ready to send via sendto().
 pub fn build_dump_request(msg_type: u16, seq: u32, pid: u32) -> Vec<u8> {
     let nlmsg_type = (NFNL_SUBSYS_NFTABLES as u16) << 8 | msg_type;
-    let hdr = NlMsghdr {
-        nlmsg_len: (size_of::<NlMsghdr>() + size_of::<NfGenMsg>()) as u32,
-        nlmsg_type,
-        nlmsg_flags: NLM_F_REQUEST | NLM_F_DUMP,
-        nlmsg_seq: seq,
-        nlmsg_pid: pid,
-    };
-    let genmsg = NfGenMsg {
-        nfgen_family: 0, // AF_UNSPEC
-        version: 0,
-        res_id: 0,
-    };
+    let total_len = NlMsghdr::HEADER_SIZE + NfGenMsg::HEADER_SIZE;
 
-    let hdr_size = size_of::<NlMsghdr>();
-    let genmsg_size = size_of::<NfGenMsg>();
-    let total_len = hdr_size + genmsg_size;
+    let mut buf = Vec::with_capacity(total_len);
+    buf.extend_from_slice(&(total_len as u32).to_ne_bytes());
+    buf.extend_from_slice(&nlmsg_type.to_ne_bytes());
+    buf.extend_from_slice(&(NLM_F_REQUEST | NLM_F_DUMP).to_ne_bytes());
+    buf.extend_from_slice(&seq.to_ne_bytes());
+    buf.extend_from_slice(&pid.to_ne_bytes());
 
-    let mut buf = vec![0u8; total_len];
-    unsafe {
-        let hdr_ptr = &hdr as *const NlMsghdr as *const u8;
-        let genmsg_ptr = &genmsg as *const NfGenMsg as *const u8;
-        std::ptr::copy_nonoverlapping(hdr_ptr, buf.as_mut_ptr(), hdr_size);
-        std::ptr::copy_nonoverlapping(genmsg_ptr, buf.as_mut_ptr().add(hdr_size), genmsg_size);
-        // Fix up the nlmsg_len field
-        *(buf.as_mut_ptr() as *mut u32) = total_len as u32;
-    }
-
+    // nfgenmsg: AF_UNSPEC, NFNETLINK_V0, network-order resource ID zero.
+    buf.extend_from_slice(&[0, 0, 0, 0]);
     buf
 }
 
