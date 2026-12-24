@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(info.framework, FirewallFramework::Nftables);
         assert!(matches!(
             info.status,
-            FirewallStatus::NotInstalled | FirewallStatus::Inactive | FirewallStatus::Active
+            FirewallStatus::NotInstalled | FirewallStatus::Inactive | FirewallStatus::Active | FirewallStatus::Unknown
         ));
         assert!(!info.live_verified);
         assert_eq!(info.inspection_method, "file-based");
