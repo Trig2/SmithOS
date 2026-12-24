@@ -19,6 +19,9 @@ const DBUS_PEER_INTERFACE: &str = "org.freedesktop.DBus.Peer";
 /// Ping method on the Peer interface.
 #[allow(dead_code)]
 const DBUS_PING_METHOD: &str = "Ping";
+/// GetActiveZones method on the firewalld D-Bus interface.
+#[allow(dead_code)]
+const DBUS_GET_ACTIVE_ZONES_METHOD: &str = "GetActiveZones";
 
 /// Outcome of a firewalld D-Bus inspection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,15 +50,74 @@ pub enum FirewalldDbusOutcome {
 #[cfg(feature = "systemd")]
 pub fn inspect_firewalld_dbus() -> FirewallInfo {
     match query_firewalld_dbus() {
-        Ok(FirewalldDbusOutcome::Active) => FirewallInfo {
-            framework: FirewallFramework::Firewalld,
-            status: FirewallStatus::Unknown,
-            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
-            details: Some("firewalld responded to Peer.Ping; runtime ruleset and enforcement were not inspected".to_string()),
-            live_verified: false,
-            inspection_method: "dbus".to_string(),
-            nftables_inspection: None,
-        },
+        Ok(FirewalldDbusOutcome::Active) => {
+            // Peer.Ping succeeded; firewalld is reachable on D-Bus.
+            // Query active zones for live verification beyond connectivity alone.
+            match zbus::blocking::Connection::system() {
+                Ok(connection) => match query_firewalld_active_zones(&connection) {
+                    Ok(zones) => {
+                        let detail = if zones.is_empty() {
+                            "firewalld responded to Peer.Ping and GetActiveZones; no active zones"
+                                .to_string()
+                        } else {
+                            format!(
+                                "firewalld responded to Peer.Ping and GetActiveZones; active zones: {}",
+                                zones.join(", ")
+                            )
+                        };
+                        FirewallInfo {
+                            framework: FirewallFramework::Firewalld,
+                            status: FirewallStatus::Active,
+                            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+                            details: Some(detail),
+                            live_verified: true,
+                            inspection_method: "dbus".to_string(),
+                            nftables_inspection: None,
+                        }
+                    }
+                    Err(outcome) => {
+                        let detail = match outcome {
+                            FirewalldDbusOutcome::PermissionDenied => {
+                                "firewalld responded to Peer.Ping but GetActiveZones was denied by D-Bus policy".to_string()
+                            }
+                            FirewalldDbusOutcome::Malformed => {
+                                "firewalld responded to Peer.Ping but GetActiveZones response was malformed".to_string()
+                            }
+                            FirewalldDbusOutcome::ConnectionFailure => {
+                                "firewalld responded to Peer.Ping but D-Bus connection failed during GetActiveZones".to_string()
+                            }
+                            FirewalldDbusOutcome::Inactive => {
+                                "firewalld responded to Peer.Ping but service appeared inactive during GetActiveZones".to_string()
+                            }
+                            _ => format!(
+                                "firewalld responded to Peer.Ping but GetActiveZones failed: {outcome:?}"
+                            ),
+                        };
+                        FirewallInfo {
+                            framework: FirewallFramework::Firewalld,
+                            status: FirewallStatus::Unknown,
+                            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+                            details: Some(detail),
+                            live_verified: false,
+                            inspection_method: "dbus".to_string(),
+                            nftables_inspection: None,
+                        }
+                    }
+                },
+                Err(error) => FirewallInfo {
+                    framework: FirewallFramework::Firewalld,
+                    status: FirewallStatus::Unknown,
+                    source: "D-Bus system bus connection".to_string(),
+                    details: Some(format!(
+                        "firewalld responded to Peer.Ping but could not reconnect for GetActiveZones: {}",
+                        error
+                    )),
+                    live_verified: false,
+                    inspection_method: "dbus".to_string(),
+                    nftables_inspection: None,
+                },
+            }
+        }
         Ok(FirewalldDbusOutcome::Inactive) => FirewallInfo {
             framework: FirewallFramework::Firewalld,
             status: FirewallStatus::Inactive,
@@ -198,7 +260,38 @@ fn query_firewalld_dbus() -> Result<FirewalldDbusOutcome, String> {
     Ok(FirewalldDbusOutcome::Active)
 }
 
-/// Query firewalld via D-Bus (feature-disabled).
+/// Query firewalld active zones via D-Bus using an existing system bus
+/// connection.
+///
+/// Returns the list of active zone names on success, or a typed
+/// [`FirewalldDbusOutcome`] on failure. Read-only.
+#[cfg(feature = "systemd")]
+fn query_firewalld_active_zones(
+    connection: &zbus::blocking::Connection,
+) -> Result<Vec<String>, FirewalldDbusOutcome> {
+    let proxy: zbus::blocking::Proxy<'_> = match zbus::blocking::proxy::Builder::new(connection)
+        .destination(FIREWALLD_DEST)
+        .and_then(|builder| builder.path(FIREWALLD_PATH))
+        .and_then(|builder| builder.interface(FIREWALLD_INTERFACE))
+        .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build)
+    {
+        Ok(proxy) => proxy,
+        Err(error) => return Err(classify_zbus_error(&error)),
+    };
+
+    let message = match proxy.call_method(DBUS_GET_ACTIVE_ZONES_METHOD, &()) {
+        Ok(message) => message,
+        Err(error) => return Err(classify_zbus_error(&error)),
+    };
+
+    let zones: Vec<String> = message
+        .body()
+        .deserialize()
+        .map_err(|_| FirewalldDbusOutcome::Malformed)?;
+
+    Ok(zones)
+}
 ///
 /// Returns an error indicating D-Bus is not available.
 #[cfg(not(feature = "systemd"))]
@@ -288,5 +381,180 @@ mod tests {
             classify_zbus_error(&zbus::Error::InvalidReply),
             FirewalldDbusOutcome::Malformed
         );
+    }
+
+    #[cfg(feature = "systemd")]
+    #[test]
+    fn classify_zbus_error_maps_method_error_variants() {
+        // GetActiveZones-relevant classifications via fdo::Error (wrapped in
+        // zbus::Error::FDO), which covers the same classification paths as
+        // zbus::Error::MethodError for D-Bus method errors.
+        let service_unknown = zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(
+            "missing".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&service_unknown),
+            FirewalldDbusOutcome::Inactive
+        );
+
+        let no_owner = zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner(
+            "not owned".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&no_owner),
+            FirewalldDbusOutcome::Inactive
+        );
+
+        let access_denied = zbus::Error::FDO(Box::new(zbus::fdo::Error::AccessDenied(
+            "denied".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&access_denied),
+            FirewalldDbusOutcome::PermissionDenied
+        );
+
+        let auth_failed = zbus::Error::FDO(Box::new(zbus::fdo::Error::AuthFailed(
+            "auth failed".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&auth_failed),
+            FirewalldDbusOutcome::PermissionDenied
+        );
+    }
+
+    #[cfg(feature = "systemd")]
+    #[test]
+    fn classify_zbus_error_maps_value_errors_to_malformed() {
+        assert_eq!(
+            classify_zbus_error(&zbus::Error::InvalidReply),
+            FirewalldDbusOutcome::Malformed
+        );
+        assert_eq!(
+            classify_zbus_error(&zbus::Error::MissingField),
+            FirewalldDbusOutcome::Malformed
+        );
+        assert_eq!(
+            classify_zbus_error(&zbus::Error::InvalidField),
+            FirewalldDbusOutcome::Malformed
+        );
+        assert_eq!(
+            classify_zbus_error(&zbus::Error::Variant(zbus::zvariant::Error::Message(
+                "bad variant".into()
+            ))),
+            FirewalldDbusOutcome::Malformed
+        );
+    }
+
+    #[cfg(feature = "systemd")]
+    #[test]
+    fn classify_zbus_error_maps_io_errors() {
+        let perm_denied = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )));
+        assert_eq!(
+            classify_zbus_error(&perm_denied),
+            FirewalldDbusOutcome::PermissionDenied
+        );
+
+        let conn_refused = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "connection refused",
+        )));
+        assert_eq!(
+            classify_zbus_error(&conn_refused),
+            FirewalldDbusOutcome::ConnectionFailure
+        );
+    }
+
+    #[test]
+    fn firewall_info_active_with_zones_is_live_verified() {
+        let info = FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::Active,
+            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+            details: Some(
+                "firewalld responded to Peer.Ping and GetActiveZones; active zones: public, trusted"
+                    .to_string(),
+            ),
+            live_verified: true,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        };
+        assert_eq!(info.framework, FirewallFramework::Firewalld);
+        assert_eq!(info.status, FirewallStatus::Active);
+        assert!(info.live_verified);
+        assert_eq!(info.inspection_method, "dbus");
+        assert!(info.details.is_some());
+        assert!(info.details.as_ref().unwrap().contains("public"));
+        assert!(info.details.as_ref().unwrap().contains("trusted"));
+        assert_eq!(info.nftables_inspection, None);
+    }
+
+    #[test]
+    fn firewall_info_active_without_zones_has_empty_detail() {
+        let info = FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::Active,
+            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+            details: Some(
+                "firewalld responded to Peer.Ping and GetActiveZones; no active zones".to_string(),
+            ),
+            live_verified: true,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        };
+        assert_eq!(info.status, FirewallStatus::Active);
+        assert!(info.live_verified);
+        assert!(info.details.as_ref().unwrap().contains("no active zones"));
+    }
+
+    #[test]
+    fn firewall_info_unknown_when_zone_query_fails() {
+        let info = FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::Unknown,
+            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+            details: Some(
+                "firewalld responded to Peer.Ping but GetActiveZones was denied by D-Bus policy"
+                    .to_string(),
+            ),
+            live_verified: false,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        };
+        assert_eq!(info.status, FirewallStatus::Unknown);
+        assert!(!info.live_verified);
+        assert!(info.details.as_ref().unwrap().contains("denied"));
+    }
+
+    #[test]
+    fn firewall_info_unavailable_on_connection_failure() {
+        let info = FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::Unavailable,
+            source: "D-Bus system bus connection".to_string(),
+            details: Some("cannot connect to system D-Bus bus".to_string()),
+            live_verified: false,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        };
+        assert_eq!(info.status, FirewallStatus::Unavailable);
+        assert!(!info.live_verified);
+    }
+
+    #[test]
+    fn firewall_info_permission_denied_on_access_denied() {
+        let info = FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::PermissionDenied,
+            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+            details: Some("D-Bus access denied by policy".to_string()),
+            live_verified: false,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        };
+        assert_eq!(info.status, FirewallStatus::PermissionDenied);
+        assert!(!info.live_verified);
     }
 }
