@@ -2,7 +2,7 @@
 //! Builds nlmsghdr + nfgenmsg for GETTABLE, GETCHAIN, and GETRULE operations.
 
 use crate::system::security::firewall::nftables::socket::{
-    NFNL_SUBSYS_NFTABLES, NLM_F_DUMP, NLM_F_MULTI, NLM_F_REQUEST, NLM_F_ROOT,
+    NFNL_SUBSYS_NFTABLES, NLM_F_DUMP, NLM_F_REQUEST,
 };
 use std::mem::size_of;
 
@@ -15,6 +15,9 @@ pub const NLMSG_OVERRUN: u16 = 0x4;
 pub const NFT_MSG_GETTABLE: u16 = 1;
 pub const NFT_MSG_GETCHAIN: u16 = 4;
 pub const NFT_MSG_GETRULE: u16 = 8;
+pub const NFT_MSG_NEWTABLE: u16 = 0;
+pub const NFT_MSG_NEWCHAIN: u16 = 3;
+pub const NFT_MSG_NEWRULE: u16 = 7;
 
 /// Netlink message header (struct nlmsghdr).
 #[repr(C)]
