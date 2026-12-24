@@ -56,7 +56,11 @@ pub fn collect_dump(
         let messages = parse_response_messages(&receive_buffer[..received], sequence)
             .map_err(|outcome| format!("malformed Netlink response: {outcome:?}"))?;
 
-        for message in messages {
+        let message_count = messages.len();
+        for (index, message) in messages.into_iter().enumerate() {
+            if message.kind == MessageKind::Done && index + 1 != message_count {
+                return Err("Netlink messages followed NLMSG_DONE in the same datagram".to_string());
+            }
             match message.kind {
                 MessageKind::Data => {
                     if message.message_type != response_type {
