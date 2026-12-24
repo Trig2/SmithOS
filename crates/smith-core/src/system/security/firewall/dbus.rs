@@ -49,10 +49,10 @@ pub fn inspect_firewalld_dbus() -> FirewallInfo {
     match query_firewalld_dbus() {
         Ok(FirewalldDbusOutcome::Active) => FirewallInfo {
             framework: FirewallFramework::Firewalld,
-            status: FirewallStatus::Active,
+            status: FirewallStatus::Unknown,
             source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
-            details: Some("firewalld service active and responsive via D-Bus".to_string()),
-            live_verified: true,
+            details: Some("firewalld responded to Peer.Ping; runtime ruleset and enforcement were not inspected".to_string()),
+            live_verified: false,
             inspection_method: "dbus".to_string(),
             nftables_inspection: None,
         },
