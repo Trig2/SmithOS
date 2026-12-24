@@ -99,6 +99,12 @@ impl NetlinkSocket {
         if result < 0 {
             return Err(std::io::Error::last_os_error());
         }
+        if result > 0 && pollfd.revents & libc::POLLIN == 0 {
+            return Err(std::io::Error::other(format!(
+                "Netlink socket poll reported non-readable events: {:#x}",
+                pollfd.revents
+            )));
+        }
         Ok(result)
     }
 }
@@ -125,7 +131,7 @@ pub fn errno_to_outcome(
         Some(libc::ENOENT) => {
             crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome::NoRuleset
         }
-        _ => crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome::KernelUnavailable,
+        _ => crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome::InspectionFailed,
     }
 }
 
