@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn parses_table_and_preserves_family() {
         let attrs = vec![
-            (NFTA_TABLE_NAME, b"filter\\0".to_vec()),
+            (NFTA_TABLE_NAME, b"filter\0".to_vec()),
             (NFTA_TABLE_HANDLE, 42u64.to_be_bytes().to_vec()),
             (NFTA_TABLE_USE, 3u32.to_be_bytes().to_vec()),
         ];
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn fixture_attributes_are_aligned() {
-        let bytes = attr(NFTA_TABLE_NAME, b"filter\\0");
+        let bytes = attr(NFTA_TABLE_NAME, b"filter\0");
         assert_eq!(bytes.len() % 4, 0);
     }
 }
