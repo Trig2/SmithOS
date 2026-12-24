@@ -34,6 +34,35 @@ pub struct SockAddrNl {
     nl_groups: u32,
 }
 
+/// Validate that a received Netlink datagram originated from the kernel.
+fn validate_kernel_sender(
+    sender: &SockAddrNl,
+    sender_len: libc::socklen_t,
+) -> std::io::Result<()> {
+    if sender_len as usize != std::mem::size_of::<SockAddrNl>() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Invalid Netlink sender address length",
+        ));
+    }
+
+    if sender.nl_family != AF_NETLINK as u16 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Unexpected Netlink sender address family",
+        ));
+    }
+
+    if sender.nl_pid != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Rejected Netlink message from non-kernel sender",
+        ));
+    }
+
+    Ok(())
+}
+
 /// RAII wrapper for a Netlink socket file descriptor.
 pub struct NetlinkSocket {
     fd: c_int,
@@ -79,13 +108,44 @@ impl NetlinkSocket {
         Ok(result as usize)
     }
 
-    /// Receive data from the netlink socket.
+    /// Receive data from the kernel over the netlink socket.
     pub fn recv(&self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let result = unsafe { libc::recv(self.fd, buf.as_mut_ptr() as *mut c_void, buf.len(), 0) };
+        let mut sender = SockAddrNl {
+            nl_family: 0,
+            nl_pad: 0,
+            nl_pid: 0,
+            nl_groups: 0,
+        };
+        let mut sender_len = std::mem::size_of::<SockAddrNl>() as libc::socklen_t;
+
+        // MSG_TRUNC makes Linux return the full datagram length, even when
+        // the supplied buffer is too small, allowing us to reject truncation.
+        let result = unsafe {
+            libc::recvfrom(
+                self.fd,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len(),
+                libc::MSG_TRUNC,
+                &mut sender as *mut SockAddrNl as *mut libc::sockaddr,
+                &mut sender_len,
+            )
+        };
+
         if result < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(result as usize)
+
+        validate_kernel_sender(&sender, sender_len)?;
+
+        let received = result as usize;
+        if received > buf.len() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Netlink datagram exceeds receive buffer capacity",
+            ));
+        }
+
+        Ok(received)
     }
 
     /// Poll for readability on the socket.
@@ -139,6 +199,15 @@ pub fn errno_to_outcome(
 mod tests {
     use super::*;
 
+    fn test_sender(family: u16, pid: u32) -> SockAddrNl {
+        SockAddrNl {
+            nl_family: family,
+            nl_pad: 0,
+            nl_pid: pid,
+            nl_groups: 0,
+        }
+    }
+
     #[test]
     fn socket_constants_defined() {
         assert_eq!(AF_NETLINK, 16);
@@ -146,5 +215,36 @@ mod tests {
         assert_eq!(NFNL_SUBSYS_NFTABLES, 13);
         assert_eq!(RECV_BUF_SIZE, 65536);
         assert_eq!(POLL_TIMEOUT_MS, 1000);
+    }
+
+    #[test]
+    fn accepts_kernel_sender() {
+        let sender = test_sender(AF_NETLINK as u16, 0);
+        let sender_len = std::mem::size_of::<SockAddrNl>() as libc::socklen_t;
+
+        assert!(validate_kernel_sender(&sender, sender_len).is_ok());
+    }
+
+    #[test]
+    fn rejects_non_kernel_sender() {
+        let sender = test_sender(AF_NETLINK as u16, 1234);
+        let sender_len = std::mem::size_of::<SockAddrNl>() as libc::socklen_t;
+
+        assert!(validate_kernel_sender(&sender, sender_len).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_sender_family() {
+        let sender = test_sender(libc::AF_INET as u16, 0);
+        let sender_len = std::mem::size_of::<SockAddrNl>() as libc::socklen_t;
+
+        assert!(validate_kernel_sender(&sender, sender_len).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_sender_address_length() {
+        let sender = test_sender(AF_NETLINK as u16, 0);
+
+        assert!(validate_kernel_sender(&sender, 4).is_err());
     }
 }
