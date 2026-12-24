@@ -156,7 +156,7 @@ pub fn parse_response_messages(
 
                     if flags & NLM_F_ACK_TLVS != 0 {
                         validate_extended_ack(&payload[4..])?;
-                    } else if payload.len() != 0 && payload.len() != 4 {
+                    } else if !payload.is_empty() && payload.len() != 4 {
                         return Err(NftablesNetlinkOutcome::Malformed);
                     }
 
