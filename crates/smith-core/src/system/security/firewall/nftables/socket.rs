@@ -18,11 +18,12 @@ pub const POLL_TIMEOUT_MS: i32 = 1000;
 
 // Netlink message flags
 pub const NLM_F_REQUEST: u16 = 0x1;
-pub const NLM_F_MULTI: u16 = 0x200;
+pub const NLM_F_MULTI: u16 = 0x2;
 pub const NLM_F_ACK: u16 = 0x4;
 pub const NLM_F_ECHO: u16 = 0x8;
-pub const NLM_F_DUMP: u16 = 0x2;
+pub const NLM_F_DUMP: u16 = 0x300;
 pub const NLM_F_ROOT: u16 = 0x100;
+pub const NLM_F_MATCH: u16 = 0x200;
 
 /// Socket address for netlink.
 #[repr(C)]
