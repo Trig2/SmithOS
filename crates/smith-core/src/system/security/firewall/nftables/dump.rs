@@ -1,7 +1,7 @@
 //! Shared, read-only multipart nftables dump transport.
 
 use crate::system::security::firewall::nftables::attributes::parse_attrs_checked;
-use crate::system::security::firewall::nftables::models::{NfFamily, NftablesNetlinkOutcome};
+use crate::system::security::firewall::nftables::models::{NfFamily};
 use crate::system::security::firewall::nftables::request::build_dump_request;
 use crate::system::security::firewall::nftables::response::{
     MessageKind, parse_response_messages,
