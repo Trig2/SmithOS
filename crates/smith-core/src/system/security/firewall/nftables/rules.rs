@@ -63,8 +63,8 @@ mod tests {
     #[test]
     fn parses_rule_and_preserves_family_and_position() {
         let attrs = vec![
-            (NFTA_RULE_TABLE, b"filter\\0".to_vec()),
-            (NFTA_RULE_CHAIN, b"input\\0".to_vec()),
+            (NFTA_RULE_TABLE, b"filter\0".to_vec()),
+            (NFTA_RULE_CHAIN, b"input\0".to_vec()),
             (NFTA_RULE_HANDLE, 7u64.to_be_bytes().to_vec()),
             (NFTA_RULE_POSITION, 4u64.to_be_bytes().to_vec()),
             (NFTA_RULE_EXPRESSIONS, vec![1, 2, 3]),
@@ -82,7 +82,7 @@ mod tests {
         assert!(parse_rule_attrs(NfFamily::Ipv4, vec![]).is_none());
         assert!(parse_rule_attrs(
             NfFamily::Ipv4,
-            vec![(NFTA_RULE_TABLE, b"filter\\0".to_vec())]
+            vec![(NFTA_RULE_TABLE, b"filter\0".to_vec())]
         )
         .is_none());
     }
