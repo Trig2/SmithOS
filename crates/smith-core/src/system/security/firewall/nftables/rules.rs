@@ -14,7 +14,7 @@ const NFTA_RULE_TABLE: u16 = 1;
 const NFTA_RULE_CHAIN: u16 = 2;
 const NFTA_RULE_HANDLE: u16 = 3;
 const NFTA_RULE_EXPRESSIONS: u16 = 4;
-const NFTA_RULE_POSITION: u16 = 5;
+const NFTA_RULE_POSITION: u16 = 6;
 
 /// Inspect all nftables rules. Success requires a complete NLMSG_DONE.
 pub fn inspect_rules() -> Result<Vec<NftRule>, String> {
