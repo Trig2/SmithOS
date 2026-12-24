@@ -50,7 +50,7 @@ pub fn parse_response_messages(
         let remaining = buf.len() - offset;
         // NLMSG_DONE terminates this dump. No further message in the same
         // datagram may be interpreted as part of the completed response.
-        if messages.iter().any(|message: &NetlinkMessage<'_>| message.kind == MessageKind::Done) {
+        if messages.last().is_some_and(|message| message.kind == MessageKind::Done) {
             return Err(NftablesNetlinkOutcome::Malformed);
         }
         if remaining < NlMsghdr::HEADER_SIZE {
@@ -86,9 +86,11 @@ pub fn parse_response_messages(
                     );
                     if error == 0 {
                         MessageKind::AckSuccess
-                    } else {
+                    } else if error < 0 {
                         let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
                         MessageKind::Error(errno_to_outcome(Some(errno)))
+                    } else {
+                        return Err(NftablesNetlinkOutcome::Malformed);
                     }
                 }
                 NLMSG_DONE => {
