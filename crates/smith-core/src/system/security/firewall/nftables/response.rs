@@ -48,6 +48,11 @@ pub fn parse_response_messages(
 
     while offset < buf.len() {
         let remaining = buf.len() - offset;
+        // NLMSG_DONE terminates this dump. No further message in the same
+        // datagram may be interpreted as part of the completed response.
+        if messages.iter().any(|message: &NetlinkMessage<'_>| message.kind == MessageKind::Done) {
+            return Err(NftablesNetlinkOutcome::Malformed);
+        }
         if remaining < NlMsghdr::HEADER_SIZE {
             return Err(NftablesNetlinkOutcome::Malformed);
         }
@@ -71,7 +76,9 @@ pub fn parse_response_messages(
         } else {
             match message_type {
                 NLMSG_ERROR => {
-                    if payload.len() < 4 {
+                    // struct nlmsgerr always contains the error code and the
+                    // original nlmsghdr, including for capped ACKs.
+                    if payload.len() < 4 + NlMsghdr::HEADER_SIZE {
                         return Err(NftablesNetlinkOutcome::Malformed);
                     }
                     let error = i32::from_ne_bytes(
@@ -85,19 +92,25 @@ pub fn parse_response_messages(
                     }
                 }
                 NLMSG_DONE => {
-                    // Modern kernels may append an integer dump status.
-                    if payload.len() >= 4 {
-                        let error = i32::from_ne_bytes(
-                            payload[0..4].try_into().expect("four-byte done status"),
-                        );
-                        if error < 0 {
-                            let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
-                            MessageKind::Error(errno_to_outcome(Some(errno)))
-                        } else {
-                            MessageKind::Done
+                    // NLMSG_DONE has either no status payload or an integer
+                    // status followed by optional extended-ACK attributes.
+                    // A truncated status is malformed, not successful.
+                    match payload.len() {
+                        0 => MessageKind::Done,
+                        1..=3 => return Err(NftablesNetlinkOutcome::Malformed),
+                        _ => {
+                            let error = i32::from_ne_bytes(
+                                payload[0..4].try_into().expect("four-byte done status"),
+                            );
+                            if error < 0 {
+                                let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                                MessageKind::Error(errno_to_outcome(Some(errno)))
+                            } else if error == 0 {
+                                MessageKind::Done
+                            } else {
+                                return Err(NftablesNetlinkOutcome::Malformed);
+                            }
                         }
-                    } else {
-                        MessageKind::Done
                     }
                 }
                 NLMSG_OVERRUN => MessageKind::Overrun,
@@ -213,6 +226,46 @@ mod tests {
         bytes
     }
 
+
+    fn nlmsgerr_payload(error: i32) -> Vec<u8> {
+        let mut payload = error.to_ne_bytes().to_vec();
+        // The embedded original request nlmsghdr is mandatory in nlmsgerr.
+        payload.extend_from_slice(&16u32.to_ne_bytes());
+        payload.extend_from_slice(&0u16.to_ne_bytes());
+        payload.extend_from_slice(&0u16.to_ne_bytes());
+        payload.extend_from_slice(&7u32.to_ne_bytes());
+        payload.extend_from_slice(&0u32.to_ne_bytes());
+        payload
+    }
+
+    #[test]
+    fn rejects_truncated_done_status() {
+        let datagram = message(NLMSG_DONE, 0, 7, &[0]);
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_nlmsg_error_without_embedded_header() {
+        let datagram = message(NLMSG_ERROR, 0, 7, &0i32.to_ne_bytes());
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_messages_after_done() {
+        let mut datagram = message(NLMSG_DONE, 0, 7, &[]);
+        datagram.extend(message(0x1001, NLM_F_MULTI, 7, &[]));
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
     #[test]
     fn preserves_boundaries_and_payloads_for_multiple_messages() {
         let mut datagram = message(0x1001, NLM_F_MULTI, 7, &[1, 2, 3, 4]);
@@ -227,7 +280,7 @@ mod tests {
 
     #[test]
     fn ack_is_not_dump_completion() {
-        let datagram = message(NLMSG_ERROR, 0, 7, &0i32.to_ne_bytes());
+        let datagram = message(NLMSG_ERROR, 0, 7, &nlmsgerr_payload(0));
         let parsed = parse_response_messages(&datagram, 7).unwrap();
         assert_eq!(parsed[0].kind, MessageKind::AckSuccess);
         assert_eq!(
@@ -238,7 +291,7 @@ mod tests {
 
     #[test]
     fn negative_error_errno_is_normalized() {
-        let datagram = message(NLMSG_ERROR, 0, 7, &(-libc::EACCES).to_ne_bytes());
+        let datagram = message(NLMSG_ERROR, 0, 7, &nlmsgerr_payload(-libc::EACCES));
         let parsed = parse_response_messages(&datagram, 7).unwrap();
         assert_eq!(
             parsed[0].kind,
