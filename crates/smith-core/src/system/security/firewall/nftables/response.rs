@@ -43,7 +43,7 @@ pub fn parse_response_messages(
     buf: &[u8],
     expected_seq: u32,
 ) -> Result<Vec<NetlinkMessage<'_>>, NftablesNetlinkOutcome> {
-    let mut messages = Vec::new();
+    let mut messages: Vec<NetlinkMessage<'_>> = Vec::new();
     let mut offset = 0usize;
 
     while offset < buf.len() {
