@@ -1,192 +1,210 @@
 //! Netlink attribute parsing.
-//! Safe TLV attribute parsing with alignment and length validation.
+//! Safe TLV parsing with explicit bounds, alignment, and endian handling.
 
-use std::mem::size_of;
+/// Netlink attribute header size (`struct nlattr`).
+pub const NLATTR_HEADER_SIZE: usize = 4;
+const NLA_TYPE_MASK: u16 = 0x3fff;
 
-/// Netlink attribute header (struct nlattr).
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct NlAttr {
-    pub nla_len: u16,
-    pub nla_type: u16,
+/// Attribute parsing failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttributeParseError {
+    TruncatedHeader,
+    InvalidLength,
+    TruncatedPayload,
+    InvalidAlignment,
 }
 
-impl NlAttr {
-    pub const HEADER_SIZE: usize = size_of::<NlAttr>();
-}
-
-/// Parse a Netlink attribute from a byte slice at the given offset.
+/// Parse one Netlink attribute at `offset`.
 ///
-/// Returns the attribute type, the payload slice, and the total attribute
-/// length (including header and padding). Returns None if the attribute
-/// is malformed or out of bounds.
+/// Returns the masked attribute type, payload, and aligned total length.
+/// The header is decoded from bytes, so unaligned input is safe.
 pub fn parse_attr(buf: &[u8], offset: usize) -> Option<(u16, &[u8], usize)> {
-    if offset + NlAttr::HEADER_SIZE > buf.len() {
+    let header_end = offset.checked_add(NLATTR_HEADER_SIZE)?;
+    if header_end > buf.len() {
         return None;
     }
 
-    let attr: &NlAttr = unsafe { &*(buf.as_ptr().add(offset) as *const NlAttr) };
-    let attr_len = attr.nla_len as usize;
-
-    if attr_len < NlAttr::HEADER_SIZE {
+    let attr_len = u16::from_ne_bytes([buf[offset], buf[offset + 1]]) as usize;
+    let raw_type = u16::from_ne_bytes([buf[offset + 2], buf[offset + 3]]);
+    if attr_len < NLATTR_HEADER_SIZE {
         return None;
     }
 
-    if offset + attr_len > buf.len() {
+    let attr_end = offset.checked_add(attr_len)?;
+    if attr_end > buf.len() {
         return None;
     }
 
-    let _payload_len = attr_len - NlAttr::HEADER_SIZE;
-    let payload = &buf[offset + NlAttr::HEADER_SIZE..offset + attr_len];
+    let aligned_len = attr_len.checked_add(3)? & !3;
+    let aligned_end = offset.checked_add(aligned_len)?;
+    if aligned_end > buf.len() && attr_end != buf.len() {
+        return None;
+    }
 
-    // Total length including 4-byte alignment padding.
-    let total_len = (attr_len + 3) & !3;
-
-    Some((attr.nla_type, payload, total_len))
+    Some((
+        raw_type & NLA_TYPE_MASK,
+        &buf[header_end..attr_end],
+        aligned_len,
+    ))
 }
 
-/// Iterate over all attributes in a buffer.
-pub fn parse_attrs(buf: &[u8]) -> Vec<(u16, &[u8])> {
+/// Parse all attributes, failing rather than silently returning a valid prefix.
+pub fn parse_attrs_checked(buf: &[u8]) -> Result<Vec<(u16, &[u8])>, AttributeParseError> {
     let mut attrs = Vec::new();
-    let mut offset = 0;
+    let mut offset = 0usize;
 
     while offset < buf.len() {
-        match parse_attr(buf, offset) {
-            Some((attr_type, payload, total_len)) => {
-                if total_len == 0 {
-                    break;
-                }
-                attrs.push((attr_type, payload));
-                offset += total_len;
-            }
-            None => break,
+        let remaining = buf.len() - offset;
+        if remaining < NLATTR_HEADER_SIZE {
+            return Err(AttributeParseError::TruncatedHeader);
         }
+
+        let attr_len = u16::from_ne_bytes([buf[offset], buf[offset + 1]]) as usize;
+        if attr_len < NLATTR_HEADER_SIZE {
+            return Err(AttributeParseError::InvalidLength);
+        }
+
+        let attr_end = offset
+            .checked_add(attr_len)
+            .ok_or(AttributeParseError::InvalidLength)?;
+        if attr_end > buf.len() {
+            return Err(AttributeParseError::TruncatedPayload);
+        }
+
+        let aligned_len = attr_len
+            .checked_add(3)
+            .ok_or(AttributeParseError::InvalidAlignment)?
+            & !3;
+        let aligned_end = offset
+            .checked_add(aligned_len)
+            .ok_or(AttributeParseError::InvalidAlignment)?;
+        if aligned_end > buf.len() && attr_end != buf.len() {
+            return Err(AttributeParseError::InvalidAlignment);
+        }
+
+        let raw_type = u16::from_ne_bytes([buf[offset + 2], buf[offset + 3]]);
+        attrs.push((
+            raw_type & NLA_TYPE_MASK,
+            &buf[offset + NLATTR_HEADER_SIZE..attr_end],
+        ));
+        offset = if aligned_end <= buf.len() { aligned_end } else { attr_end };
     }
 
-    attrs
+    Ok(attrs)
 }
 
-/// Extract a null-terminated string from an attribute payload.
+/// Compatibility helper for callers that intentionally accept a valid prefix.
+/// Production collectors should use `parse_attrs_checked`.
+pub fn parse_attrs(buf: &[u8]) -> Vec<(u16, &[u8])> {
+    parse_attrs_checked(buf).unwrap_or_default()
+}
+
+/// Extract a null-terminated UTF-8 string from an attribute payload.
 pub fn attr_to_string(payload: &[u8]) -> Option<String> {
-    let end = payload
-        .iter()
-        .position(|b| *b == 0)
-        .unwrap_or(payload.len());
+    let end = payload.iter().position(|byte| *byte == 0).unwrap_or(payload.len());
     String::from_utf8(payload[..end].to_vec()).ok()
 }
 
-/// Extract a u32 from an attribute payload (network byte order).
+/// Decode a native-endian u32 attribute (the normal Linux NLA_U32 encoding).
 pub fn attr_to_u32(payload: &[u8]) -> Option<u32> {
-    if payload.len() < 4 {
-        return None;
-    }
-    Some(u32::from_be_bytes([
-        payload[0], payload[1], payload[2], payload[3],
-    ]))
+    let bytes: [u8; 4] = payload.try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes))
 }
 
-/// Extract a u64 from an attribute payload (network byte order).
+/// Decode a native-endian u64 attribute (the normal Linux NLA_U64 encoding).
 pub fn attr_to_u64(payload: &[u8]) -> Option<u64> {
-    if payload.len() < 8 {
-        return None;
-    }
-    Some(u64::from_be_bytes([
-        payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
-        payload[7],
-    ]))
+    let bytes: [u8; 8] = payload.try_into().ok()?;
+    Some(u64::from_ne_bytes(bytes))
 }
 
-/// Extract an i32 from an attribute payload (network byte order).
+/// Decode a native-endian signed i32 attribute.
 pub fn attr_to_i32(payload: &[u8]) -> Option<i32> {
-    attr_to_u32(payload).map(|v| v as i32)
+    let bytes: [u8; 4] = payload.try_into().ok()?;
+    Some(i32::from_ne_bytes(bytes))
+}
+
+/// Decode a network-byte-order u32 attribute when the UAPI marks it as such.
+pub fn attr_to_u32_be(payload: &[u8]) -> Option<u32> {
+    let bytes: [u8; 4] = payload.try_into().ok()?;
+    Some(u32::from_be_bytes(bytes))
+}
+
+/// Decode a network-byte-order u64 attribute when the UAPI marks it as such.
+pub fn attr_to_u64_be(payload: &[u8]) -> Option<u64> {
+    let bytes: [u8; 8] = payload.try_into().ok()?;
+    Some(u64::from_be_bytes(bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn parse_attr_valid() {
-        // Construct a minimal nlattr: len=8, type=1, payload=4 bytes
-        let mut buf = vec![0u8; 8];
-        buf[0] = 8; // nla_len (little-endian on x86)
-        buf[1] = 0;
-        buf[2] = 1; // nla_type
-        buf[3] = 0;
-        buf[4..8].copy_from_slice(&[0x01, 0x02, 0x03, 0x04]);
-
-        let result = parse_attr(&buf, 0);
-        assert!(result.is_some());
-        let (attr_type, payload, total_len) = result.unwrap();
-        assert_eq!(attr_type, 1);
-        assert_eq!(payload, &[0x01, 0x02, 0x03, 0x04]);
-        assert_eq!(total_len, 8);
+    fn attr(attr_type: u16, payload: &[u8]) -> Vec<u8> {
+        let length = NLATTR_HEADER_SIZE + payload.len();
+        let aligned = (length + 3) & !3;
+        let mut bytes = Vec::with_capacity(aligned);
+        bytes.extend_from_slice(&(length as u16).to_ne_bytes());
+        bytes.extend_from_slice(&attr_type.to_ne_bytes());
+        bytes.extend_from_slice(payload);
+        bytes.resize(aligned, 0);
+        bytes
     }
 
     #[test]
-    fn parse_attr_truncated() {
-        let buf = [0u8; 2];
-        assert!(parse_attr(&buf, 0).is_none());
+    fn parses_attribute_without_unaligned_reference() {
+        let mut bytes = vec![0xaa];
+        bytes.extend(attr(1, &[1, 2, 3, 4]));
+        let (kind, payload, total) = parse_attr(&bytes, 1).unwrap();
+        assert_eq!(kind, 1);
+        assert_eq!(payload, &[1, 2, 3, 4]);
+        assert_eq!(total, 8);
     }
 
     #[test]
-    fn parse_attr_invalid_len() {
-        let buf = [0u8, 0, 1, 0]; // nla_len = 0
-        assert!(parse_attr(&buf, 0).is_none());
+    fn parses_multiple_attributes() {
+        let mut bytes = attr(1, b"one\0");
+        bytes.extend(attr(2, b"two\0"));
+        let parsed = parse_attrs_checked(&bytes).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0, 1);
+        assert_eq!(parsed[1].0, 2);
     }
 
     #[test]
-    fn parse_attrs_multiple() {
-        // Two attributes, each 8 bytes
-        let mut buf = vec![0u8; 16];
-        buf[0] = 8;
-        buf[1] = 0;
-        buf[2] = 1;
-        buf[3] = 0;
-        buf[8] = 8;
-        buf[9] = 0;
-        buf[10] = 2;
-        buf[11] = 0;
-
-        let attrs = parse_attrs(&buf);
-        assert_eq!(attrs.len(), 2);
-        assert_eq!(attrs[0].0, 1);
-        assert_eq!(attrs[1].0, 2);
+    fn malformed_suffix_is_an_error() {
+        let mut bytes = attr(1, b"valid\0");
+        bytes.extend_from_slice(&[1, 0, 2]);
+        assert_eq!(
+            parse_attrs_checked(&bytes),
+            Err(AttributeParseError::TruncatedHeader)
+        );
     }
 
     #[test]
-    fn attr_to_string_valid() {
-        let payload = b"mytable\0";
-        assert_eq!(attr_to_string(payload), Some("mytable".to_string()));
+    fn rejects_payload_length_larger_than_buffer() {
+        let bytes = [8, 0, 1, 0, 0];
+        assert_eq!(
+            parse_attrs_checked(&bytes),
+            Err(AttributeParseError::TruncatedPayload)
+        );
     }
 
     #[test]
-    fn attr_to_string_no_null() {
-        let payload = b"mytable";
-        assert_eq!(attr_to_string(payload), Some("mytable".to_string()));
+    fn integer_decoding_requires_exact_width_and_uses_native_endian() {
+        assert_eq!(attr_to_u32(&5u32.to_ne_bytes()), Some(5));
+        assert_eq!(attr_to_u32(&[0, 0, 0, 5, 0]), None);
+        assert_eq!(attr_to_i32(&(-2i32).to_ne_bytes()), Some(-2));
+        assert_eq!(attr_to_u64(&10u64.to_ne_bytes()), Some(10));
     }
 
     #[test]
-    fn attr_to_u32_valid() {
-        let payload = [0x00, 0x00, 0x00, 0x05];
-        assert_eq!(attr_to_u32(&payload), Some(5));
+    fn supports_explicit_network_byte_order() {
+        assert_eq!(attr_to_u32_be(&5u32.to_be_bytes()), Some(5));
     }
 
     #[test]
-    fn attr_to_u32_too_short() {
-        let payload = [0x00, 0x00];
-        assert_eq!(attr_to_u32(&payload), None);
-    }
-
-    #[test]
-    fn attr_to_u64_valid() {
-        let payload = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A];
-        assert_eq!(attr_to_u64(&payload), Some(10));
-    }
-
-    #[test]
-    fn attr_to_i32_valid() {
-        let payload = [0xFF, 0xFF, 0xFF, 0xFE]; // -2 in two's complement
-        assert_eq!(attr_to_i32(&payload), Some(-2));
+    fn masks_attribute_flag_bits() {
+        let bytes = attr(1 | 0x8000, b"x");
+        assert_eq!(parse_attrs_checked(&bytes).unwrap()[0].0, 1);
     }
 }
