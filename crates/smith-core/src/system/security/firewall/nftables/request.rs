@@ -84,40 +84,41 @@ mod tests {
         assert!(!buf.is_empty());
         assert!(buf.len() >= NlMsghdr::HEADER_SIZE + NfGenMsg::HEADER_SIZE);
 
-        // Parse back the header
-        let hdr: &NlMsghdr = unsafe { &*(buf.as_ptr() as *const NlMsghdr) };
         assert_eq!(
-            hdr.nlmsg_type,
+            u32::from_ne_bytes(buf[0..4].try_into().unwrap()) as usize,
+            buf.len()
+        );
+        assert_eq!(
+            u16::from_ne_bytes(buf[4..6].try_into().unwrap()),
             (NFNL_SUBSYS_NFTABLES as u16) << 8 | NFT_MSG_GETTABLE
         );
-        assert_eq!(hdr.nlmsg_seq, 1);
-        assert_eq!(hdr.nlmsg_pid, 1234);
-        assert!(hdr.nlmsg_flags & NLM_F_REQUEST != 0);
-        assert_eq!(hdr.nlmsg_flags & NLM_F_DUMP, NLM_F_DUMP);
+        let flags = u16::from_ne_bytes(buf[6..8].try_into().unwrap());
+        assert_eq!(u32::from_ne_bytes(buf[8..12].try_into().unwrap()), 1);
+        assert_eq!(u32::from_ne_bytes(buf[12..16].try_into().unwrap()), 1234);
+        assert!(flags & NLM_F_REQUEST != 0);
+        assert_eq!(flags & NLM_F_DUMP, NLM_F_DUMP);
     }
 
     #[test]
     fn build_getchain_request() {
         let buf = build_dump_request(NFT_MSG_GETCHAIN, 2, 5678);
-        let hdr: &NlMsghdr = unsafe { &*(buf.as_ptr() as *const NlMsghdr) };
         assert_eq!(
-            hdr.nlmsg_type,
+            u16::from_ne_bytes(buf[4..6].try_into().unwrap()),
             (NFNL_SUBSYS_NFTABLES as u16) << 8 | NFT_MSG_GETCHAIN
         );
-        assert_eq!(hdr.nlmsg_seq, 2);
-        assert_eq!(hdr.nlmsg_pid, 5678);
+        assert_eq!(u32::from_ne_bytes(buf[8..12].try_into().unwrap()), 2);
+        assert_eq!(u32::from_ne_bytes(buf[12..16].try_into().unwrap()), 5678);
     }
 
     #[test]
     fn build_getrule_request() {
         let buf = build_dump_request(NFT_MSG_GETRULE, 3, 9012);
-        let hdr: &NlMsghdr = unsafe { &*(buf.as_ptr() as *const NlMsghdr) };
         assert_eq!(
-            hdr.nlmsg_type,
+            u16::from_ne_bytes(buf[4..6].try_into().unwrap()),
             (NFNL_SUBSYS_NFTABLES as u16) << 8 | NFT_MSG_GETRULE
         );
-        assert_eq!(hdr.nlmsg_seq, 3);
-        assert_eq!(hdr.nlmsg_pid, 9012);
+        assert_eq!(u32::from_ne_bytes(buf[8..12].try_into().unwrap()), 3);
+        assert_eq!(u32::from_ne_bytes(buf[12..16].try_into().unwrap()), 9012);
     }
 
     #[test]
