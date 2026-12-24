@@ -329,10 +329,9 @@ pub fn discover_firewalls() -> SmithResult<FirewallDiscoveryResult> {
 
     // nftables: file-based detection, then live Netlink overlay if detected
     let nftables_info = inspect_nftables();
-    let nftables_detected = matches!(
-        nftables_info.status,
-        FirewallStatus::Inactive | FirewallStatus::Active
-    );
+    // File-based detection can intentionally classify an installed framework
+    // as Unknown. That must not suppress the independent live inspection.
+    let nftables_detected = nftables_info.status != FirewallStatus::NotInstalled;
 
     // firewalld: file-based detection, then live D-Bus overlay if detected
     let firewalld_info = inspect_firewalld();
