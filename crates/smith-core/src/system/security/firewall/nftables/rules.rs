@@ -38,7 +38,7 @@ fn parse_rule_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<NftR
             NFTA_RULE_TABLE => table = attr_to_string(&payload),
             NFTA_RULE_CHAIN => chain = attr_to_string(&payload),
             NFTA_RULE_HANDLE => handle = attr_to_u64_be(&payload),
-            NFTA_RULE_POSITION => position = attr_to_u64(&payload),
+            NFTA_RULE_POSITION => position = attr_to_u64_be(&payload),
             NFTA_RULE_EXPRESSIONS => {
                 // Presence is intentionally not treated as proof of enforcement.
                 // Expression decoding is outside this read-only discovery layer.
