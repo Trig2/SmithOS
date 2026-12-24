@@ -60,7 +60,7 @@ pub fn build_dump_request(msg_type: u16, seq: u32, pid: u32) -> Vec<u8> {
     let hdr = NlMsghdr {
         nlmsg_len: (size_of::<NlMsghdr>() + size_of::<NfGenMsg>()) as u32,
         nlmsg_type,
-        nlmsg_flags: NLM_F_REQUEST | NLM_F_DUMP | NLM_F_ROOT | NLM_F_MULTI,
+        nlmsg_flags: NLM_F_REQUEST | NLM_F_DUMP,
         nlmsg_seq: seq,
         nlmsg_pid: pid,
     };
@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(hdr.nlmsg_seq, 1);
         assert_eq!(hdr.nlmsg_pid, 1234);
         assert!(hdr.nlmsg_flags & NLM_F_REQUEST != 0);
-        assert!(hdr.nlmsg_flags & NLM_F_DUMP != 0);
+        assert_eq!(hdr.nlmsg_flags & NLM_F_DUMP, NLM_F_DUMP);
     }
 
     #[test]
