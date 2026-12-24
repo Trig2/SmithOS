@@ -101,8 +101,8 @@ mod tests {
     #[test]
     fn parses_regular_chain_with_family() {
         let attrs = vec![
-            (NFTA_CHAIN_NAME, b"mychain\\0".to_vec()),
-            (NFTA_CHAIN_TABLE, b"mytable\\0".to_vec()),
+            (NFTA_CHAIN_NAME, b"mychain\0".to_vec()),
+            (NFTA_CHAIN_TABLE, b"mytable\0".to_vec()),
         ];
         let chain = parse_chain_attrs(NfFamily::Ipv6, attrs).unwrap();
         assert_eq!(chain.name, "mychain");
@@ -115,11 +115,11 @@ mod tests {
     fn parses_base_chain_hook_attributes() {
         let mut hook = attr(NFTA_HOOK_HOOKNUM, &1u32.to_be_bytes());
         hook.extend(attr(NFTA_HOOK_PRIORITY, &(-5i32).to_be_bytes()));
-        hook.extend(attr(NFTA_HOOK_DEV, b"eth0\\0"));
+        hook.extend(attr(NFTA_HOOK_DEV, b"eth0\0"));
         let attrs = vec![
-            (NFTA_CHAIN_NAME, b"input\\0".to_vec()),
-            (NFTA_CHAIN_TABLE, b"filter\\0".to_vec()),
-            (NFTA_CHAIN_TYPE, b"filter\\0".to_vec()),
+            (NFTA_CHAIN_NAME, b"input\0".to_vec()),
+            (NFTA_CHAIN_TABLE, b"filter\0".to_vec()),
+            (NFTA_CHAIN_TYPE, b"filter\0".to_vec()),
             (NFTA_CHAIN_HOOK, hook),
             (NFTA_CHAIN_POLICY, 1u32.to_be_bytes().to_vec()),
         ];
@@ -134,8 +134,8 @@ mod tests {
     #[test]
     fn rejects_malformed_nested_hook_attributes() {
         let attrs = vec![
-            (NFTA_CHAIN_NAME, b"input\\0".to_vec()),
-            (NFTA_CHAIN_TABLE, b"filter\\0".to_vec()),
+            (NFTA_CHAIN_NAME, b"input\0".to_vec()),
+            (NFTA_CHAIN_TABLE, b"filter\0".to_vec()),
             (NFTA_CHAIN_HOOK, vec![1, 0, 2]),
         ];
         assert!(parse_chain_attrs(NfFamily::Inet, attrs).is_none());
@@ -146,7 +146,7 @@ mod tests {
         assert!(parse_chain_attrs(NfFamily::Inet, vec![]).is_none());
         assert!(parse_chain_attrs(
             NfFamily::Inet,
-            vec![(NFTA_CHAIN_NAME, b"chain\\0".to_vec())]
+            vec![(NFTA_CHAIN_NAME, b"chain\0".to_vec())]
         )
         .is_none());
     }
