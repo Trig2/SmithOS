@@ -159,19 +159,10 @@ fn inspect_nftables_live() -> FirewallInfo {
     } else {
         NftablesStatus::TablesOnly
     };
-    // Determine FirewallStatus from NftablesStatus.
-    let (fw_status, live_verified) = match nftables_status {
-        NftablesStatus::RulesDiscovered => (FirewallStatus::Active, true),
-        NftablesStatus::BaseChainsDiscovered => (FirewallStatus::Active, true),
-        NftablesStatus::ChainsWithoutRules => (FirewallStatus::Active, true),
-        NftablesStatus::TablesOnly => (FirewallStatus::Active, true),
-        NftablesStatus::NoTables => (FirewallStatus::Inactive, true),
-        NftablesStatus::PermissionDenied => (FirewallStatus::PermissionDenied, false),
-        NftablesStatus::KernelUnavailable => (FirewallStatus::Unavailable, false),
-        NftablesStatus::IncompleteDump => (FirewallStatus::Unknown, false),
-        NftablesStatus::Malformed => (FirewallStatus::Unknown, false),
-        NftablesStatus::Unknown => (FirewallStatus::Unknown, false),
-    };
+    // Discovering nftables objects does not establish that traffic is
+    // traversing an enforcing base chain. Keep enforcement status unknown.
+    let fw_status = FirewallStatus::Unknown;
+    let live_verified = false;
 
     let inspection = NftablesInspection {
         tables,
@@ -182,7 +173,7 @@ fn inspect_nftables_live() -> FirewallInfo {
     };
 
     let details = Some(format!(
-        "tables={}, chains={}, rules={}, base_chains={}",
+        "tables={}, chains={}, rules={}, base_chains={}; enforcement status not established by object discovery",
         inspection.tables.len(),
         inspection.chains.len(),
         inspection.rules.len(),
