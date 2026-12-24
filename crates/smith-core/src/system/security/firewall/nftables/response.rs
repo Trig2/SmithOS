@@ -173,7 +173,11 @@ pub fn evaluate_dump(summaries: &[MessageSummary], _expected_done: bool) -> Nfta
     }
 
     if summaries.iter().any(|summary| matches!(summary, MessageSummary::Done)) {
-        NftablesNetlinkOutcome::NoRuleset
+        if summaries.iter().any(|summary| matches!(summary, MessageSummary::Data)) {
+            NftablesNetlinkOutcome::ActiveWithRuleset
+        } else {
+            NftablesNetlinkOutcome::NoRuleset
+        }
     } else {
         NftablesNetlinkOutcome::IncompleteDump
     }
