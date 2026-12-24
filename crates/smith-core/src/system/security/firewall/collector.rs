@@ -44,14 +44,14 @@ fn inspect_nftables() -> FirewallInfo {
     let mut status = FirewallStatus::NotInstalled;
 
     if systemd_unit_exists("nftables.service") {
-        status = FirewallStatus::Inactive;
+        status = FirewallStatus::Unknown;
         details.push("systemd unit nftables.service present".to_string());
     }
 
     if path_exists("/etc/nftables.conf") {
         details.push("config /etc/nftables.conf present".to_string());
         if status == FirewallStatus::NotInstalled {
-            status = FirewallStatus::Inactive;
+            status = FirewallStatus::Unknown;
         }
     }
 
@@ -70,7 +70,7 @@ fn inspect_nftables() -> FirewallInfo {
     FirewallInfo {
         framework: FirewallFramework::Nftables,
         status,
-        source: "systemd unit + config + binary checks".to_string(),
+        source: "systemd unit + config + binary presence checks".to_string(),
         details: if details.is_empty() {
             None
         } else {
@@ -257,7 +257,7 @@ fn inspect_firewalld() -> FirewallInfo {
     FirewallInfo {
         framework: FirewallFramework::Firewalld,
         status,
-        source: "systemd unit + config + binary + D-Bus service file checks".to_string(),
+        source: "systemd unit + config + binary + D-Bus service file presence checks".to_string(),
         details: if details.is_empty() {
             None
         } else {
