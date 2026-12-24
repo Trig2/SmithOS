@@ -1,6 +1,7 @@
 //! Netlink response parsing for nftables queries.
 //! Preserves message boundaries and classifies multipart dump outcomes.
 
+use crate::system::security::firewall::nftables::attributes::parse_attrs_checked;
 use crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome;
 use crate::system::security::firewall::nftables::request::{
     NLMSG_DONE, NLMSG_ERROR, NLMSG_OVERRUN, NlMsghdr,
@@ -10,7 +11,26 @@ use crate::system::security::firewall::nftables::socket::errno_to_outcome;
 /// Netlink header flags.
 const NLM_F_MULTI: u16 = 0x02;
 const NLM_F_DUMP_INTR: u16 = 0x10;
+const NLM_F_CAPPED: u16 = 0x100;
+const NLM_F_ACK_TLVS: u16 = 0x200;
 const NLMSG_ALIGNTO: usize = 4;
+const NLMSG_HDRLEN: usize = NlMsghdr::HEADER_SIZE;
+const NLMSGERR_HDRLEN: usize = 4 + NLMSG_HDRLEN;
+
+fn aligned_len(length: usize) -> Result<usize, NftablesNetlinkOutcome> {
+    length
+        .checked_add(NLMSG_ALIGNTO - 1)
+        .map(|value| value & !(NLMSG_ALIGNTO - 1))
+        .ok_or(NftablesNetlinkOutcome::Malformed)
+}
+
+/// Validate the structure of an extended ACK attribute sequence.
+fn validate_extended_ack(attrs: &[u8]) -> Result<(), NftablesNetlinkOutcome> {
+    if attrs.is_empty() || parse_attrs_checked(attrs).is_err() {
+        return Err(NftablesNetlinkOutcome::Malformed);
+    }
+    Ok(())
+}
 
 /// Classification of an individual Netlink message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,14 +96,44 @@ pub fn parse_response_messages(
         } else {
             match message_type {
                 NLMSG_ERROR => {
-                    // struct nlmsgerr always contains the error code and the
-                    // original nlmsghdr, including for capped ACKs.
-                    if payload.len() < 4 + NlMsghdr::HEADER_SIZE {
+                    // struct nlmsgerr contains the status and original request
+                    // header. An uncapped error also echoes the request payload;
+                    // extended ACK attributes, when present, follow that echo.
+                    if payload.len() < NLMSGERR_HDRLEN {
                         return Err(NftablesNetlinkOutcome::Malformed);
                     }
+
                     let error = i32::from_ne_bytes(
                         payload[0..4].try_into().expect("four-byte error field"),
                     );
+                    let original_header = &payload[4..NLMSGERR_HDRLEN];
+                    let original_length = u32::from_ne_bytes(
+                        original_header[0..4]
+                            .try_into()
+                            .expect("four-byte original message length"),
+                    ) as usize;
+                    if original_length < NLMSG_HDRLEN {
+                        return Err(NftablesNetlinkOutcome::Malformed);
+                    }
+
+                    let echoed_payload_len = if flags & NLM_F_CAPPED != 0 {
+                        0
+                    } else {
+                        aligned_len(original_length - NLMSG_HDRLEN)?
+                    };
+                    let attrs_offset = NLMSGERR_HDRLEN
+                        .checked_add(echoed_payload_len)
+                        .ok_or(NftablesNetlinkOutcome::Malformed)?;
+                    if attrs_offset > payload.len() {
+                        return Err(NftablesNetlinkOutcome::Malformed);
+                    }
+
+                    if flags & NLM_F_ACK_TLVS != 0 {
+                        validate_extended_ack(&payload[attrs_offset..])?;
+                    } else if attrs_offset != payload.len() {
+                        return Err(NftablesNetlinkOutcome::Malformed);
+                    }
+
                     if error == 0 {
                         MessageKind::AckSuccess
                     } else if error < 0 {
@@ -94,25 +144,29 @@ pub fn parse_response_messages(
                     }
                 }
                 NLMSG_DONE => {
-                    // NLMSG_DONE has either no status payload or an integer
-                    // status followed by optional extended-ACK attributes.
-                    // A truncated status is malformed, not successful.
-                    match payload.len() {
-                        0 => MessageKind::Done,
-                        1..=3 => return Err(NftablesNetlinkOutcome::Malformed),
-                        _ => {
-                            let error = i32::from_ne_bytes(
-                                payload[0..4].try_into().expect("four-byte done status"),
-                            );
-                            if error < 0 {
-                                let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
-                                MessageKind::Error(errno_to_outcome(Some(errno)))
-                            } else if error == 0 {
-                                MessageKind::Done
-                            } else {
-                                return Err(NftablesNetlinkOutcome::Malformed);
-                            }
-                        }
+                    // Dump completion carries an optional status integer and,
+                    // when NLM_F_ACK_TLVS is set, a validated attribute stream.
+                    let error = match payload.len() {
+                        0 if flags & NLM_F_ACK_TLVS == 0 => 0,
+                        0..=3 => return Err(NftablesNetlinkOutcome::Malformed),
+                        _ => i32::from_ne_bytes(
+                            payload[0..4].try_into().expect("four-byte done status"),
+                        ),
+                    };
+
+                    if flags & NLM_F_ACK_TLVS != 0 {
+                        validate_extended_ack(&payload[4..])?;
+                    } else if payload.len() != 0 && payload.len() != 4 {
+                        return Err(NftablesNetlinkOutcome::Malformed);
+                    }
+
+                    if error < 0 {
+                        let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                        MessageKind::Error(errno_to_outcome(Some(errno)))
+                    } else if error == 0 {
+                        MessageKind::Done
+                    } else {
+                        return Err(NftablesNetlinkOutcome::Malformed);
                     }
                 }
                 NLMSG_OVERRUN => MessageKind::Overrun,
@@ -232,12 +286,104 @@ mod tests {
     fn nlmsgerr_payload(error: i32) -> Vec<u8> {
         let mut payload = error.to_ne_bytes().to_vec();
         // The embedded original request nlmsghdr is mandatory in nlmsgerr.
-        payload.extend_from_slice(&16u32.to_ne_bytes());
+        payload.extend_from_slice(&20u32.to_ne_bytes());
         payload.extend_from_slice(&0u16.to_ne_bytes());
         payload.extend_from_slice(&0u16.to_ne_bytes());
         payload.extend_from_slice(&7u32.to_ne_bytes());
         payload.extend_from_slice(&0u32.to_ne_bytes());
+        // Original request payload (nfgenmsg).
+        payload.extend_from_slice(&[0, 0, 0, 0]);
         payload
+    }
+
+    fn ext_ack_attr() -> Vec<u8> {
+        // nlattr: length 6, type NLMSGERR_ATTR_MSG (1), "x\\0", padding.
+        vec![6, 0, 1, 0, b'x', 0, 0, 0]
+    }
+
+    #[test]
+    fn accepts_done_with_declared_extended_ack_attributes() {
+        let mut payload = 0i32.to_ne_bytes().to_vec();
+        payload.extend(ext_ack_attr());
+        let datagram = message(NLMSG_DONE, NLM_F_ACK_TLVS, 7, &payload);
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(parsed[0].kind, MessageKind::Done);
+    }
+
+    #[test]
+    fn rejects_done_extended_ack_without_flag() {
+        let mut payload = 0i32.to_ne_bytes().to_vec();
+        payload.extend(ext_ack_attr());
+        let datagram = message(NLMSG_DONE, 0, 7, &payload);
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_done_extended_ack_attributes() {
+        let mut payload = 0i32.to_ne_bytes().to_vec();
+        payload.extend_from_slice(&[2, 0, 1, 0]);
+        let datagram = message(NLMSG_DONE, NLM_F_ACK_TLVS, 7, &payload);
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn accepts_capped_error_with_extended_ack_attributes() {
+        let mut payload = nlmsgerr_payload(0);
+        payload.truncate(NLMSGERR_HDRLEN);
+        payload.extend(ext_ack_attr());
+        let datagram = message(
+            NLMSG_ERROR,
+            NLM_F_CAPPED | NLM_F_ACK_TLVS,
+            7,
+            &payload,
+        );
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(parsed[0].kind, MessageKind::AckSuccess);
+    }
+
+    #[test]
+    fn accepts_uncapped_error_with_echoed_request_and_extended_ack() {
+        let mut payload = nlmsgerr_payload(-libc::EACCES);
+        payload.extend(ext_ack_attr());
+        let datagram = message(NLMSG_ERROR, NLM_F_ACK_TLVS, 7, &payload);
+        let parsed = parse_response_messages(&datagram, 7).unwrap();
+        assert_eq!(
+            parsed[0].kind,
+            MessageKind::Error(NftablesNetlinkOutcome::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn rejects_error_extended_ack_without_flag() {
+        let mut payload = nlmsgerr_payload(0);
+        payload.extend(ext_ack_attr());
+        let datagram = message(NLMSG_ERROR, 0, 7, &payload);
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_error_extended_ack_with_truncated_attributes() {
+        let mut payload = nlmsgerr_payload(0);
+        payload.extend_from_slice(&[2, 0, 1, 0]);
+        let datagram = message(
+            NLMSG_ERROR,
+            NLM_F_ACK_TLVS,
+            7,
+            &payload,
+        );
+        assert_eq!(
+            parse_response_messages(&datagram, 7),
+            Err(NftablesNetlinkOutcome::Malformed)
+        );
     }
 
     #[test]
