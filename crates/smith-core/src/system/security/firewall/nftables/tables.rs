@@ -1,7 +1,7 @@
 //! nftables table inspection via a validated read-only Netlink dump.
 
 use crate::system::security::firewall::nftables::attributes::{
-    attr_to_string, attr_to_u32, attr_to_u64,
+    attr_to_string, attr_to_u32_be, attr_to_u64_be,
 };
 use crate::system::security::firewall::nftables::dump::collect_dump;
 use crate::system::security::firewall::nftables::models::{NfFamily, NftTable};
@@ -32,8 +32,8 @@ fn parse_table_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<Nft
     for (kind, payload) in attrs {
         match kind {
             NFTA_TABLE_NAME => name = attr_to_string(&payload),
-            NFTA_TABLE_HANDLE => handle = attr_to_u64(&payload),
-            NFTA_TABLE_USE => use_count = attr_to_u32(&payload),
+            NFTA_TABLE_HANDLE => handle = attr_to_u64_be(&payload),
+            NFTA_TABLE_USE => use_count = attr_to_u32_be(&payload),
             _ => {}
         }
     }
@@ -65,8 +65,8 @@ mod tests {
     fn parses_table_and_preserves_family() {
         let attrs = vec![
             (NFTA_TABLE_NAME, b"filter\\0".to_vec()),
-            (NFTA_TABLE_HANDLE, 42u64.to_ne_bytes().to_vec()),
-            (NFTA_TABLE_USE, 3u32.to_ne_bytes().to_vec()),
+            (NFTA_TABLE_HANDLE, 42u64.to_be_bytes().to_vec()),
+            (NFTA_TABLE_USE, 3u32.to_be_bytes().to_vec()),
         ];
         let table = parse_table_attrs(NfFamily::Inet, attrs).unwrap();
         assert_eq!(table.name, "filter");
