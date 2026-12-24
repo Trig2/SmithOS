@@ -3,75 +3,16 @@
 //! Never modifies firewall rules or configuration.
 
 use crate::system::security::firewall::models::{FirewallFramework, FirewallInfo, FirewallStatus};
-use libc::{c_int, c_void};
-use std::ptr;
-
-/// Netlink protocol family.
-const AF_NETLINK: c_int = 16;
-/// Netfilter netlink subsystem.
-const NETLINK_NETFILTER: c_int = 12;
-/// nftables subsystem within netfilter.
-const NFNL_SUBSYS_NFTABLES: c_int = 13;
-
-/// nftables message types (from nf_tables.h enum nf_tables_msg_types).
-#[allow(dead_code)]
-const NFT_MSG_NEWTABLE: u16 = 0;
-const NFT_MSG_GETTABLE: u16 = 1;
-#[allow(dead_code)]
-const NFT_MSG_GETCHAIN: u16 = 4;
-#[allow(dead_code)]
-const NFT_MSG_GETRULE: u16 = 8;
-#[allow(dead_code)]
-const NFT_MSG_DELTABLE: u16 = 2;
-
-/// Netlink message flags.
-const NLM_F_REQUEST: u16 = 1;
-#[allow(dead_code)]
-const NLM_F_ACK: u16 = 4;
-const NLM_F_DUMP: u16 = 2;
-const NLM_F_MULTI: u16 = 0x200;
-const NLM_F_ROOT: u16 = 0x100;
-
-/// Netlink message types.
-#[allow(dead_code)]
-const NLMSG_NOOP: u16 = 0x1;
-const NLMSG_ERROR: u16 = 0x2;
-const NLMSG_DONE: u16 = 0x3;
-const NLMSG_OVERRUN: u16 = 0x4;
-
-/// Socket address for netlink.
-#[repr(C)]
-struct sockaddr_nl {
-    nl_family: u16,
-    nl_pad: u16,
-    nl_pid: u32,
-    nl_groups: u32,
-}
-
-/// Netlink message header.
-#[repr(C)]
-struct nlmsghdr {
-    nlmsg_len: u32,
-    nlmsg_type: u16,
-    nlmsg_flags: u16,
-    nlmsg_seq: u32,
-    nlmsg_pid: u32,
-}
-
-/// Netlink error message payload.
-#[repr(C)]
-struct nlmsgerr {
-    error: i32,
-    msg: nlmsghdr,
-}
-
-/// Netfilter generic message header.
-#[repr(C)]
-struct nfgenmsg {
-    nfgen_family: u8,
-    version: u8,
-    res_id: u16,
-}
+use crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome as SafeOutcome;
+use crate::system::security::firewall::nftables::request::{
+    NFT_MSG_GETTABLE, NFT_MSG_NEWTABLE, build_dump_request,
+};
+use crate::system::security::firewall::nftables::response::{
+    MessageKind, NetlinkMessage, parse_response_messages,
+};
+use crate::system::security::firewall::nftables::socket::{
+    NFNL_SUBSYS_NFTABLES, NetlinkSocket, POLL_TIMEOUT_MS, RECV_BUF_SIZE, io_error_to_outcome,
+};
 
 /// Outcome of nftables netlink inspection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,270 +141,185 @@ pub fn inspect_nftables_netlink() -> FirewallInfo {
     }
 }
 
+/// Determine whether a netlink message type is an nftables table dump entry.
+fn is_nftables_dump_entry(message_type: u16) -> bool {
+    message_type == ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE
+}
+
+/// Scan parsed dump messages, updating the table count and completion flag.
+fn scan_dump_messages(
+    messages: &[NetlinkMessage<'_>],
+    table_count: &mut usize,
+    completed: &mut bool,
+) -> Result<(), NftablesNetlinkOutcome> {
+    for message in messages {
+        if *completed {
+            return Err(NftablesNetlinkOutcome::Malformed);
+        }
+        match message.kind {
+            MessageKind::Data => {
+                if !is_nftables_dump_entry(message.message_type) {
+                    return Err(NftablesNetlinkOutcome::Malformed);
+                }
+                *table_count += 1;
+            }
+            MessageKind::AckSuccess => {}
+            MessageKind::Done => {
+                *completed = true;
+            }
+            MessageKind::Overrun | MessageKind::Interrupted => {
+                return Err(NftablesNetlinkOutcome::IncompleteDump);
+            }
+            MessageKind::Error(outcome) => return Err(map_outcome(outcome)),
+        }
+    }
+    Ok(())
+}
+
+/// Classify the final state of a nftables dump.
+fn classify_dump_end(table_count: usize, completed: bool) -> NftablesNetlinkOutcome {
+    if !completed {
+        return NftablesNetlinkOutcome::IncompleteDump;
+    }
+    if table_count > 0 {
+        NftablesNetlinkOutcome::ActiveWithRuleset
+    } else {
+        NftablesNetlinkOutcome::NoRuleset
+    }
+}
+
+/// Map a safe netlink outcome to the legacy outcome type.
+fn map_outcome(outcome: SafeOutcome) -> NftablesNetlinkOutcome {
+    match outcome {
+        SafeOutcome::ActiveWithRuleset => NftablesNetlinkOutcome::ActiveWithRuleset,
+        SafeOutcome::NoRuleset => NftablesNetlinkOutcome::NoRuleset,
+        SafeOutcome::KernelUnavailable => NftablesNetlinkOutcome::KernelUnavailable,
+        SafeOutcome::PermissionDenied => NftablesNetlinkOutcome::PermissionDenied,
+        SafeOutcome::InspectionFailed => NftablesNetlinkOutcome::InspectionFailed,
+        SafeOutcome::Unknown => NftablesNetlinkOutcome::Unknown,
+        SafeOutcome::IncompleteDump => NftablesNetlinkOutcome::IncompleteDump,
+        SafeOutcome::Malformed => NftablesNetlinkOutcome::Malformed,
+    }
+}
+
+/// Map an I/O error to an nftables outcome.
+fn map_io_error(error: &std::io::Error) -> NftablesNetlinkOutcome {
+    map_outcome(io_error_to_outcome(error))
+}
+
 /// Query nftables via Netlink socket.
 ///
 /// Sends an NFT_MSG_GETTABLE dump request and parses the multipart
 /// response to determine whether tables are present.
 fn query_nftables_netlink() -> Result<NftablesNetlinkOutcome, String> {
-    // Create a NETLINK_NETFILTER socket.
-    let sock = unsafe {
-        libc::socket(
-            AF_NETLINK,
-            libc::SOCK_RAW | libc::SOCK_CLOEXEC,
-            NETLINK_NETFILTER,
-        )
+    let socket = match NetlinkSocket::new() {
+        Ok(socket) => socket,
+        Err(error) => return Ok(map_io_error(&error)),
     };
-    if sock < 0 {
-        let err = std::io::Error::last_os_error();
-        return match err.raw_os_error() {
-            Some(libc::EPERM) | Some(libc::EACCES) => Ok(NftablesNetlinkOutcome::PermissionDenied),
-            Some(libc::EAFNOSUPPORT) | Some(libc::EINVAL) => {
-                Ok(NftablesNetlinkOutcome::KernelUnavailable)
-            }
-            _ => Ok(NftablesNetlinkOutcome::KernelUnavailable),
-        };
+    let sequence = 1u32;
+    let request = build_dump_request(NFT_MSG_GETTABLE, sequence, std::process::id());
+
+    match socket.send(&request) {
+        Ok(sent) if sent == request.len() => {}
+        Ok(_) => return Ok(NftablesNetlinkOutcome::InspectionFailed),
+        Err(error) => return Ok(map_io_error(&error)),
     }
 
-    // Ensure the socket is closed when we're done.
-    let _socket_guard = SocketGuard { fd: sock };
-
-    // Build the netlink address for kernel (pid 0, groups 0).
-    let addr = sockaddr_nl {
-        nl_family: AF_NETLINK as u16,
-        nl_pad: 0,
-        nl_pid: 0,
-        nl_groups: 0,
-    };
-
-    // Build the NFT_MSG_GETTABLE dump request.
-    // Sequence number for request-response correlation.
-    let seq = 1u32;
-    let pid = unsafe { libc::getpid() } as u32;
-
-    let msg_type = (NFNL_SUBSYS_NFTABLES as u16) << 8 | NFT_MSG_GETTABLE;
-    let hdr = nlmsghdr {
-        nlmsg_len: (std::mem::size_of::<nlmsghdr>() + std::mem::size_of::<nfgenmsg>()) as u32,
-        nlmsg_type: msg_type,
-        nlmsg_flags: NLM_F_REQUEST | NLM_F_DUMP | NLM_F_ROOT,
-        nlmsg_seq: seq,
-        nlmsg_pid: pid,
-    };
-    let genmsg = nfgenmsg {
-        nfgen_family: libc::AF_UNSPEC as u8,
-        version: 0,
-        res_id: 0,
-    };
-
-    let mut buf = [0u8; 4096];
-    let hdr_size = std::mem::size_of::<nlmsghdr>();
-    let genmsg_size = std::mem::size_of::<nfgenmsg>();
-    let total_len = hdr_size + genmsg_size;
-
-    unsafe {
-        ptr::copy_nonoverlapping(
-            &hdr as *const nlmsghdr as *const u8,
-            buf.as_mut_ptr(),
-            hdr_size,
-        );
-        ptr::copy_nonoverlapping(
-            &genmsg as *const nfgenmsg as *const u8,
-            buf.as_mut_ptr().add(hdr_size),
-            genmsg_size,
-        );
-        // Fix up the nlmsg_len field
-        *(buf.as_mut_ptr() as *mut u32) = total_len as u32;
-    }
-
-    // Send the query to the kernel.
-    let send_result = unsafe {
-        libc::sendto(
-            sock,
-            buf.as_ptr() as *const c_void,
-            total_len,
-            0,
-            &addr as *const sockaddr_nl as *const libc::sockaddr,
-            std::mem::size_of::<sockaddr_nl>() as libc::socklen_t,
-        )
-    };
-
-    if send_result < 0 {
-        let err = std::io::Error::last_os_error();
-        return match err.raw_os_error() {
-            Some(libc::EPERM) | Some(libc::EACCES) => Ok(NftablesNetlinkOutcome::PermissionDenied),
-            _ => Ok(NftablesNetlinkOutcome::InspectionFailed),
-        };
-    }
-
-    // Receive multipart response.
     let mut table_count = 0usize;
-    let mut received_done = false;
-    let mut recv_buf = [0u8; 65536];
+    let mut completed = false;
+    let mut receive_buffer = [0u8; RECV_BUF_SIZE];
 
     loop {
-        let recv_result = unsafe {
-            libc::recv(
-                sock,
-                recv_buf.as_mut_ptr() as *mut c_void,
-                recv_buf.len(),
-                0,
-            )
+        match socket.poll(POLL_TIMEOUT_MS) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => return Ok(map_io_error(&error)),
+        }
+
+        let received = match socket.recv(&mut receive_buffer) {
+            Ok(0) => break,
+            Ok(received) => received,
+            Err(error) => return Ok(map_io_error(&error)),
         };
 
-        if recv_result < 0 {
-            let err = std::io::Error::last_os_error();
-            return match err.raw_os_error() {
-                Some(libc::EPERM) | Some(libc::EACCES) => {
-                    Ok(NftablesNetlinkOutcome::PermissionDenied)
-                }
-                _ => Ok(NftablesNetlinkOutcome::InspectionFailed),
-            };
-        }
-
-        let response_len = recv_result as usize;
-        if response_len == 0 {
-            // No more data.
-            break;
-        }
-
-        // Parse all messages in this response chunk.
-        let mut offset = 0usize;
-        while offset < response_len {
-            if offset + std::mem::size_of::<nlmsghdr>() > response_len {
-                return Ok(NftablesNetlinkOutcome::Malformed);
-            }
-
-            let hdr: &nlmsghdr = unsafe { &*(recv_buf.as_ptr().add(offset) as *const nlmsghdr) };
-
-            // Validate sequence number.
-            if hdr.nlmsg_seq != seq {
-                return Ok(NftablesNetlinkOutcome::Malformed);
-            }
-
-            // Check for NLMSG_ERROR.
-            if hdr.nlmsg_type == NLMSG_ERROR {
-                if offset + std::mem::size_of::<nlmsgerr>() > response_len {
-                    return Ok(NftablesNetlinkOutcome::Malformed);
-                }
-                let err_msg: &nlmsgerr =
-                    unsafe { &*(recv_buf.as_ptr().add(offset) as *const nlmsgerr) };
-                let err = err_msg.error;
-                if err == 0 {
-                    // Success acknowledgement (NLMSG_DONE semantics for dump).
-                    if hdr.nlmsg_flags & NLM_F_MULTI != 0 {
-                        offset += hdr.nlmsg_len as usize;
-                        continue;
-                    }
-                    received_done = true;
-                    break;
-                } else if err == -(libc::EPERM) || err == -(libc::EACCES) {
-                    return Ok(NftablesNetlinkOutcome::PermissionDenied);
-                } else if err == -(libc::EAFNOSUPPORT) || err == -(libc::EINVAL) {
-                    return Ok(NftablesNetlinkOutcome::KernelUnavailable);
-                } else if err == -(libc::ENOENT) {
-                    return Ok(NftablesNetlinkOutcome::NoRuleset);
-                } else {
-                    return Ok(NftablesNetlinkOutcome::InspectionFailed);
-                }
-            }
-
-            // Check for NLMSG_DONE.
-            if hdr.nlmsg_type == NLMSG_DONE {
-                received_done = true;
-                break;
-            }
-
-            // Check for NLMSG_OVERRUN.
-            if hdr.nlmsg_type == NLMSG_OVERRUN {
-                return Ok(NftablesNetlinkOutcome::IncompleteDump);
-            }
-
-            // Check if this is an NFT_MSG_GETTABLE response.
-            // The message type should be (NFNL_SUBSYS_NFTABLES << 8) | NFT_MSG_GETTABLE
-            // or (NFNL_SUBSYS_NFTABLES << 8) | (NFT_MSG_GETTABLE + 0x1000) for multipart.
-            let expected_type = (NFNL_SUBSYS_NFTABLES as u16) << 8 | NFT_MSG_GETTABLE;
-            let expected_type_no_echo = expected_type | 0x1000;
-
-            if hdr.nlmsg_type == expected_type || hdr.nlmsg_type == expected_type_no_echo {
-                // A table was received - count it.
-                table_count += 1;
-            }
-
-            // Advance to next message.
-            if hdr.nlmsg_len == 0 || hdr.nlmsg_len as usize > response_len - offset {
-                return Ok(NftablesNetlinkOutcome::Malformed);
-            }
-
-            let next_offset = offset + hdr.nlmsg_len as usize;
-            if next_offset > response_len {
-                return Ok(NftablesNetlinkOutcome::Malformed);
-            }
-
-            // Check if there are more messages in this dump.
-            if hdr.nlmsg_flags & NLM_F_MULTI == 0 {
-                // No more multipart messages in this chunk.
-                break; // exit inner loop
-            }
-
-            offset = next_offset;
-        }
-
-        if received_done {
-            break;
-        }
-
-        // If we haven't received DONE yet, try to receive more data.
-        // But set a timeout to avoid blocking forever.
-        // Use a non-blocking check.
-        let mut pollfd = libc::pollfd {
-            fd: sock,
-            events: libc::POLLIN,
-            revents: 0,
+        let messages = match parse_response_messages(&receive_buffer[..received], sequence) {
+            Ok(messages) => messages,
+            Err(outcome) => return Ok(map_outcome(outcome)),
         };
-        let poll_result = unsafe { libc::poll(&mut pollfd, 1, 100) };
-        if poll_result <= 0 {
-            // Timeout or error - assume dump is complete.
+
+        if let Err(outcome) = scan_dump_messages(&messages, &mut table_count, &mut completed) {
+            return Ok(outcome);
+        }
+        if completed {
             break;
         }
     }
 
-    if table_count > 0 {
-        Ok(NftablesNetlinkOutcome::ActiveWithRuleset)
-    } else {
-        Ok(NftablesNetlinkOutcome::NoRuleset)
-    }
-}
-
-/// RAII guard for netlink socket file descriptor.
-struct SocketGuard {
-    fd: c_int,
-}
-
-impl Drop for SocketGuard {
-    fn drop(&mut self) {
-        if self.fd >= 0 {
-            unsafe { libc::close(self.fd) };
-        }
-    }
+    Ok(classify_dump_end(table_count, completed))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::security::firewall::nftables::request::{
+        NLMSG_DONE, NLMSG_ERROR, NLMSG_OVERRUN,
+    };
+    use crate::system::security::firewall::nftables::socket::{
+        AF_NETLINK, NETLINK_NETFILTER, NLM_F_ACK, NLM_F_DUMP, NLM_F_MULTI, NLM_F_REQUEST,
+        NLM_F_ROOT,
+    };
+
+    fn data_message(message_type: u16) -> NetlinkMessage<'static> {
+        NetlinkMessage {
+            offset: 0,
+            message_type,
+            flags: NLM_F_MULTI,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::Data,
+        }
+    }
+
+    fn done_message() -> NetlinkMessage<'static> {
+        NetlinkMessage {
+            offset: 0,
+            message_type: NLMSG_DONE,
+            flags: 0,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::Done,
+        }
+    }
+
+    fn error_message(outcome: SafeOutcome) -> NetlinkMessage<'static> {
+        NetlinkMessage {
+            offset: 0,
+            message_type: NLMSG_ERROR,
+            flags: 0,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::Error(outcome),
+        }
+    }
 
     #[test]
     fn netlink_constants_defined() {
         assert_eq!(AF_NETLINK, 16);
         assert_eq!(NETLINK_NETFILTER, 12);
-        assert_eq!(NFNL_SUBSYS_NFTABLES, 13);
+        assert_eq!(NFNL_SUBSYS_NFTABLES, 10);
         assert_eq!(NLM_F_REQUEST, 1);
         assert_eq!(NLM_F_ACK, 4);
-        assert_eq!(NLM_F_DUMP, 2);
-        assert_eq!(NLM_F_MULTI, 0x200);
+        assert_eq!(NLM_F_DUMP, 0x300);
+        assert_eq!(NLM_F_MULTI, 0x2);
+        assert_eq!(NLM_F_ROOT, 0x100);
         assert_eq!(NLMSG_ERROR, 0x2);
         assert_eq!(NLMSG_DONE, 0x3);
+        assert_eq!(NLMSG_OVERRUN, 0x4);
         assert_eq!(NFT_MSG_GETTABLE, 1);
         assert_eq!(NFT_MSG_NEWTABLE, 0);
-        assert_eq!(NFT_MSG_DELTABLE, 2);
     }
 
     #[test]
@@ -500,5 +356,206 @@ mod tests {
             NftablesNetlinkOutcome::Malformed,
             NftablesNetlinkOutcome::Malformed
         ));
+    }
+
+    #[test]
+    fn nftables_dump_entry_detects_newtable_only() {
+        let newtable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE;
+        let gettable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_GETTABLE;
+        let deltable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | 2;
+
+        assert!(is_nftables_dump_entry(newtable));
+        assert!(!is_nftables_dump_entry(gettable));
+        assert!(!is_nftables_dump_entry(deltable));
+        assert!(!is_nftables_dump_entry(newtable | 0x1000));
+        assert!(!is_nftables_dump_entry(0));
+    }
+
+    #[test]
+    fn scan_counts_newtable_and_completes_on_done() {
+        let newtable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE;
+        let messages = [
+            data_message(newtable),
+            data_message(newtable),
+            done_message(),
+        ];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        scan_dump_messages(&messages, &mut table_count, &mut completed).unwrap();
+
+        assert_eq!(table_count, 2);
+        assert!(completed);
+        assert_eq!(
+            classify_dump_end(table_count, completed),
+            NftablesNetlinkOutcome::ActiveWithRuleset
+        );
+    }
+
+    #[test]
+    fn scan_empty_dump_completes_without_tables() {
+        let messages = [done_message()];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        scan_dump_messages(&messages, &mut table_count, &mut completed).unwrap();
+
+        assert_eq!(table_count, 0);
+        assert!(completed);
+        assert_eq!(
+            classify_dump_end(table_count, completed),
+            NftablesNetlinkOutcome::NoRuleset
+        );
+    }
+
+    #[test]
+    fn incomplete_dump_is_not_reported_as_active_or_empty() {
+        assert_eq!(
+            classify_dump_end(0, false),
+            NftablesNetlinkOutcome::IncompleteDump
+        );
+        assert_eq!(
+            classify_dump_end(3, false),
+            NftablesNetlinkOutcome::IncompleteDump
+        );
+    }
+
+    #[test]
+    fn scan_rejects_gettable_response_messages() {
+        let gettable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_GETTABLE;
+        let messages = [data_message(gettable)];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        let result = scan_dump_messages(&messages, &mut table_count, &mut completed);
+
+        assert_eq!(result, Err(NftablesNetlinkOutcome::Malformed));
+        assert_eq!(table_count, 0);
+        assert!(!completed);
+    }
+
+    #[test]
+    fn scan_propagates_kernel_errors() {
+        let messages = [error_message(SafeOutcome::PermissionDenied)];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        let result = scan_dump_messages(&messages, &mut table_count, &mut completed);
+
+        assert_eq!(result, Err(NftablesNetlinkOutcome::PermissionDenied));
+    }
+
+    #[test]
+    fn scan_treats_overrun_as_incomplete() {
+        let messages = [NetlinkMessage {
+            offset: 0,
+            message_type: NLMSG_OVERRUN,
+            flags: 0,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::Overrun,
+        }];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        let result = scan_dump_messages(&messages, &mut table_count, &mut completed);
+
+        assert_eq!(result, Err(NftablesNetlinkOutcome::IncompleteDump));
+    }
+
+    #[test]
+    fn dump_request_uses_full_dump_flags() {
+        let request = build_dump_request(NFT_MSG_GETTABLE, 7, 42);
+        let flags = u16::from_ne_bytes(request[6..8].try_into().unwrap());
+
+        assert_eq!(flags, NLM_F_REQUEST | NLM_F_DUMP);
+        assert_eq!(flags, 0x301);
+        assert_ne!(flags, 0x103);
+    }
+
+    #[test]
+    fn scan_rejects_messages_after_done() {
+        let newtable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE;
+        let messages = [done_message(), data_message(newtable)];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        let result = scan_dump_messages(&messages, &mut table_count, &mut completed);
+
+        assert_eq!(result, Err(NftablesNetlinkOutcome::Malformed));
+        assert_eq!(table_count, 0);
+        assert!(completed);
+    }
+
+    #[test]
+    fn scan_treats_interrupted_as_incomplete() {
+        let newtable = ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE;
+        let messages = [NetlinkMessage {
+            offset: 0,
+            message_type: newtable,
+            flags: NLM_F_MULTI,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::Interrupted,
+        }];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        let result = scan_dump_messages(&messages, &mut table_count, &mut completed);
+
+        assert_eq!(result, Err(NftablesNetlinkOutcome::IncompleteDump));
+    }
+
+    #[test]
+    fn scan_ignores_ack_success_and_requires_done() {
+        let messages = [NetlinkMessage {
+            offset: 0,
+            message_type: NLMSG_ERROR,
+            flags: 0,
+            sequence: 1,
+            port_id: 0,
+            payload: &[],
+            kind: MessageKind::AckSuccess,
+        }];
+        let mut table_count = 0usize;
+        let mut completed = false;
+
+        scan_dump_messages(&messages, &mut table_count, &mut completed).unwrap();
+
+        assert_eq!(table_count, 0);
+        assert!(!completed);
+        assert_eq!(
+            classify_dump_end(table_count, completed),
+            NftablesNetlinkOutcome::IncompleteDump
+        );
+    }
+
+    #[test]
+    fn map_io_error_preserves_invalid_data_and_os_errors() {
+        let invalid = std::io::Error::new(std::io::ErrorKind::InvalidData, "bad sender");
+        assert_eq!(map_io_error(&invalid), NftablesNetlinkOutcome::Malformed);
+
+        let eperm = std::io::Error::from_raw_os_error(libc::EPERM);
+        assert_eq!(
+            map_io_error(&eperm),
+            NftablesNetlinkOutcome::PermissionDenied
+        );
+
+        let eafnosupport = std::io::Error::from_raw_os_error(libc::EAFNOSUPPORT);
+        assert_eq!(
+            map_io_error(&eafnosupport),
+            NftablesNetlinkOutcome::KernelUnavailable
+        );
+
+        let enoent = std::io::Error::from_raw_os_error(libc::ENOENT);
+        assert_eq!(map_io_error(&enoent), NftablesNetlinkOutcome::NoRuleset);
+
+        let unknown = std::io::Error::other("synthetic failure");
+        assert_eq!(
+            map_io_error(&unknown),
+            NftablesNetlinkOutcome::InspectionFailed
+        );
     }
 }

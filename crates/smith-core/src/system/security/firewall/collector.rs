@@ -11,7 +11,9 @@ use crate::system::security::firewall::models::{
     FirewallStatus,
 };
 use crate::system::security::firewall::nftables::chains::inspect_chains;
-use crate::system::security::firewall::nftables::models::{NftablesInspection, NftablesStatus};
+use crate::system::security::firewall::nftables::models::{
+    NftablesInspection, NftablesNetlinkOutcome, NftablesStatus,
+};
 use crate::system::security::firewall::nftables::rules::inspect_rules;
 use crate::system::security::firewall::nftables::tables::inspect_tables;
 use std::path::Path;
@@ -82,6 +84,30 @@ fn inspect_nftables() -> FirewallInfo {
     }
 }
 
+/// Map a typed nftables dump error outcome to firewall and nftables statuses.
+fn map_dump_error_status(outcome: NftablesNetlinkOutcome) -> (FirewallStatus, NftablesStatus) {
+    match outcome {
+        NftablesNetlinkOutcome::PermissionDenied => (
+            FirewallStatus::PermissionDenied,
+            NftablesStatus::PermissionDenied,
+        ),
+        NftablesNetlinkOutcome::KernelUnavailable => (
+            FirewallStatus::Unavailable,
+            NftablesStatus::KernelUnavailable,
+        ),
+        NftablesNetlinkOutcome::IncompleteDump => {
+            (FirewallStatus::Unknown, NftablesStatus::IncompleteDump)
+        }
+        NftablesNetlinkOutcome::Malformed => (FirewallStatus::Unknown, NftablesStatus::Malformed),
+        NftablesNetlinkOutcome::NoRuleset
+        | NftablesNetlinkOutcome::InspectionFailed
+        | NftablesNetlinkOutcome::Unknown
+        | NftablesNetlinkOutcome::ActiveWithRuleset => {
+            (FirewallStatus::Unknown, NftablesStatus::Unknown)
+        }
+    }
+}
+
 /// Perform live nftables Netlink inspection.
 ///
 /// Executes NFT_MSG_GETTABLE, NFT_MSG_GETCHAIN, and NFT_MSG_GETRULE
@@ -94,13 +120,14 @@ fn inspect_nftables_live() -> FirewallInfo {
     let tables = match inspect_tables() {
         Ok(t) => t,
         Err(e) => {
+            let (fw_status, nft_status) = map_dump_error_status(e.outcome);
             let detail = format!("table query failed: {}", e);
             return firewall_info_from_status(
-                FirewallStatus::Unknown,
+                fw_status,
                 "Netlink nftables subsystem (NFT_MSG_GETTABLE)".to_string(),
                 Some(detail),
                 false,
-                NftablesStatus::Unknown,
+                nft_status,
                 Vec::new(),
                 Vec::new(),
                 0,
@@ -115,13 +142,14 @@ fn inspect_nftables_live() -> FirewallInfo {
             (c, count)
         }
         Err(e) => {
+            let (fw_status, nft_status) = map_dump_error_status(e.outcome);
             let detail = format!("chain query failed: {}", e);
             return firewall_info_from_status(
-                FirewallStatus::Unknown,
+                fw_status,
                 "Netlink nftables subsystem (NFT_MSG_GETCHAIN)".to_string(),
                 Some(detail),
                 false,
-                NftablesStatus::Unknown,
+                nft_status,
                 tables,
                 Vec::new(),
                 0,
@@ -133,13 +161,14 @@ fn inspect_nftables_live() -> FirewallInfo {
     let rules = match inspect_rules() {
         Ok(r) => r,
         Err(e) => {
+            let (fw_status, nft_status) = map_dump_error_status(e.outcome);
             let detail = format!("rule query failed: {}", e);
             return firewall_info_from_status(
-                FirewallStatus::Unknown,
+                fw_status,
                 "Netlink nftables subsystem (NFT_MSG_GETRULE)".to_string(),
                 Some(detail),
                 false,
-                NftablesStatus::Unknown,
+                nft_status,
                 tables,
                 chains,
                 base_chain_count,
@@ -413,7 +442,10 @@ mod tests {
         assert_eq!(info.framework, FirewallFramework::Nftables);
         assert!(matches!(
             info.status,
-            FirewallStatus::NotInstalled | FirewallStatus::Inactive | FirewallStatus::Active | FirewallStatus::Unknown
+            FirewallStatus::NotInstalled
+                | FirewallStatus::Inactive
+                | FirewallStatus::Active
+                | FirewallStatus::Unknown
         ));
         assert!(!info.live_verified);
         assert_eq!(info.inspection_method, "file-based");
@@ -465,5 +497,39 @@ mod tests {
     #[test]
     fn systemd_unit_exists_nonexistent() {
         assert!(!systemd_unit_exists("nonexistent.service"));
+    }
+
+    #[test]
+    fn map_dump_error_status_preserves_typed_outcomes() {
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::PermissionDenied),
+            (
+                FirewallStatus::PermissionDenied,
+                NftablesStatus::PermissionDenied
+            )
+        );
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::KernelUnavailable),
+            (
+                FirewallStatus::Unavailable,
+                NftablesStatus::KernelUnavailable
+            )
+        );
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::IncompleteDump),
+            (FirewallStatus::Unknown, NftablesStatus::IncompleteDump)
+        );
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::Malformed),
+            (FirewallStatus::Unknown, NftablesStatus::Malformed)
+        );
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::NoRuleset),
+            (FirewallStatus::Unknown, NftablesStatus::Unknown)
+        );
+        assert_eq!(
+            map_dump_error_status(NftablesNetlinkOutcome::InspectionFailed),
+            (FirewallStatus::Unknown, NftablesStatus::Unknown)
+        );
     }
 }

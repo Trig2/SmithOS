@@ -70,7 +70,10 @@ pub fn parse_response_messages(
         let remaining = buf.len() - offset;
         // NLMSG_DONE terminates this dump. No further message in the same
         // datagram may be interpreted as part of the completed response.
-        if messages.last().is_some_and(|message| message.kind == MessageKind::Done) {
+        if messages
+            .last()
+            .is_some_and(|message| message.kind == MessageKind::Done)
+        {
             return Err(NftablesNetlinkOutcome::Malformed);
         }
         if remaining < NlMsghdr::HEADER_SIZE {
@@ -137,7 +140,9 @@ pub fn parse_response_messages(
                     if error == 0 {
                         MessageKind::AckSuccess
                     } else if error < 0 {
-                        let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                        let errno = error
+                            .checked_abs()
+                            .ok_or(NftablesNetlinkOutcome::Malformed)?;
                         MessageKind::Error(errno_to_outcome(Some(errno)))
                     } else {
                         return Err(NftablesNetlinkOutcome::Malformed);
@@ -161,7 +166,9 @@ pub fn parse_response_messages(
                     }
 
                     if error < 0 {
-                        let errno = error.checked_abs().ok_or(NftablesNetlinkOutcome::Malformed)?;
+                        let errno = error
+                            .checked_abs()
+                            .ok_or(NftablesNetlinkOutcome::Malformed)?;
                         MessageKind::Error(errno_to_outcome(Some(errno)))
                     } else if error == 0 {
                         MessageKind::Done
@@ -241,8 +248,14 @@ pub fn evaluate_dump(summaries: &[MessageSummary], _expected_done: bool) -> Nfta
         }
     }
 
-    if summaries.iter().any(|summary| matches!(summary, MessageSummary::Done)) {
-        if summaries.iter().any(|summary| matches!(summary, MessageSummary::Data)) {
+    if summaries
+        .iter()
+        .any(|summary| matches!(summary, MessageSummary::Done))
+    {
+        if summaries
+            .iter()
+            .any(|summary| matches!(summary, MessageSummary::Data))
+        {
             NftablesNetlinkOutcome::ActiveWithRuleset
         } else {
             NftablesNetlinkOutcome::NoRuleset
@@ -281,7 +294,6 @@ mod tests {
         }
         bytes
     }
-
 
     fn nlmsgerr_payload(error: i32) -> Vec<u8> {
         let mut payload = error.to_ne_bytes().to_vec();
@@ -337,12 +349,7 @@ mod tests {
         let mut payload = nlmsgerr_payload(0);
         payload.truncate(NLMSGERR_HDRLEN);
         payload.extend(ext_ack_attr());
-        let datagram = message(
-            NLMSG_ERROR,
-            NLM_F_CAPPED | NLM_F_ACK_TLVS,
-            7,
-            &payload,
-        );
+        let datagram = message(NLMSG_ERROR, NLM_F_CAPPED | NLM_F_ACK_TLVS, 7, &payload);
         let parsed = parse_response_messages(&datagram, 7).unwrap();
         assert_eq!(parsed[0].kind, MessageKind::AckSuccess);
     }
@@ -374,12 +381,7 @@ mod tests {
     fn rejects_error_extended_ack_with_truncated_attributes() {
         let mut payload = nlmsgerr_payload(0);
         payload.extend_from_slice(&[2, 0, 1, 0]);
-        let datagram = message(
-            NLMSG_ERROR,
-            NLM_F_ACK_TLVS,
-            7,
-            &payload,
-        );
+        let datagram = message(NLMSG_ERROR, NLM_F_ACK_TLVS, 7, &payload);
         assert_eq!(
             parse_response_messages(&datagram, 7),
             Err(NftablesNetlinkOutcome::Malformed)

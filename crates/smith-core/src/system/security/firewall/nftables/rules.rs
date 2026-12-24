@@ -1,14 +1,13 @@
 //! nftables rule inspection via a validated read-only Netlink dump.
 //! Rule expressions are retained as an observation only, not interpreted.
 
-use crate::system::security::firewall::nftables::attributes::{
-    attr_to_string, attr_to_u64_be,
+use crate::system::security::firewall::nftables::attributes::{attr_to_string, attr_to_u64_be};
+use crate::system::security::firewall::nftables::dump::{NftablesDumpError, collect_dump};
+use crate::system::security::firewall::nftables::models::{
+    NfFamily, NftRule, NftablesNetlinkOutcome,
 };
-use crate::system::security::firewall::nftables::dump::collect_dump;
-use crate::system::security::firewall::nftables::models::{NfFamily, NftRule};
-use crate::system::security::firewall::nftables::request::{
-    NFT_MSG_GETRULE, NFT_MSG_NEWRULE,
-};
+use crate::system::security::firewall::nftables::request::{NFT_MSG_GETRULE, NFT_MSG_NEWRULE};
+use crate::system::security::firewall::nftables::socket::NFNL_SUBSYS_NFTABLES;
 
 const NFTA_RULE_TABLE: u16 = 1;
 const NFTA_RULE_CHAIN: u16 = 2;
@@ -17,14 +16,22 @@ const NFTA_RULE_EXPRESSIONS: u16 = 4;
 const NFTA_RULE_POSITION: u16 = 6;
 
 /// Inspect all nftables rules. Success requires a complete NLMSG_DONE.
-pub fn inspect_rules() -> Result<Vec<NftRule>, String> {
-    collect_dump(NFT_MSG_GETRULE, (13 << 8) | NFT_MSG_NEWRULE, 3)?
-        .into_iter()
-        .map(|entry| {
-            parse_rule_attrs(entry.family, entry.attributes)
-                .ok_or_else(|| "nftables rule response is missing required attributes".to_string())
+pub fn inspect_rules() -> Result<Vec<NftRule>, NftablesDumpError> {
+    collect_dump(
+        NFT_MSG_GETRULE,
+        ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWRULE,
+        3,
+    )?
+    .into_iter()
+    .map(|entry| {
+        parse_rule_attrs(entry.family, entry.attributes).ok_or_else(|| {
+            NftablesDumpError::new(
+                NftablesNetlinkOutcome::Malformed,
+                "nftables rule response is missing required attributes",
+            )
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn parse_rule_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<NftRule> {
@@ -80,10 +87,12 @@ mod tests {
     #[test]
     fn rejects_rule_without_table_or_chain() {
         assert!(parse_rule_attrs(NfFamily::Ipv4, vec![]).is_none());
-        assert!(parse_rule_attrs(
-            NfFamily::Ipv4,
-            vec![(NFTA_RULE_TABLE, b"filter\0".to_vec())]
-        )
-        .is_none());
+        assert!(
+            parse_rule_attrs(
+                NfFamily::Ipv4,
+                vec![(NFTA_RULE_TABLE, b"filter\0".to_vec())]
+            )
+            .is_none()
+        );
     }
 }

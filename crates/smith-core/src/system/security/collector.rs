@@ -169,7 +169,16 @@ impl SecurityDiscovery for LinuxSecurityCollector {
         if !self.config.inspect_firewall {
             return Ok(FirewallDiscoveryResult::new());
         }
-        crate::system::security::firewall::collector::discover_firewalls()
+        tokio::task::spawn_blocking(
+            crate::system::security::firewall::collector::discover_firewalls,
+        )
+        .await
+        .unwrap_or_else(|e| {
+            Err(crate::errors::SmithError::security(format!(
+                "firewall blocking task failed: {}",
+                e
+            )))
+        })
     }
 
     async fn listening_services(&self) -> SmithResult<ListeningServiceDiscoveryResult> {
@@ -201,12 +210,6 @@ impl SecurityDiscovery for LinuxSecurityCollector {
         } else {
             InspectionOutcome::Disabled
         };
-        let permissions_outcome = if self.config.inspect_permissions {
-            InspectionOutcome::Completed
-        } else {
-            InspectionOutcome::Disabled
-        };
-
         let users = if self.config.discover_users {
             self.users().await?
         } else {
@@ -226,6 +229,11 @@ impl SecurityDiscovery for LinuxSecurityCollector {
             self.inspect_permissions(Vec::new()).await?
         } else {
             Vec::new()
+        };
+        let permissions_outcome = match self.config.inspect_permissions {
+            false => InspectionOutcome::Disabled,
+            true if permissions.is_empty() => InspectionOutcome::Partial,
+            true => InspectionOutcome::Completed,
         };
         let privileged_processes = self.privileged_processes().await?;
         let authentication = self.authentication().await?;
@@ -405,6 +413,48 @@ mod tests {
         };
         let c = LinuxSecurityCollector::new(config);
         assert!(!c.config.inspect_firewall);
+    }
+
+    #[tokio::test]
+    async fn collector_permissions_enabled_without_paths_is_partial() {
+        let config = SecurityConfig {
+            discover_users: false,
+            discover_groups: false,
+            discover_sessions: false,
+            inspect_sudo: false,
+            inspect_capabilities: false,
+            inspect_permissions: true,
+            inspect_privileged_processes: false,
+            discover_authentication: false,
+            inspect_firewall: false,
+            discover_listening_services: false,
+            ..SecurityConfig::default()
+        };
+        let collector = LinuxSecurityCollector::new(config);
+        let snapshot = collector.snapshot().await.unwrap();
+        assert!(snapshot.permissions.is_empty());
+        assert_eq!(snapshot.permissions_outcome, InspectionOutcome::Partial);
+    }
+
+    #[tokio::test]
+    async fn collector_permissions_disabled_is_disabled() {
+        let config = SecurityConfig {
+            discover_users: false,
+            discover_groups: false,
+            discover_sessions: false,
+            inspect_sudo: false,
+            inspect_capabilities: false,
+            inspect_permissions: false,
+            inspect_privileged_processes: false,
+            discover_authentication: false,
+            inspect_firewall: false,
+            discover_listening_services: false,
+            ..SecurityConfig::default()
+        };
+        let collector = LinuxSecurityCollector::new(config);
+        let snapshot = collector.snapshot().await.unwrap();
+        assert!(snapshot.permissions.is_empty());
+        assert_eq!(snapshot.permissions_outcome, InspectionOutcome::Disabled);
     }
 
     #[test]

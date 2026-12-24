@@ -150,6 +150,8 @@ pub struct SecurityConfig {
     pub discover_authentication: bool,
     pub inspect_firewall: bool,
     pub discover_listening_services: bool,
+    #[serde(default)]
+    pub inspection_interval_secs: u64,
 }
 
 #[allow(clippy::derivable_impls)]
@@ -168,6 +170,7 @@ impl Default for SecurityConfig {
             discover_authentication: false,
             inspect_firewall: false,
             discover_listening_services: false,
+            inspection_interval_secs: 60,
         }
     }
 }
@@ -285,5 +288,19 @@ mod tests {
         let parsed: SmithConfig = toml::from_str(&toml_str).unwrap();
         assert_eq!(parsed.runtime.startup_timeout_secs, 30);
         assert_eq!(parsed.logging.level, "info");
+    }
+
+    #[test]
+    fn security_config_inspection_interval_defaults_and_round_trips() {
+        let default: SecurityConfig = SecurityConfig::default();
+        assert_eq!(default.inspection_interval_secs, 60);
+
+        let config = SecurityConfig {
+            inspection_interval_secs: 7,
+            ..SecurityConfig::default()
+        };
+        let serialized = toml::to_string(&config).unwrap();
+        let parsed: SecurityConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(parsed.inspection_interval_secs, 7);
     }
 }

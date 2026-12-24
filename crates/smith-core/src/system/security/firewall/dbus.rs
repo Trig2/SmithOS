@@ -92,6 +92,15 @@ pub fn inspect_firewalld_dbus() -> FirewallInfo {
             inspection_method: "dbus".to_string(),
             nftables_inspection: None,
         },
+        Ok(FirewalldDbusOutcome::Unavailable) => FirewallInfo {
+            framework: FirewallFramework::Firewalld,
+            status: FirewallStatus::Unavailable,
+            source: "D-Bus org.fedoraproject.FirewallD1".to_string(),
+            details: Some("firewalld D-Bus inspection unavailable".to_string()),
+            live_verified: false,
+            inspection_method: "dbus".to_string(),
+            nftables_inspection: None,
+        },
         Err(e) => FirewallInfo {
             framework: FirewallFramework::Firewalld,
             status: FirewallStatus::Unknown,
@@ -124,48 +133,67 @@ pub fn inspect_firewalld_dbus() -> FirewallInfo {
     }
 }
 
-/// Query firewalld via D-Bus using zbus.
+/// Classify a `zbus::Error` into a typed firewalld D-Bus outcome without
+/// relying on error-message string matching.
+#[cfg(feature = "systemd")]
+fn classify_zbus_error(error: &zbus::Error) -> FirewalldDbusOutcome {
+    match error {
+        zbus::Error::FDO(fdo_err) => match fdo_err.as_ref() {
+            zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_) => {
+                FirewalldDbusOutcome::Inactive
+            }
+            zbus::fdo::Error::AccessDenied(_) | zbus::fdo::Error::AuthFailed(_) => {
+                FirewalldDbusOutcome::PermissionDenied
+            }
+            _ => FirewalldDbusOutcome::ConnectionFailure,
+        },
+        zbus::Error::MethodError(name, _, _) => match name.as_str() {
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner" => FirewalldDbusOutcome::Inactive,
+            "org.freedesktop.DBus.Error.AccessDenied" | "org.freedesktop.DBus.Error.AuthFailed" => {
+                FirewalldDbusOutcome::PermissionDenied
+            }
+            _ => FirewalldDbusOutcome::Malformed,
+        },
+        zbus::Error::InputOutput(io_err) => {
+            if io_err.kind() == std::io::ErrorKind::PermissionDenied {
+                FirewalldDbusOutcome::PermissionDenied
+            } else {
+                FirewalldDbusOutcome::ConnectionFailure
+            }
+        }
+        zbus::Error::InvalidReply
+        | zbus::Error::Variant(_)
+        | zbus::Error::MissingField
+        | zbus::Error::InvalidField => FirewalldDbusOutcome::Malformed,
+        _ => FirewalldDbusOutcome::ConnectionFailure,
+    }
+}
+
+/// Query firewalld via D-Bus using the blocking `zbus` client.
 ///
-/// Returns the D-Bus outcome, or a String error describing why the query
-/// could not be performed.
+/// Uses `org.freedesktop.DBus.Peer.Ping` without property caching.
 #[cfg(feature = "systemd")]
 fn query_firewalld_dbus() -> Result<FirewalldDbusOutcome, String> {
-    let connection = match zbus::Connection::system() {
+    let connection = match zbus::blocking::Connection::system() {
         Ok(conn) => conn,
-        Err(e) => {
-            return match e {
-                zbus::Error::Auth(_) | zbus::Error::Io(_) => {
-                    Ok(FirewalldDbusOutcome::PermissionDenied)
-                }
-                _ => Ok(FirewalldDbusOutcome::ConnectionFailure),
-            };
-        }
+        Err(error) => return Ok(classify_zbus_error(&error)),
     };
 
-    // Create a proxy for the firewalld service.
-    let proxy = zbus::ProxyBuilder::new(&connection)
-        .destination(FIREWALLD_DEST)?
-        .path(FIREWALLD_PATH)?
-        .interface(FIREWALLD_INTERFACE)?
-        .build()
-        .map_err(|e| e.to_string())?;
+    let proxy: zbus::blocking::Proxy<'_> = match zbus::blocking::proxy::Builder::new(&connection)
+        .destination(FIREWALLD_DEST)
+        .and_then(|builder| builder.path(FIREWALLD_PATH))
+        .and_then(|builder| builder.interface(DBUS_PEER_INTERFACE))
+        .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build)
+    {
+        Ok(proxy) => proxy,
+        Err(error) => return Ok(classify_zbus_error(&error)),
+    };
 
-    // Call the standard Peer.Ping method to check if the service is responsive.
-    // Ping is part of org.freedesktop.DBus.Peer and available on all services.
-    let _result: () = proxy.call_method(DBUS_PING_METHOD).map_err(|e| {
-        let msg = e.to_string();
-        if msg.contains("name does not exist")
-            || msg.contains("not owned")
-            || msg.contains("No such name")
-            || msg.contains("service unknown")
-        {
-            "service not owned".to_string()
-        } else if msg.contains("permission") || msg.contains("Access denied") {
-            "permission denied".to_string()
-        } else {
-            msg
-        }
-    })?;
+    if let Err(error) = proxy.call_method(DBUS_PING_METHOD, &()) {
+        return Ok(classify_zbus_error(&error));
+    }
 
     Ok(FirewalldDbusOutcome::Active)
 }
@@ -209,5 +237,56 @@ mod tests {
             FirewalldDbusOutcome::Unavailable,
             FirewalldDbusOutcome::Unavailable
         ));
+    }
+
+    #[cfg(feature = "systemd")]
+    #[test]
+    fn classify_zbus_error_maps_typed_variants() {
+        let service_unknown = zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(
+            "missing".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&service_unknown),
+            FirewalldDbusOutcome::Inactive
+        );
+
+        let no_owner = zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner(
+            "not owned".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&no_owner),
+            FirewalldDbusOutcome::Inactive
+        );
+
+        let access_denied = zbus::Error::FDO(Box::new(zbus::fdo::Error::AccessDenied(
+            "denied".to_string(),
+        )));
+        assert_eq!(
+            classify_zbus_error(&access_denied),
+            FirewalldDbusOutcome::PermissionDenied
+        );
+
+        let io_denied = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "permission denied",
+        )));
+        assert_eq!(
+            classify_zbus_error(&io_denied),
+            FirewalldDbusOutcome::PermissionDenied
+        );
+
+        let io_not_found = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "bus missing",
+        )));
+        assert_eq!(
+            classify_zbus_error(&io_not_found),
+            FirewalldDbusOutcome::ConnectionFailure
+        );
+
+        assert_eq!(
+            classify_zbus_error(&zbus::Error::InvalidReply),
+            FirewalldDbusOutcome::Malformed
+        );
     }
 }

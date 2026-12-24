@@ -8,8 +8,8 @@ use libc::{c_int, c_void};
 pub const AF_NETLINK: c_int = 16;
 /// Netfilter netlink subsystem.
 pub const NETLINK_NETFILTER: c_int = 12;
-/// nftables subsystem within netfilter.
-pub const NFNL_SUBSYS_NFTABLES: c_int = 13;
+/// nftables subsystem within netfilter (`NFNL_SUBSYS_NFTABLES` in linux/netfilter/nfnetlink.h).
+pub const NFNL_SUBSYS_NFTABLES: c_int = 10;
 
 /// Default receive buffer size.
 pub const RECV_BUF_SIZE: usize = 65536;
@@ -35,10 +35,7 @@ pub struct SockAddrNl {
 }
 
 /// Validate that a received Netlink datagram originated from the kernel.
-fn validate_kernel_sender(
-    sender: &SockAddrNl,
-    sender_len: libc::socklen_t,
-) -> std::io::Result<()> {
+fn validate_kernel_sender(sender: &SockAddrNl, sender_len: libc::socklen_t) -> std::io::Result<()> {
     if sender_len as usize != std::mem::size_of::<SockAddrNl>() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -195,6 +192,16 @@ pub fn errno_to_outcome(
     }
 }
 
+/// Convert an `std::io::Error` to a typed nftables Netlink outcome.
+pub fn io_error_to_outcome(
+    error: &std::io::Error,
+) -> crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        return crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome::Malformed;
+    }
+    errno_to_outcome(error.raw_os_error())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,7 +219,7 @@ mod tests {
     fn socket_constants_defined() {
         assert_eq!(AF_NETLINK, 16);
         assert_eq!(NETLINK_NETFILTER, 12);
-        assert_eq!(NFNL_SUBSYS_NFTABLES, 13);
+        assert_eq!(NFNL_SUBSYS_NFTABLES, 10);
         assert_eq!(RECV_BUF_SIZE, 65536);
         assert_eq!(POLL_TIMEOUT_MS, 1000);
     }
@@ -246,5 +253,40 @@ mod tests {
         let sender = test_sender(AF_NETLINK as u16, 0);
 
         assert!(validate_kernel_sender(&sender, 4).is_err());
+    }
+
+    #[test]
+    fn io_error_to_outcome_preserves_invalid_data_and_os_errors() {
+        use crate::system::security::firewall::nftables::models::NftablesNetlinkOutcome;
+
+        let invalid = std::io::Error::new(std::io::ErrorKind::InvalidData, "bad sender");
+        assert_eq!(
+            io_error_to_outcome(&invalid),
+            NftablesNetlinkOutcome::Malformed
+        );
+
+        let eperm = std::io::Error::from_raw_os_error(libc::EPERM);
+        assert_eq!(
+            io_error_to_outcome(&eperm),
+            NftablesNetlinkOutcome::PermissionDenied
+        );
+
+        let eafnosupport = std::io::Error::from_raw_os_error(libc::EAFNOSUPPORT);
+        assert_eq!(
+            io_error_to_outcome(&eafnosupport),
+            NftablesNetlinkOutcome::KernelUnavailable
+        );
+
+        let enoent = std::io::Error::from_raw_os_error(libc::ENOENT);
+        assert_eq!(
+            io_error_to_outcome(&enoent),
+            NftablesNetlinkOutcome::NoRuleset
+        );
+
+        let other = std::io::Error::other("synthetic failure");
+        assert_eq!(
+            io_error_to_outcome(&other),
+            NftablesNetlinkOutcome::InspectionFailed
+        );
     }
 }

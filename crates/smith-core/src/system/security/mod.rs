@@ -37,6 +37,7 @@ pub mod identity;
 pub mod interfaces;
 pub mod listening_services;
 pub mod models;
+pub mod monitor;
 pub mod permissions;
 pub mod privileged_processes;
 pub mod privileges;
@@ -61,6 +62,7 @@ pub use models::{
     SessionDiscoveryResult, SessionState, SessionType, SudoAccess, SudoersInspectionResult,
     SudoersSourceStatus, User,
 };
+pub use monitor::SecurityMonitor;
 pub use permissions::inspect_permissions;
 pub use privileged_processes::{
     PrivilegedProcess, PrivilegedProcessDiscoveryOutcome, PrivilegedProcessDiscoveryResult,

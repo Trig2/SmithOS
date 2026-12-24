@@ -87,7 +87,11 @@ pub fn parse_attrs_checked(buf: &[u8]) -> Result<Vec<(u16, &[u8])>, AttributePar
             raw_type & NLA_TYPE_MASK,
             &buf[offset + NLATTR_HEADER_SIZE..attr_end],
         ));
-        offset = if aligned_end <= buf.len() { aligned_end } else { attr_end };
+        offset = if aligned_end <= buf.len() {
+            aligned_end
+        } else {
+            attr_end
+        };
     }
 
     Ok(attrs)
@@ -101,7 +105,10 @@ pub fn parse_attrs(buf: &[u8]) -> Vec<(u16, &[u8])> {
 
 /// Extract a null-terminated UTF-8 string from an attribute payload.
 pub fn attr_to_string(payload: &[u8]) -> Option<String> {
-    let end = payload.iter().position(|byte| *byte == 0).unwrap_or(payload.len());
+    let end = payload
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(payload.len());
     String::from_utf8(payload[..end].to_vec()).ok()
 }
 

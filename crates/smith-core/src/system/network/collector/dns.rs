@@ -50,17 +50,17 @@ pub fn discover_dns() -> DnsConfig {
     #[cfg(feature = "systemd")]
     {
         // Try systemd-resolved via D-Bus.
-        if let Ok(config) = discover_systemd_resolved() {
-            if config.available {
-                return config;
-            }
+        if let Ok(config) = discover_systemd_resolved()
+            && config.available
+        {
+            return config;
         }
 
         // Try NetworkManager via D-Bus.
-        if let Ok(config) = discover_network_manager() {
-            if config.available {
-                return config;
-            }
+        if let Ok(config) = discover_network_manager()
+            && config.available
+        {
+            return config;
         }
     }
 
@@ -105,208 +105,112 @@ fn discover_resolv_conf() -> std::io::Result<DnsConfig> {
     })
 }
 
+/// Build a non-caching blocking D-Bus proxy.
+#[cfg(feature = "systemd")]
+fn blocking_proxy<'a>(
+    connection: &'a zbus::blocking::Connection,
+    destination: &'a str,
+    path: &'a str,
+    interface: &'a str,
+    context: &'static str,
+) -> std::io::Result<zbus::blocking::Proxy<'a>> {
+    zbus::blocking::proxy::Builder::new(connection)
+        .destination(destination)
+        .and_then(|builder| builder.path(path))
+        .and_then(|builder| builder.interface(interface))
+        .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build)
+        .map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, format!("{context}: {error}"))
+        })
+}
+
 /// Discover DNS from systemd-resolved via D-Bus.
 ///
-/// Reads the `org.freedesktop.resolve1` D-Bus interface and extracts
-/// DNS server addresses from the `Link` objects' `DNS` property.
+/// Connects to `org.freedesktop.resolve1` using the blocking `zbus 4` client.
+/// DNS property extraction is not yet implemented, so this returns
+/// `ErrorKind::Unsupported` rather than reporting an incomplete server list as
+/// authoritative.
 #[cfg(feature = "systemd")]
 fn discover_systemd_resolved() -> std::io::Result<DnsConfig> {
-    use zbus::Connection;
-
-    let mut servers = Vec::new();
-    let mut search_domains = Vec::new();
-
-    // Connect to the system bus.
-    let connection = match Connection::system() {
-        Ok(c) => c,
-        Err(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "systemd-resolved D-Bus connection failed",
-            ));
-        }
-    };
-
-    // List resolv.conf-like links.
-    let proxy = connection
-        .proxy(
-            "org.freedesktop.resolve1",
-            "/org/freedesktop/resolve1",
-            std::time::Duration::from_secs(3),
+    let connection = zbus::blocking::Connection::system().map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("systemd-resolved D-Bus connection failed: {error}"),
         )
-        .map_err(|_| {
+    })?;
+
+    let proxy = blocking_proxy(
+        &connection,
+        "org.freedesktop.resolve1",
+        "/org/freedesktop/resolve1",
+        "org.freedesktop.resolve1.Manager",
+        "systemd-resolved proxy creation failed",
+    )?;
+
+    // `org.freedesktop.resolve1.Manager.ListLinks` returns `a(iso)`.
+    let _links: Vec<(i32, String, zbus::zvariant::OwnedObjectPath)> =
+        proxy.call("ListLinks", &()).map_err(|error| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "systemd-resolved proxy creation failed",
+                format!("systemd-resolved ListLinks call failed: {error}"),
             )
         })?;
 
-    // Get the list of links.
-    let links: Vec<zbus::zvariant::OwnedObjectPath> = match proxy
-        .call_method("ListLinks")
-        .timeout(std::time::Duration::from_secs(3))
-        .emit()
-    {
-        Ok(resp) => {
-            resp.body().signature().unwrap_or_default()
-                == *zbus::zvariant::Signature::try_from("ao").unwrap()
-        }
-        Err(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "systemd-resolved ListLinks call failed",
-            ));
-        }
-    };
-
-    // We simplify: iterate over links and check DNS property on each.
-    // The ListLinks reply is an array of object paths; we need to call
-    // GetLinkProperties on each. For now, we use the general Properties
-    // interface to fetch DNS from the manager.
-    let _ = links;
-
-    if servers.is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "no DNS servers from systemd-resolved",
-        ));
-    }
-
-    Ok(DnsConfig {
-        servers,
-        search_domains,
-        source: DnsSource::SystemdResolved,
-        available: true,
-    })
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "systemd-resolved DNS property extraction is not yet implemented",
+    ))
 }
 
 /// Discover DNS from NetworkManager via D-Bus.
 ///
-/// Reads `org.freedesktop.NetworkManager` settings connections and extracts
-/// IPv4/IPv6 DNS configuration.
+/// Connects to `org.freedesktop.NetworkManager` using the blocking `zbus 4`
+/// client and enumerates `Device.Ip4Config` objects. Extracting `NameserverData`
+/// / `Nameservers` is not yet implemented, so this returns
+/// `ErrorKind::Unsupported` rather than reporting a partial result.
 #[cfg(feature = "systemd")]
 fn discover_network_manager() -> std::io::Result<DnsConfig> {
-    use zbus::Connection;
-
-    let connection = match Connection::system() {
-        Ok(c) => c,
-        Err(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "NetworkManager D-Bus connection failed",
-            ));
-        }
-    };
-
-    let proxy = connection
-        .proxy(
-            "org.freedesktop.NetworkManager",
-            "/org/freedesktop/NetworkManager",
-            std::time::Duration::from_secs(3),
+    let connection = zbus::blocking::Connection::system().map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("NetworkManager D-Bus connection failed: {error}"),
         )
-        .map_err(|_| {
+    })?;
+
+    let proxy = blocking_proxy(
+        &connection,
+        "org.freedesktop.NetworkManager",
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "NetworkManager proxy creation failed",
+    )?;
+
+    let active_devices: Vec<zbus::zvariant::OwnedObjectPath> =
+        proxy.call("GetDevices", &()).map_err(|error| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "NetworkManager proxy creation failed",
+                format!("NetworkManager GetDevices call failed: {error}"),
             )
         })?;
 
-    // Get active connections.
-    let active_connections: Vec<zbus::zvariant::OwnedObjectPath> = match proxy
-        .call_method("GetDevices")
-        .timeout(std::time::Duration::from_secs(3))
-        .emit()
-    {
-        Ok(resp)
-            if resp.body().signature().unwrap_or_default()
-                == *zbus::zvariant::Signature::try_from("ao").unwrap() =>
-        {
-            resp.body().deserialize().unwrap_or_default()
-        }
-        _ => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "NetworkManager GetDevices call failed",
-            ));
-        }
-    };
+    for device_path in active_devices {
+        let device_proxy = blocking_proxy(
+            &connection,
+            "org.freedesktop.NetworkManager",
+            device_path.as_str(),
+            "org.freedesktop.NetworkManager.Device",
+            "NetworkManager device proxy creation failed",
+        )?;
 
-    let mut servers = Vec::new();
-    let mut search_domains = Vec::new();
-
-    for device_path in active_connections {
-        let device_proxy = connection
-            .proxy(
-                "org.freedesktop.NetworkManager",
-                &device_path,
-                std::time::Duration::from_secs(3),
-            )
-            .map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "NetworkManager device proxy creation failed",
-                )
-            })?;
-
-        let ip4_config: Option<zbus::zvariant::OwnedObjectPath> = device_proxy
-            .call_method("Get")
-            .with_interface("org.freedesktop.NetworkManager.Device")
-            .with_member("Ip4Config")
-            .timeout(std::time::Duration::from_secs(3))
-            .emit()
-            .ok()
-            .and_then(|resp| resp.body().deserialize().ok());
-
-        if let Some(path) = ip4_config {
-            if !path.is_empty() {
-                let ip4_proxy = connection
-                    .proxy(
-                        "org.freedesktop.NetworkManager",
-                        &path,
-                        std::time::Duration::from_secs(3),
-                    )
-                    .map_err(|_| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "NetworkManager IP4Config proxy creation failed",
-                        )
-                    })?;
-
-                let dns: Vec<std::net::IpAddr> = ip4_proxy
-                    .call_method("Get")
-                    .with_interface("org.freedesktop.NetworkManager.IP4Config")
-                    .with_member("DNSServers")
-                    .timeout(std::time::Duration::from_secs(3))
-                    .emit()
-                    .ok()
-                    .and_then(|resp| resp.body().deserialize().ok())
-                    .unwrap_or_default();
-
-                for addr in dns {
-                    if let Some(net_addr) = parse_cidr(&addr.to_string()) {
-                        servers.push(DnsServer {
-                            address: net_addr,
-                            source: DnsSource::NetworkManager,
-                        });
-                    }
-                }
-            }
-        }
+        let _ip4_config: Option<zbus::zvariant::OwnedObjectPath> =
+            device_proxy.get_property("Ip4Config").ok();
     }
 
-    if servers.is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "no DNS servers from NetworkManager",
-        ));
-    }
-
-    Ok(DnsConfig {
-        servers,
-        search_domains,
-        source: DnsSource::NetworkManager,
-        available: true,
-    })
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "NetworkManager DNS property extraction is not yet implemented",
+    ))
 }
 
 #[cfg(test)]

@@ -81,7 +81,7 @@ impl ConnectionState {
 }
 
 /// A network connection or socket endpoint.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkConnection {
     /// Socket transport kind.
     pub kind: SocketKind,

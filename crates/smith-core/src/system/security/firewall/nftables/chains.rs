@@ -3,13 +3,12 @@
 use crate::system::security::firewall::nftables::attributes::{
     attr_to_i32_be, attr_to_string, attr_to_u32_be, attr_to_u64_be, parse_attrs_checked,
 };
-use crate::system::security::firewall::nftables::dump::collect_dump;
+use crate::system::security::firewall::nftables::dump::{NftablesDumpError, collect_dump};
 use crate::system::security::firewall::nftables::models::{
-    ChainPolicy, HookNumber, NfFamily, NftChain,
+    ChainPolicy, HookNumber, NfFamily, NftChain, NftablesNetlinkOutcome,
 };
-use crate::system::security::firewall::nftables::request::{
-    NFT_MSG_GETCHAIN, NFT_MSG_NEWCHAIN,
-};
+use crate::system::security::firewall::nftables::request::{NFT_MSG_GETCHAIN, NFT_MSG_NEWCHAIN};
+use crate::system::security::firewall::nftables::socket::NFNL_SUBSYS_NFTABLES;
 
 const NFTA_CHAIN_TABLE: u16 = 1;
 const NFTA_CHAIN_HANDLE: u16 = 2;
@@ -24,14 +23,22 @@ const NFTA_HOOK_PRIORITY: u16 = 2;
 const NFTA_HOOK_DEV: u16 = 3;
 
 /// Inspect all nftables chains. Success requires a complete NLMSG_DONE.
-pub fn inspect_chains() -> Result<Vec<NftChain>, String> {
-    collect_dump(NFT_MSG_GETCHAIN, (13 << 8) | NFT_MSG_NEWCHAIN, 2)?
-        .into_iter()
-        .map(|entry| {
-            parse_chain_attrs(entry.family, entry.attributes)
-                .ok_or_else(|| "nftables chain response is missing required attributes".to_string())
+pub fn inspect_chains() -> Result<Vec<NftChain>, NftablesDumpError> {
+    collect_dump(
+        NFT_MSG_GETCHAIN,
+        ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWCHAIN,
+        2,
+    )?
+    .into_iter()
+    .map(|entry| {
+        parse_chain_attrs(entry.family, entry.attributes).ok_or_else(|| {
+            NftablesDumpError::new(
+                NftablesNetlinkOutcome::Malformed,
+                "nftables chain response is missing required attributes",
+            )
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn parse_chain_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<NftChain> {
@@ -74,7 +81,7 @@ fn parse_chain_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<Nft
         family,
         handle,
         chain_type,
-        hook: hook_num_raw.map(HookNumber::from),
+        hook: hook_num_raw.map(|hook| HookNumber::from_family_and_hook(family, hook)),
         priority: hook_priority_raw,
         policy: policy_raw.map(ChainPolicy::from),
         device,
@@ -121,7 +128,7 @@ mod tests {
             (NFTA_CHAIN_TABLE, b"filter\0".to_vec()),
             (NFTA_CHAIN_TYPE, b"filter\0".to_vec()),
             (NFTA_CHAIN_HOOK, hook),
-            (NFTA_CHAIN_POLICY, 1u32.to_be_bytes().to_vec()),
+            (NFTA_CHAIN_POLICY, 0u32.to_be_bytes().to_vec()),
         ];
         let chain = parse_chain_attrs(NfFamily::Inet, attrs).unwrap();
         assert!(chain.is_base_chain);
@@ -129,6 +136,22 @@ mod tests {
         assert_eq!(chain.priority, Some(-5));
         assert_eq!(chain.device.as_deref(), Some("eth0"));
         assert_eq!(chain.policy, Some(ChainPolicy::Drop));
+    }
+
+    #[test]
+    fn parses_accept_policy_and_netdev_egress_hook() {
+        let mut hook = attr(NFTA_HOOK_HOOKNUM, &1u32.to_be_bytes());
+        hook.extend(attr(NFTA_HOOK_DEV, b"eth0\0"));
+        let attrs = vec![
+            (NFTA_CHAIN_NAME, b"egress\0".to_vec()),
+            (NFTA_CHAIN_TABLE, b"filter\0".to_vec()),
+            (NFTA_CHAIN_HOOK, hook),
+            (NFTA_CHAIN_POLICY, 1u32.to_be_bytes().to_vec()),
+        ];
+        let chain = parse_chain_attrs(NfFamily::Netdev, attrs).unwrap();
+        assert!(chain.is_base_chain);
+        assert_eq!(chain.hook, Some(HookNumber::Egress));
+        assert_eq!(chain.policy, Some(ChainPolicy::Accept));
     }
 
     #[test]
@@ -144,10 +167,9 @@ mod tests {
     #[test]
     fn rejects_missing_required_attributes() {
         assert!(parse_chain_attrs(NfFamily::Inet, vec![]).is_none());
-        assert!(parse_chain_attrs(
-            NfFamily::Inet,
-            vec![(NFTA_CHAIN_NAME, b"chain\0".to_vec())]
-        )
-        .is_none());
+        assert!(
+            parse_chain_attrs(NfFamily::Inet, vec![(NFTA_CHAIN_NAME, b"chain\0".to_vec())])
+                .is_none()
+        );
     }
 }

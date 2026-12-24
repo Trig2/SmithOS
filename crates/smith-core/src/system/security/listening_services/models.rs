@@ -19,7 +19,7 @@ pub enum BindingClassification {
 }
 
 /// Read-only information about a listening service.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListeningService {
     /// The underlying network connection.
     pub connection: NetworkConnection,

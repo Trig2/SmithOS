@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn provider_default() {
-        let p = SystemdServiceProvider::default();
+        let p = SystemdServiceProvider;
         assert_eq!(p.name(), "systemd");
     }
 }

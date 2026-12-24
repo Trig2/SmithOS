@@ -3,25 +3,34 @@
 use crate::system::security::firewall::nftables::attributes::{
     attr_to_string, attr_to_u32_be, attr_to_u64_be,
 };
-use crate::system::security::firewall::nftables::dump::collect_dump;
-use crate::system::security::firewall::nftables::models::{NfFamily, NftTable};
-use crate::system::security::firewall::nftables::request::{
-    NFT_MSG_GETTABLE, NFT_MSG_NEWTABLE,
+use crate::system::security::firewall::nftables::dump::{NftablesDumpError, collect_dump};
+use crate::system::security::firewall::nftables::models::{
+    NfFamily, NftTable, NftablesNetlinkOutcome,
 };
+use crate::system::security::firewall::nftables::request::{NFT_MSG_GETTABLE, NFT_MSG_NEWTABLE};
+use crate::system::security::firewall::nftables::socket::NFNL_SUBSYS_NFTABLES;
 
 const NFTA_TABLE_NAME: u16 = 1;
 const NFTA_TABLE_USE: u16 = 3;
 const NFTA_TABLE_HANDLE: u16 = 4;
 
 /// Inspect all nftables tables. Success requires a complete NLMSG_DONE.
-pub fn inspect_tables() -> Result<Vec<NftTable>, String> {
-    collect_dump(NFT_MSG_GETTABLE, (13 << 8) | NFT_MSG_NEWTABLE, 1)?
-        .into_iter()
-        .map(|entry| {
-            parse_table_attrs(entry.family, entry.attributes)
-                .ok_or_else(|| "nftables table response is missing a valid name".to_string())
+pub fn inspect_tables() -> Result<Vec<NftTable>, NftablesDumpError> {
+    collect_dump(
+        NFT_MSG_GETTABLE,
+        ((NFNL_SUBSYS_NFTABLES as u16) << 8) | NFT_MSG_NEWTABLE,
+        1,
+    )?
+    .into_iter()
+    .map(|entry| {
+        parse_table_attrs(entry.family, entry.attributes).ok_or_else(|| {
+            NftablesDumpError::new(
+                NftablesNetlinkOutcome::Malformed,
+                "nftables table response is missing a valid name",
+            )
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn parse_table_attrs(family: NfFamily, attrs: Vec<(u16, Vec<u8>)>) -> Option<NftTable> {

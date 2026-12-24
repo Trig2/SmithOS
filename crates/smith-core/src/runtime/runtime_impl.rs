@@ -23,6 +23,7 @@ use crate::system::resources::monitor::SystemResourceMonitor;
 use crate::system::security::collector::LinuxSecurityCollector;
 use crate::system::security::interfaces::SecurityDiscovery;
 use crate::system::security::models::SecurityHealth;
+use crate::system::security::monitor::SecurityMonitor;
 use async_trait::async_trait;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,10 +42,14 @@ pub struct Runtime {
     state: LifecycleState,
     start_time: Option<Instant>,
     monitor_shutdown: std::sync::Mutex<Option<watch::Sender<()>>>,
+    monitor_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     network_shutdown: std::sync::Mutex<Option<watch::Sender<()>>>,
     network_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    bus_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     security_collector: std::sync::Mutex<Option<Arc<dyn SecurityDiscovery>>>,
-    security_health: std::sync::Mutex<SecurityHealth>,
+    security_shutdown: std::sync::Mutex<Option<watch::Sender<()>>>,
+    security_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    security_health: Arc<std::sync::Mutex<SecurityHealth>>,
 }
 
 impl Runtime {
@@ -68,14 +73,18 @@ impl Runtime {
             state: LifecycleState::new(),
             start_time: None,
             monitor_shutdown: std::sync::Mutex::new(None),
+            monitor_task: std::sync::Mutex::new(None),
             network_shutdown: std::sync::Mutex::new(None),
             network_task: std::sync::Mutex::new(None),
+            bus_task: std::sync::Mutex::new(None),
             security_collector: std::sync::Mutex::new(None),
-            security_health: std::sync::Mutex::new(if config.security.enabled {
+            security_shutdown: std::sync::Mutex::new(None),
+            security_task: std::sync::Mutex::new(None),
+            security_health: Arc::new(std::sync::Mutex::new(if config.security.enabled {
                 SecurityHealth::NotYetInspected
             } else {
                 SecurityHealth::Disabled
-            }),
+            })),
         }
     }
 
@@ -159,7 +168,7 @@ impl Runtime {
         }
         if self.config.security.enabled {
             let status = match self.security_health.lock().unwrap().clone() {
-                SecurityHealth::Disabled => crate::logging::HealthStatus::Unhealthy,
+                SecurityHealth::Disabled => crate::logging::HealthStatus::Healthy,
                 SecurityHealth::NotYetInspected => crate::logging::HealthStatus::Unhealthy,
                 SecurityHealth::Healthy => crate::logging::HealthStatus::Healthy,
                 SecurityHealth::Degraded => crate::logging::HealthStatus::Degraded,
@@ -207,7 +216,22 @@ impl crate::runtime::lifecycle::Lifecycle for Runtime {
 pub async fn start_runtime(rt: &Runtime) -> SmithResult<()> {
     crate::logging::init_logging(&rt.config.logging.level)?;
 
-    // Start resource monitoring scheduler.
+    // Start the event bus loop so published events have a receiver and are
+    // dispatched to registered handlers.
+    if rt.bus_task.lock().unwrap().is_none() {
+        let bus = rt.event_bus.clone();
+        let handle = tokio::spawn(async move {
+            let _ = bus.run().await;
+        });
+        *rt.bus_task.lock().unwrap() = Some(handle);
+    }
+
+    // Start resource monitoring scheduler (prevent duplicate instances).
+    if rt.monitor_task.lock().unwrap().is_some() {
+        return Err(crate::errors::SmithError::runtime(
+            "resource monitor scheduler already running",
+        ));
+    }
     let sched = MonitorScheduler::new(
         rt.event_bus.clone(),
         Arc::new(SystemResourceMonitor::default()),
@@ -217,10 +241,11 @@ pub async fn start_runtime(rt: &Runtime) -> SmithResult<()> {
     let sched = Arc::new(sched);
     let (tx, rx) = watch::channel(());
     let sched_clone = sched.clone();
-    tokio::spawn(async move {
+    let monitor_handle = tokio::spawn(async move {
         let _ = sched_clone.run(rx).await;
     });
     *rt.monitor_shutdown.lock().unwrap() = Some(tx);
+    *rt.monitor_task.lock().unwrap() = Some(monitor_handle);
 
     // Start network awareness monitoring if enabled.
     if rt.config.network.enabled {
@@ -294,9 +319,37 @@ pub async fn start_runtime(rt: &Runtime) -> SmithResult<()> {
         }
 
         let collector: Arc<dyn SecurityDiscovery> = Arc::new(security_collector);
-        *rt.security_collector.lock().unwrap() = Some(collector);
+        *rt.security_collector.lock().unwrap() = Some(collector.clone());
         // Security is enabled but not yet inspected.
         *rt.security_health.lock().unwrap() = SecurityHealth::NotYetInspected;
+
+        if rt.security_task.lock().unwrap().is_none() {
+            let monitor = Arc::new(SecurityMonitor::new(
+                collector,
+                rt.event_bus.clone(),
+                sec_cfg.clone(),
+                Arc::clone(&rt.security_health),
+            ));
+            let (shutdown_tx, shutdown_rx) = watch::channel(());
+            let interval = Duration::from_secs(sec_cfg.inspection_interval_secs.max(1));
+            let task = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(interval);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut shutdown_rx = shutdown_rx;
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick() => {
+                            if let Err(error) = monitor.tick().await {
+                                tracing::warn!("security inspection tick failed: {}", error);
+                            }
+                        }
+                        _ = shutdown_rx.changed() => break,
+                    }
+                }
+            });
+            *rt.security_shutdown.lock().unwrap() = Some(shutdown_tx);
+            *rt.security_task.lock().unwrap() = Some(task);
+        }
     }
 
     // Publish lifecycle event.
@@ -306,21 +359,37 @@ pub async fn start_runtime(rt: &Runtime) -> SmithResult<()> {
     Ok(())
 }
 
+/// Signal a supervised task to shut down and await completion with a bounded timeout.
+async fn stop_supervised_task(
+    shutdown: &std::sync::Mutex<Option<watch::Sender<()>>>,
+    task: &std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+) {
+    if let Some(tx) = shutdown.lock().unwrap().take() {
+        let _ = tx.send(());
+    }
+    let handle = task.lock().unwrap().take();
+    if let Some(handle) = handle {
+        let abort = handle.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .is_err()
+        {
+            abort.abort();
+        }
+    }
+}
+
 /// Stop all subsystems gracefully in reverse order.
 pub async fn stop_runtime(rt: &Runtime) -> SmithResult<()> {
-    // Signal monitoring shutdown.
-    if let Some(tx) = rt.monitor_shutdown.lock().unwrap().take() {
-        let _ = tx.send(());
-    }
+    // Stop security inspection, network monitoring, and resource monitoring.
+    stop_supervised_task(&rt.security_shutdown, &rt.security_task).await;
+    stop_supervised_task(&rt.network_shutdown, &rt.network_task).await;
+    stop_supervised_task(&rt.monitor_shutdown, &rt.monitor_task).await;
 
-    // Signal network monitoring shutdown.
-    if let Some(tx) = rt.network_shutdown.lock().unwrap().take() {
-        let _ = tx.send(());
-    }
-
-    // Await network scheduler task completion.
-    let handle = rt.network_task.lock().unwrap().take();
-    if let Some(handle) = handle {
+    // Stop the event bus loop.
+    let bus_handle = rt.bus_task.lock().unwrap().take();
+    if let Some(handle) = bus_handle {
+        handle.abort();
         let _ = handle.await;
     }
 
@@ -347,15 +416,64 @@ mod tests {
         let rt = Runtime::new();
         start_runtime(&rt).await.unwrap();
         assert!(rt.is_running());
-        // Security starts as NotYetInspected → Unhealthy; set to Healthy
-        // to simulate a successful inspection.
-        rt.set_security_health(crate::system::security::models::SecurityHealth::Healthy);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let health = loop {
+            let health = rt.security_health().clone();
+            if health != SecurityHealth::NotYetInspected {
+                break health;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "security inspection did not complete"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        assert!(matches!(
+            health,
+            SecurityHealth::Healthy
+                | SecurityHealth::Degraded
+                | SecurityHealth::Unavailable
+                | SecurityHealth::InspectionFailed
+        ));
+
+        stop_runtime(&rt).await.unwrap();
+        assert!(!rt.is_running());
+        assert!(rt.monitor_task.lock().unwrap().is_none());
+        assert!(rt.monitor_shutdown.lock().unwrap().is_none());
+        assert!(rt.network_task.lock().unwrap().is_none());
+        assert!(rt.security_task.lock().unwrap().is_none());
+        assert!(rt.bus_task.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn runtime_start_rejects_duplicate_monitor_task() {
+        let mut config = SmithConfig::default();
+        config.security.enabled = false;
+        config.network.enabled = false;
+        let rt = Runtime::with_config(config);
+
+        start_runtime(&rt).await.unwrap();
+        assert!(rt.monitor_task.lock().unwrap().is_some());
+
+        let err = start_runtime(&rt).await.unwrap_err();
+        assert!(err.to_string().contains("already running"));
+
+        stop_runtime(&rt).await.unwrap();
+        assert!(rt.monitor_task.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn runtime_disabled_security_is_not_unhealthy() {
+        let mut config = SmithConfig::default();
+        config.security.enabled = false;
+        let rt = Runtime::with_config(config);
+        start_runtime(&rt).await.unwrap();
         assert_eq!(
             rt.health().overall_status(),
             crate::logging::HealthStatus::Healthy
         );
         stop_runtime(&rt).await.unwrap();
-        assert!(!rt.is_running());
     }
 
     #[tokio::test]

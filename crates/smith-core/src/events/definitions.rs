@@ -13,9 +13,14 @@ use crate::system::process::models::ProcessInfo;
 use crate::system::resources::models::{
     CpuMeasurement, DiskMeasurement, LoadMeasurement, MemoryMeasurement, SwapMeasurement,
 };
+use crate::system::security::authentication::models::AuthEvent;
+use crate::system::security::firewall::models::FirewallInfo;
+use crate::system::security::listening_services::models::ListeningService;
+use crate::system::security::models::access::SecurityHealth;
 use crate::system::security::models::{
     CapabilitySet, Group, PermissionInfo, Session, SudoAccess, User,
 };
+use crate::system::security::privileged_processes::models::PrivilegedProcess;
 use crate::system::service::models::ServiceInfo;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -83,10 +88,10 @@ impl Event for RuntimeEvent {
     }
     fn id(&self) -> Uuid {
         match self {
-            RuntimeEvent::Started => Uuid::nil(),
-            RuntimeEvent::Stopping => Uuid::nil(),
-            RuntimeEvent::Stopped => Uuid::nil(),
-            RuntimeEvent::HealthChanged { .. } => Uuid::nil(),
+            RuntimeEvent::Started => Uuid::new_v4(),
+            RuntimeEvent::Stopping => Uuid::new_v4(),
+            RuntimeEvent::Stopped => Uuid::new_v4(),
+            RuntimeEvent::HealthChanged { .. } => Uuid::new_v4(),
         }
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
@@ -118,7 +123,7 @@ impl Event for SystemEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -145,7 +150,7 @@ impl Event for HardwareEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -193,7 +198,7 @@ impl Event for ResourceEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -228,7 +233,7 @@ impl Event for ProcessEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -253,7 +258,7 @@ impl Event for ServiceEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -291,7 +296,7 @@ impl Event for FilesystemEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -383,7 +388,7 @@ impl Event for NetworkEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -394,7 +399,11 @@ impl Event for NetworkEvent {
 }
 
 /// Security awareness events.
+///
+/// Non-exhaustive: new variants may be added in future releases as
+/// additional security discovery domains are wired into the monitor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SecurityEvent {
     UsersDiscovered { users: Vec<User> },
     GroupsDiscovered { groups: Vec<Group> },
@@ -402,6 +411,11 @@ pub enum SecurityEvent {
     SudoAccessDiscovered { sudo_access: Vec<SudoAccess> },
     CapabilitiesDiscovered { capabilities: Vec<CapabilitySet> },
     PermissionsInspected { permissions: Vec<PermissionInfo> },
+    PrivilegedProcessesDiscovered { processes: Vec<PrivilegedProcess> },
+    AuthenticationEventsDiscovered { events: Vec<AuthEvent> },
+    FirewallsDiscovered { frameworks: Vec<FirewallInfo> },
+    ListeningServicesDiscovered { services: Vec<ListeningService> },
+    SecurityHealthChanged { health: SecurityHealth },
 }
 
 impl Event for SecurityEvent {
@@ -415,10 +429,21 @@ impl Event for SecurityEvent {
                 "smith.security.capabilities_discovered"
             }
             SecurityEvent::PermissionsInspected { .. } => "smith.security.permissions_inspected",
+            SecurityEvent::PrivilegedProcessesDiscovered { .. } => {
+                "smith.security.privileged_processes_discovered"
+            }
+            SecurityEvent::AuthenticationEventsDiscovered { .. } => {
+                "smith.security.authentication_events_discovered"
+            }
+            SecurityEvent::FirewallsDiscovered { .. } => "smith.security.firewalls_discovered",
+            SecurityEvent::ListeningServicesDiscovered { .. } => {
+                "smith.security.listening_services_discovered"
+            }
+            SecurityEvent::SecurityHealthChanged { .. } => "smith.security.health_changed",
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -447,7 +472,7 @@ impl Event for MemoryEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -474,7 +499,7 @@ impl Event for PlanningEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
@@ -501,7 +526,7 @@ impl Event for ExecutionEvent {
         }
     }
     fn id(&self) -> Uuid {
-        Uuid::nil()
+        Uuid::new_v4()
     }
     fn occurred_at(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
