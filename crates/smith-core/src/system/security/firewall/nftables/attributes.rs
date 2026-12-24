@@ -135,6 +135,11 @@ pub fn attr_to_u64_be(payload: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bytes))
 }
 
+/// Decode a network-byte-order signed i32 attribute.
+pub fn attr_to_i32_be(payload: &[u8]) -> Option<i32> {
+    attr_to_u32_be(payload).map(|value| value as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +199,7 @@ mod tests {
         assert_eq!(attr_to_u32(&5u32.to_ne_bytes()), Some(5));
         assert_eq!(attr_to_u32(&[0, 0, 0, 5, 0]), None);
         assert_eq!(attr_to_i32(&(-2i32).to_ne_bytes()), Some(-2));
+        assert_eq!(attr_to_i32_be(&(-2i32).to_be_bytes()), Some(-2));
         assert_eq!(attr_to_u64(&10u64.to_ne_bytes()), Some(10));
     }
 
