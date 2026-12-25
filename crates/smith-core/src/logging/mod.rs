@@ -12,13 +12,28 @@ use tracing_subscriber::{EnvFilter, FmtSubscriber};
 ///
 /// Safe to call multiple times; subsequent calls are no-ops because the
 /// global subscriber is set only once.
+static INIT: std::sync::Once = std::sync::Once::new();
+static INIT_ERROR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 pub fn init_logging(level: &str) -> SmithResult<()> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
-    let subscriber = FmtSubscriber::builder().with_env_filter(filter).finish();
-    tracing::subscriber::set_global_default(subscriber)
-        .map_err(|e| SmithError::internal(format!("failed to set tracing subscriber: {}", e)))?;
-    info!(level = %level, "SMITH logging initialized");
-    Ok(())
+    INIT.call_once(|| {
+        if tracing::dispatcher::has_been_set() {
+            return;
+        }
+        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
+        let subscriber = FmtSubscriber::builder().with_env_filter(filter).finish();
+        if let Err(error) = tracing::subscriber::set_global_default(subscriber) {
+            let _ = INIT_ERROR.set(error.to_string());
+            return;
+        }
+        info!(level = %level, "SMITH logging initialized");
+    });
+    match INIT_ERROR.get() {
+        Some(message) => Err(SmithError::internal(format!(
+            "failed to set tracing subscriber: {message}"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Application health snapshot.

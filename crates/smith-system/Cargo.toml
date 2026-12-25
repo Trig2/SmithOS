@@ -1,0 +1,48 @@
+[package]
+name = "smith-system"
+version = "0.1.0"
+edition = "2024"
+description = "SMITH — system awareness subsystem"
+
+[dependencies]
+# Core error types and shared model types
+smith-core = { path = "../smith-core" }
+smith-events = { path = "../smith-events" }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+thiserror = "1"
+
+# Logging and tracing
+tracing = "0.1"
+
+# UUID for identifiers
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Async traits
+async-trait = "0.1"
+
+# Linux system interface (statfs for disk capacity, /proc, /sys)
+libc = "0.2"
+
+# D-Bus for systemd service awareness (optional, behind `systemd` feature).
+zbus = { version = "4", optional = true }
+
+[features]
+default = []
+systemd = ["dep:zbus"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[lib]
+path = "src/lib.rs"
