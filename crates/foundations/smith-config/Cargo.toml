@@ -1,0 +1,13 @@
+[package]
+name = "smith-config"
+version = "0.1.0"
+edition = "2024"
+description = "Configuration models and TOML loading for SMITH OS"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+toml = "0.8"
+
+[lib]
+path = "src/lib.rs"

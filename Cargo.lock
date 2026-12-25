@@ -962,6 +962,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
+name = "smith-config"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 1.0.69",
+ "toml",
+]
+
+[[package]]
 name = "smith-core"
 version = "0.1.0"
 dependencies = [
@@ -971,6 +980,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "smith-config",
  "thiserror 1.0.69",
  "tokio",
  "toml",
