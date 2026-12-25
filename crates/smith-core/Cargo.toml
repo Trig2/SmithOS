@@ -32,6 +32,9 @@ async-trait = "0.1"
 # Linux system interface (statfs for disk capacity)
 libc = "0.2"
 
+# SQLite for structured local storage (Memory Engine)
+rusqlite = { version = "0.44", features = ["bundled"] }
+
 # D-Bus for systemd service awareness (optional, behind `systemd` feature).
 # The crate builds and functions without systemd/zbus; enabling the `systemd`
 # feature activates the real D-Bus implementation.

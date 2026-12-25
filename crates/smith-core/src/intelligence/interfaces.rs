@@ -107,3 +107,69 @@ mod tests {
         assert!(reg.get("nonexistent").is_none());
     }
 }
+
+/// Routing criteria for selecting a model/provider.
+#[derive(Debug, Clone, Default)]
+pub struct RoutingCriteria {
+    pub prefer_local: bool,
+    pub require_tool_calling: bool,
+    pub require_vision: bool,
+    pub min_context: usize,
+    pub preferred_provider: Option<String>,
+}
+
+/// Routes requests to an appropriate provider and model.
+pub struct ModelRouter {
+    registry: crate::intelligence::models::ModelRegistry,
+}
+
+impl ModelRouter {
+    pub fn new(registry: crate::intelligence::models::ModelRegistry) -> Self {
+        Self { registry }
+    }
+
+    /// Select the best available model matching the criteria.
+    pub fn select(
+        &self,
+        criteria: &RoutingCriteria,
+    ) -> Option<crate::intelligence::models::ModelInfo> {
+        let mut candidates: Vec<&crate::intelligence::models::ModelInfo> = self
+            .registry
+            .available()
+            .into_iter()
+            .filter(|m| {
+                if criteria.require_tool_calling && !m.capabilities.tool_calling {
+                    return false;
+                }
+                if criteria.require_vision && !m.capabilities.vision {
+                    return false;
+                }
+                if m.context_limit < criteria.min_context {
+                    return false;
+                }
+                if let Some(ref pref) = criteria.preferred_provider
+                    && m.provider != *pref
+                {
+                    return false;
+                }
+                true
+            })
+            .collect();
+
+        if criteria.prefer_local {
+            candidates.sort_by_key(|m| {
+                if m.provider == "ollama" || m.provider == "local" {
+                    0
+                } else {
+                    1
+                }
+            });
+        }
+
+        candidates.first().cloned().cloned()
+    }
+
+    pub fn registry(&self) -> &crate::intelligence::models::ModelRegistry {
+        &self.registry
+    }
+}

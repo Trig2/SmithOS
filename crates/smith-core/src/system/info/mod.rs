@@ -4,6 +4,8 @@
 pub mod models;
 
 pub use models::{
-    BlockDevice, CpuInfo, GraphicsDevice, HardwareDevice, HardwareProfile, HostnameInfo,
-    MemoryInfo, NetworkInterface, OsInfo, StorageInfo, SystemSnapshot, UptimeInfo,
+    AudioDevice, BatteryInfo, BlockDevice, BluetoothDevice, CpuInfo, DiskEncryptionInfo, DmiInfo,
+    GraphicsDevice, HardwareDevice, HardwareProfile, HostnameInfo, KernelSecurityInfo, MemoryInfo,
+    NetworkInterface, OsInfo, PrinterDevice, SecureBootInfo, StorageInfo, SystemSnapshot,
+    TemperatureReading, UptimeInfo, UsbDevice,
 };

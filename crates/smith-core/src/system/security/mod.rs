@@ -38,6 +38,7 @@ pub mod interfaces;
 pub mod listening_services;
 pub mod models;
 pub mod monitor;
+pub mod monitor_scheduler;
 pub mod permissions;
 pub mod privileged_processes;
 pub mod privileges;

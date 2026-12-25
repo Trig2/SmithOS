@@ -45,3 +45,63 @@ pub struct Usage {
     pub completion_tokens: Option<usize>,
     pub total_tokens: Option<usize>,
 }
+
+/// Capability flags for a model.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelCapabilities {
+    pub tool_calling: bool,
+    pub vision: bool,
+    pub streaming: bool,
+    pub code: bool,
+}
+
+/// A registered model entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub name: String,
+    pub provider: String,
+    pub context_limit: usize,
+    pub capabilities: ModelCapabilities,
+    pub available: bool,
+}
+
+/// Registry of known models.
+#[derive(Debug, Default)]
+pub struct ModelRegistry {
+    models: Vec<ModelInfo>,
+}
+
+impl ModelRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, model: ModelInfo) {
+        self.models.push(model);
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ModelInfo> {
+        self.models.iter().find(|m| m.name == name)
+    }
+
+    pub fn list(&self) -> &[ModelInfo] {
+        &self.models
+    }
+
+    pub fn available(&self) -> Vec<&ModelInfo> {
+        self.models.iter().filter(|m| m.available).collect()
+    }
+
+    pub fn find_capable(&self, caps: &ModelCapabilities) -> Vec<&ModelInfo> {
+        self.models
+            .iter()
+            .filter(|m| {
+                m.available
+                    && (!caps.tool_calling || m.capabilities.tool_calling)
+                    && (!caps.vision || m.capabilities.vision)
+                    && (!caps.streaming || m.capabilities.streaming)
+                    && (!caps.code || m.capabilities.code)
+            })
+            .collect()
+    }
+}

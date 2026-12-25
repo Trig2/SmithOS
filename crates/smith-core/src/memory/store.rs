@@ -218,3 +218,292 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+/// SQLite-backed memory store with search and expiration support.
+#[derive(Debug, Clone)]
+pub struct SqliteStore {
+    conn: Arc<std::sync::Mutex<rusqlite::Connection>>,
+}
+
+impl SqliteStore {
+    pub fn new(path: impl AsRef<std::path::Path>) -> SmithResult<Self> {
+        let conn = rusqlite::Connection::open(path.as_ref())
+            .map_err(|e| crate::errors::SmithError::memory(format!("open sqlite: {}", e)))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS memory (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                expires_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_memory_key ON memory(key);",
+        )
+        .map_err(|e| crate::errors::SmithError::memory(format!("init schema: {}", e)))?;
+        Ok(Self {
+            conn: Arc::new(std::sync::Mutex::new(conn)),
+        })
+    }
+
+    pub fn in_memory() -> SmithResult<Self> {
+        let conn = rusqlite::Connection::open_in_memory().map_err(|e| {
+            crate::errors::SmithError::memory(format!("open in-memory sqlite: {}", e))
+        })?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS memory (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                expires_at TEXT
+            );",
+        )
+        .map_err(|e| crate::errors::SmithError::memory(format!("init schema: {}", e)))?;
+        Ok(Self {
+            conn: Arc::new(std::sync::Mutex::new(conn)),
+        })
+    }
+
+    /// Search keys matching a pattern (SQL LIKE).
+    pub fn search(&self, pattern: &str) -> SmithResult<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT key FROM memory WHERE key LIKE ?1")
+            .map_err(|e| crate::errors::SmithError::memory(format!("prepare search: {}", e)))?;
+        let rows = stmt
+            .query_map(rusqlite::params![pattern], |row| row.get::<_, String>(0))
+            .map_err(|e| crate::errors::SmithError::memory(format!("search: {}", e)))?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row.map_err(|e| crate::errors::SmithError::memory(format!("row: {}", e)))?);
+        }
+        Ok(keys)
+    }
+
+    /// Delete expired entries.
+    pub fn purge_expired(&self) -> SmithResult<usize> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let count = conn
+            .execute(
+                "DELETE FROM memory WHERE expires_at IS NOT NULL AND expires_at < ?1",
+                rusqlite::params![now],
+            )
+            .map_err(|e| crate::errors::SmithError::memory(format!("purge: {}", e)))?;
+        Ok(count)
+    }
+}
+
+#[async_trait]
+impl MemoryStore for SqliteStore {
+    async fn set(&self, key: impl Into<String> + Send, value: MemoryValue) -> SmithResult<()> {
+        let key = key.into();
+        let value_json = serde_json::to_string(&value)
+            .map_err(|e| crate::errors::SmithError::memory(format!("serialize: {}", e)))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO memory (key, value, created_at, updated_at, expires_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+                rusqlite::params![key, value_json, now, now],
+            )
+            .map_err(|e| crate::errors::SmithError::memory(format!("insert: {}", e)))?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+
+    async fn get(&self, key: &str) -> SmithResult<Option<MemoryEntry>> {
+        let key = key.to_string();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT key, value, created_at, updated_at FROM memory WHERE key = ?1")
+                .map_err(|e| crate::errors::SmithError::memory(format!("prepare: {}", e)))?;
+            let mut rows = stmt
+                .query(rusqlite::params![key])
+                .map_err(|e| crate::errors::SmithError::memory(format!("query: {}", e)))?;
+            if let Some(row) = rows
+                .next()
+                .map_err(|e| crate::errors::SmithError::memory(format!("next: {}", e)))?
+            {
+                let key: String = row
+                    .get(0)
+                    .map_err(|e| crate::errors::SmithError::memory(format!("get key: {}", e)))?;
+                let value_str: String = row
+                    .get(1)
+                    .map_err(|e| crate::errors::SmithError::memory(format!("get value: {}", e)))?;
+                let created_str: String = row.get(2).map_err(|e| {
+                    crate::errors::SmithError::memory(format!("get created: {}", e))
+                })?;
+                let updated_str: String = row.get(3).map_err(|e| {
+                    crate::errors::SmithError::memory(format!("get updated: {}", e))
+                })?;
+                let value: MemoryValue = serde_json::from_str(&value_str).map_err(|e| {
+                    crate::errors::SmithError::memory(format!("deserialize: {}", e))
+                })?;
+                let created_at = chrono::DateTime::parse_from_rfc3339(&created_str)
+                    .map_err(|e| {
+                        crate::errors::SmithError::memory(format!("parse created: {}", e))
+                    })?
+                    .with_timezone(&chrono::Utc);
+                let updated_at = chrono::DateTime::parse_from_rfc3339(&updated_str)
+                    .map_err(|e| {
+                        crate::errors::SmithError::memory(format!("parse updated: {}", e))
+                    })?
+                    .with_timezone(&chrono::Utc);
+                Ok(Some(MemoryEntry {
+                    key,
+                    value,
+                    created_at,
+                    updated_at,
+                }))
+            } else {
+                Ok(None)
+            }
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+
+    async fn update(&self, key: &str, value: MemoryValue) -> SmithResult<()> {
+        let key = key.to_string();
+        let value_json = serde_json::to_string(&value)
+            .map_err(|e| crate::errors::SmithError::memory(format!("serialize: {}", e)))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let count = conn
+                .execute(
+                    "UPDATE memory SET value = ?1, updated_at = ?2 WHERE key = ?3",
+                    rusqlite::params![value_json, now, key],
+                )
+                .map_err(|e| crate::errors::SmithError::memory(format!("update: {}", e)))?;
+            if count == 0 {
+                return Err(crate::errors::SmithError::memory(format!(
+                    "key not found: {}",
+                    key
+                )));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+
+    async fn delete(&self, key: &str) -> SmithResult<()> {
+        let key = key.to_string();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            conn.execute("DELETE FROM memory WHERE key = ?1", rusqlite::params![key])
+                .map_err(|e| crate::errors::SmithError::memory(format!("delete: {}", e)))?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+
+    async fn contains(&self, key: &str) -> SmithResult<bool> {
+        let key = key.to_string();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM memory WHERE key = ?1",
+                    rusqlite::params![key],
+                    |row| row.get(0),
+                )
+                .map_err(|e| crate::errors::SmithError::memory(format!("count: {}", e)))?;
+            Ok(count > 0)
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+
+    async fn keys(&self) -> SmithResult<Vec<String>> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT key FROM memory")
+                .map_err(|e| crate::errors::SmithError::memory(format!("prepare: {}", e)))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| crate::errors::SmithError::memory(format!("query: {}", e)))?;
+            let mut keys = Vec::new();
+            for row in rows {
+                keys.push(
+                    row.map_err(|e| crate::errors::SmithError::memory(format!("row: {}", e)))?,
+                );
+            }
+            Ok(keys)
+        })
+        .await
+        .map_err(|e| crate::errors::SmithError::memory(format!("join: {}", e)))?
+    }
+}
+
+#[cfg(test)]
+mod sqlite_tests {
+    use super::*;
+    use crate::memory::interfaces::MemoryValue;
+
+    #[tokio::test]
+    async fn sqlite_crud() {
+        let store = SqliteStore::in_memory().unwrap();
+        store
+            .set("foo", MemoryValue::String("bar".into()))
+            .await
+            .unwrap();
+        assert!(store.contains("foo").await.unwrap());
+        let entry = store.get("foo").await.unwrap().unwrap();
+        assert_eq!(entry.value, MemoryValue::String("bar".into()));
+        store
+            .update("foo", MemoryValue::String("baz".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get("foo").await.unwrap().unwrap().value,
+            MemoryValue::String("baz".into())
+        );
+        store.delete("foo").await.unwrap();
+        assert!(!store.contains("foo").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn sqlite_search() {
+        let store = SqliteStore::in_memory().unwrap();
+        store
+            .set("user:alice", MemoryValue::String("a".into()))
+            .await
+            .unwrap();
+        store
+            .set("user:bob", MemoryValue::String("b".into()))
+            .await
+            .unwrap();
+        store
+            .set("system:cpu", MemoryValue::String("c".into()))
+            .await
+            .unwrap();
+        let results = store.search("user:%").unwrap();
+        assert_eq!(results.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn sqlite_purge_expired() {
+        let store = SqliteStore::in_memory().unwrap();
+        store
+            .set("key", MemoryValue::String("val".into()))
+            .await
+            .unwrap();
+        // No expired entries by default
+        let purged = store.purge_expired().unwrap();
+        assert_eq!(purged, 0);
+    }
+}

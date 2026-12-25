@@ -29,6 +29,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
+/// Agent lifecycle state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentState {
+    Idle,
+    Starting,
+    Running,
+    Stopping,
+    Stopped,
+    Failed,
+}
+
 /// The SMITH runtime. Owns and manages all foundational subsystems.
 pub struct Runtime {
     config: SmithConfig,
@@ -50,6 +61,8 @@ pub struct Runtime {
     security_shutdown: std::sync::Mutex<Option<watch::Sender<()>>>,
     security_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     security_health: Arc<std::sync::Mutex<SecurityHealth>>,
+    agent_lifecycle: std::sync::Mutex<AgentState>,
+    agent_start_time: std::sync::Mutex<Option<Instant>>,
 }
 
 impl Runtime {
@@ -85,6 +98,8 @@ impl Runtime {
             } else {
                 SecurityHealth::Disabled
             })),
+            agent_lifecycle: std::sync::Mutex::new(AgentState::Idle),
+            agent_start_time: std::sync::Mutex::new(None),
         }
     }
 
@@ -143,6 +158,111 @@ impl Runtime {
         self.state.is_running()
     }
 
+    /// Current agent lifecycle state.
+    pub fn agent_state(&self) -> AgentState {
+        *self.agent_lifecycle.lock().unwrap()
+    }
+
+    /// Start the SMITH agent. Requires the runtime to be running.
+    pub fn start_agent(&self) -> SmithResult<()> {
+        if !self.state.is_running() {
+            return Err(crate::errors::SmithError::runtime(
+                "runtime must be running before starting the agent",
+            ));
+        }
+        let mut state = self.agent_lifecycle.lock().unwrap();
+        match *state {
+            AgentState::Running => {
+                return Err(crate::errors::SmithError::runtime("agent already running"));
+            }
+            AgentState::Starting => {
+                return Err(crate::errors::SmithError::runtime("agent already starting"));
+            }
+            _ => {}
+        }
+        *state = AgentState::Starting;
+        drop(state);
+
+        // Load memory context (no-op for now; memory is in-memory).
+        // Initialize intelligence providers (none registered by default).
+        // Connect to event bus (already connected via bus loop).
+
+        // Mark as running.
+        let mut state = self.agent_lifecycle.lock().unwrap();
+        *state = AgentState::Running;
+        *self.agent_start_time.lock().unwrap() = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Stop the SMITH agent gracefully.
+    pub fn stop_agent(&self) -> SmithResult<()> {
+        let mut state = self.agent_lifecycle.lock().unwrap();
+        match *state {
+            AgentState::Stopped | AgentState::Idle => {
+                return Ok(());
+            }
+            _ => {}
+        }
+        *state = AgentState::Stopping;
+        drop(state);
+
+        // Graceful shutdown: agent stops accepting new tasks.
+        let mut state = self.agent_lifecycle.lock().unwrap();
+        *state = AgentState::Stopped;
+        *self.agent_start_time.lock().unwrap() = None;
+        Ok(())
+    }
+
+    /// Agent uptime in seconds, if running.
+    pub fn agent_uptime(&self) -> Option<u64> {
+        self.agent_start_time
+            .lock()
+            .unwrap()
+            .map(|i| i.elapsed().as_secs())
+    }
+
+    /// Whether the agent is running.
+    pub fn is_agent_running(&self) -> bool {
+        *self.agent_lifecycle.lock().unwrap() == AgentState::Running
+    }
+
+    /// Check if a supervised task has crashed (finished without shutdown).
+    fn task_crashed(
+        shutdown: &std::sync::Mutex<Option<watch::Sender<()>>>,
+        task: &std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    ) -> bool {
+        let shutdown_gone = shutdown.lock().unwrap().is_none();
+        let task_finished = task
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|h| h.is_finished())
+            .unwrap_or(false);
+        task_finished && shutdown_gone
+    }
+
+    /// Report supervised service status including crash detection.
+    pub fn supervised_service_statuses(&self) -> Vec<(&str, bool, bool)> {
+        vec![
+            (
+                "security",
+                self.security_task.lock().unwrap().is_some(),
+                Self::task_crashed(&self.security_shutdown, &self.security_task),
+            ),
+            (
+                "network",
+                self.network_task.lock().unwrap().is_some(),
+                Self::task_crashed(&self.network_shutdown, &self.network_task),
+            ),
+            (
+                "monitor",
+                self.monitor_task.lock().unwrap().is_some(),
+                Self::task_crashed(&self.monitor_shutdown, &self.monitor_task),
+            ),
+            ("bus", self.bus_task.lock().unwrap().is_some(), false),
+        ]
+    }
+
     /// Application health snapshot.
     pub fn health(&self) -> Health {
         let uptime = self.start_time.map(|i| i.elapsed().as_secs()).unwrap_or(0);
@@ -177,6 +297,7 @@ impl Runtime {
             };
             health = health.add_subsystem("security", status);
         }
+
         health
     }
 }
@@ -352,10 +473,14 @@ pub async fn start_runtime(rt: &Runtime) -> SmithResult<()> {
         }
     }
 
+    rt.state.set_running(true);
+
+    // Start the SMITH agent now that all subsystems are up.
+    let _ = rt.start_agent();
+
     // Publish lifecycle event.
     let _ = rt.event_bus.publish(RuntimeEvent::Started);
 
-    rt.state.set_running(true);
     Ok(())
 }
 
@@ -381,6 +506,8 @@ async fn stop_supervised_task(
 
 /// Stop all subsystems gracefully in reverse order.
 pub async fn stop_runtime(rt: &Runtime) -> SmithResult<()> {
+    // Stop the agent first.
+    let _ = rt.stop_agent();
     // Stop security inspection, network monitoring, and resource monitoring.
     stop_supervised_task(&rt.security_shutdown, &rt.security_task).await;
     stop_supervised_task(&rt.network_shutdown, &rt.network_task).await;
@@ -543,5 +670,43 @@ mod tests {
             *rt.security_health.lock().unwrap(),
             SecurityHealth::Unavailable
         );
+    }
+
+    #[tokio::test]
+    async fn agent_starts_with_runtime() {
+        let rt = Runtime::new();
+        start_runtime(&rt).await.unwrap();
+        assert!(rt.is_agent_running());
+        assert_eq!(rt.agent_state(), AgentState::Running);
+        assert!(rt.agent_uptime().is_some());
+        stop_runtime(&rt).await.unwrap();
+        assert!(!rt.is_agent_running());
+        assert_eq!(rt.agent_state(), AgentState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn agent_cannot_start_without_runtime() {
+        let rt = Runtime::new();
+        let err = rt.start_agent().unwrap_err();
+        assert!(err.to_string().contains("runtime must be running"));
+    }
+
+    #[tokio::test]
+    async fn agent_duplicate_start_rejected() {
+        let rt = Runtime::new();
+        start_runtime(&rt).await.unwrap();
+        let err = rt.start_agent().unwrap_err();
+        assert!(err.to_string().contains("agent already running"));
+        stop_runtime(&rt).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_stop_is_idempotent() {
+        let rt = Runtime::new();
+        start_runtime(&rt).await.unwrap();
+        rt.stop_agent().unwrap();
+        rt.stop_agent().unwrap(); // second call is no-op
+        assert!(!rt.is_agent_running());
+        stop_runtime(&rt).await.unwrap();
     }
 }

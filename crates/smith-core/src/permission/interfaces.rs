@@ -2,7 +2,7 @@
 //! Explicit authorization checks and decision recording.
 
 use crate::errors::SmithResult;
-use crate::permission::models::{DecisionRecord, Permission};
+use crate::permission::models::{DecisionRecord, PendingAuthorization, Permission};
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -23,6 +23,19 @@ pub trait PermissionManager: Send + Sync {
     async fn record_decision(&self, decision: DecisionRecord) -> SmithResult<()>;
     /// List recorded decisions.
     async fn decisions(&self) -> SmithResult<Vec<DecisionRecord>>;
+    /// Create a pending authorization request awaiting user approval.
+    async fn request_authorization(
+        &self,
+        action_type: crate::execution::models::ActionType,
+        target: &str,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> SmithResult<Uuid>;
+    /// Approve a pending authorization request.
+    async fn approve(&self, id: Uuid) -> SmithResult<()>;
+    /// Deny a pending authorization request.
+    async fn deny(&self, id: Uuid) -> SmithResult<()>;
+    /// List pending authorizations.
+    async fn pending(&self) -> SmithResult<Vec<PendingAuthorization>>;
     /// Default deny policy.
     fn default_deny(&self) -> bool;
 }
@@ -31,6 +44,7 @@ pub trait PermissionManager: Send + Sync {
 #[derive(Debug, Default)]
 pub struct DefaultPermissionManager {
     decisions: std::sync::Arc<std::sync::Mutex<Vec<DecisionRecord>>>,
+    pending: std::sync::Arc<std::sync::Mutex<Vec<PendingAuthorization>>>,
     default_deny: bool,
 }
 
@@ -38,6 +52,7 @@ impl DefaultPermissionManager {
     pub fn new() -> Self {
         Self {
             decisions: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            pending: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             default_deny: true,
         }
     }
@@ -75,6 +90,68 @@ impl PermissionManager for DefaultPermissionManager {
         Ok(self.decisions.lock().unwrap().clone())
     }
 
+    async fn request_authorization(
+        &self,
+        action_type: crate::execution::models::ActionType,
+        target: &str,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> SmithResult<Uuid> {
+        let pending = PendingAuthorization::new(action_type, target.to_string(), expires_at);
+        let id = pending.id;
+        self.pending.lock().unwrap().push(pending);
+        Ok(id)
+    }
+
+    async fn approve(&self, id: Uuid) -> SmithResult<()> {
+        let p = {
+            let mut pending = self.pending.lock().unwrap();
+            if let Some(pos) = pending.iter().position(|pp| pp.id == id) {
+                pending.remove(pos)
+            } else {
+                return Err(crate::errors::SmithError::permission(format!(
+                    "pending authorization not found: {}",
+                    id
+                )));
+            }
+        };
+        self.record_decision(DecisionRecord::new(
+            p.id,
+            p.action_type,
+            &p.target,
+            true,
+            Some("approved".into()),
+        ))
+        .await?;
+        Ok(())
+    }
+
+    async fn deny(&self, id: Uuid) -> SmithResult<()> {
+        let p = {
+            let mut pending = self.pending.lock().unwrap();
+            if let Some(pos) = pending.iter().position(|pp| pp.id == id) {
+                pending.remove(pos)
+            } else {
+                return Err(crate::errors::SmithError::permission(format!(
+                    "pending authorization not found: {}",
+                    id
+                )));
+            }
+        };
+        self.record_decision(DecisionRecord::new(
+            p.id,
+            p.action_type,
+            &p.target,
+            false,
+            Some("denied".into()),
+        ))
+        .await?;
+        Ok(())
+    }
+
+    async fn pending(&self) -> SmithResult<Vec<PendingAuthorization>> {
+        Ok(self.pending.lock().unwrap().clone())
+    }
+
     fn default_deny(&self) -> bool {
         self.default_deny
     }
@@ -110,5 +187,40 @@ mod tests {
         let decs = m.decisions().await.unwrap();
         assert_eq!(decs.len(), 1);
         assert!(decs[0].authorized);
+    }
+
+    #[tokio::test]
+    async fn request_and_approve_authorization() {
+        let m = DefaultPermissionManager::new();
+        let id = m
+            .request_authorization(ActionType::ReadFile, "/etc/hostname", None)
+            .await
+            .unwrap();
+        m.approve(id).await.unwrap();
+        let decs = m.decisions().await.unwrap();
+        assert_eq!(decs.len(), 1);
+        assert!(decs[0].authorized);
+        assert!(m.pending().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_and_deny_authorization() {
+        let m = DefaultPermissionManager::new();
+        let id = m
+            .request_authorization(ActionType::WriteFile, "/etc/passwd", None)
+            .await
+            .unwrap();
+        m.deny(id).await.unwrap();
+        let decs = m.decisions().await.unwrap();
+        assert_eq!(decs.len(), 1);
+        assert!(!decs[0].authorized);
+        assert!(m.pending().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn approve_unknown_fails() {
+        let m = DefaultPermissionManager::new();
+        let err = m.approve(uuid::Uuid::new_v4()).await;
+        assert!(err.is_err());
     }
 }

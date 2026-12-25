@@ -2,7 +2,10 @@
 //! Reads /sys in a read-only fashion to enumerate block, network, and
 //! graphics devices.
 
-use crate::system::info::{BlockDevice, GraphicsDevice, HardwareDevice, NetworkInterface};
+use crate::system::info::{
+    AudioDevice, BlockDevice, BluetoothDevice, GraphicsDevice, HardwareDevice, NetworkInterface,
+    PrinterDevice, UsbDevice,
+};
 
 fn read_sysfs(path: &str) -> Option<String> {
     std::fs::read_to_string(path)
@@ -127,11 +130,143 @@ fn discover_graphics() -> Vec<HardwareDevice> {
     out
 }
 
+/// Discover USB devices from /sys/bus/usb/devices.
+fn discover_usb() -> Vec<HardwareDevice> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir("/sys/bus/usb/devices") {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = match entry.file_name().to_str() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        // Skip interface-level entries (contain ':').
+        if name.contains(':') {
+            continue;
+        }
+        let base = format!("/sys/bus/usb/devices/{}", name);
+        let vendor_id = read_sysfs(&format!("{}/idVendor", base));
+        let product_id = read_sysfs(&format!("{}/idProduct", base));
+        let manufacturer = read_sysfs(&format!("{}/manufacturer", base));
+        let product = read_sysfs(&format!("{}/product", base));
+        let serial = read_sysfs(&format!("{}/serial", base));
+        let parts: Vec<&str> = name.split('-').collect();
+        let bus = parts.first().map(|s| s.to_string()).unwrap_or_default();
+        let device = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
+        out.push(HardwareDevice::Usb(UsbDevice {
+            bus,
+            device,
+            vendor_id,
+            product_id,
+            manufacturer,
+            product,
+            serial,
+        }));
+    }
+    out
+}
+
+/// Discover audio devices from /sys/class/sound.
+fn discover_audio() -> Vec<HardwareDevice> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir("/sys/class/sound") {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = match entry.file_name().to_str() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        if !name.starts_with("card") {
+            continue;
+        }
+        let base = format!("/sys/class/sound/{}", name);
+        let driver = std::fs::read_link(format!("{}/device/driver", base))
+            .ok()
+            .and_then(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.to_string())
+            });
+        let card_name = read_sysfs(&format!("{}/name", base));
+        out.push(HardwareDevice::Audio(AudioDevice {
+            name: card_name.unwrap_or_else(|| name.clone()),
+            card: Some(name),
+            driver,
+        }));
+    }
+    out
+}
+
+/// Discover Bluetooth devices from /sys/class/bluetooth.
+fn discover_bluetooth() -> Vec<HardwareDevice> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir("/sys/class/bluetooth") {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = match entry.file_name().to_str() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let base = format!("/sys/class/bluetooth/{}", name);
+        let address = read_sysfs(&format!("{}/address", base));
+        let connected = read_sysfs(&format!("{}/connected", base))
+            .as_deref()
+            .map(|s| s == "1")
+            .unwrap_or(false);
+        let paired = read_sysfs(&format!("{}/paired", base))
+            .as_deref()
+            .map(|s| s == "1")
+            .unwrap_or(false);
+        out.push(HardwareDevice::Bluetooth(BluetoothDevice {
+            name,
+            address,
+            connected,
+            paired,
+        }));
+    }
+    out
+}
+
+/// Discover printer devices from CUPS or /dev.
+fn discover_printers() -> Vec<HardwareDevice> {
+    let mut out = Vec::new();
+    // Check /dev for lp devices.
+    let entries = match std::fs::read_dir("/dev") {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+    for entry in entries.flatten() {
+        let name = match entry.file_name().to_str() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        if !name.starts_with("lp") {
+            continue;
+        }
+        out.push(HardwareDevice::Printer(PrinterDevice {
+            name,
+            status: None,
+            uri: None,
+        }));
+    }
+    out
+}
+
 /// Discover all devices.
 pub fn discover_devices() -> Vec<HardwareDevice> {
     let mut devices = discover_block();
     devices.extend(discover_network());
     devices.extend(discover_graphics());
+    devices.extend(discover_usb());
+    devices.extend(discover_audio());
+    devices.extend(discover_bluetooth());
+    devices.extend(discover_printers());
     devices
 }
 

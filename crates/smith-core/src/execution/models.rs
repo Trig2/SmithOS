@@ -65,3 +65,46 @@ pub struct ActionDecision {
     pub reason: Option<String>,
     pub decided_at: chrono::DateTime<chrono::Utc>,
 }
+
+/// Result of executing an action.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionResult {
+    pub action_id: Uuid,
+    pub success: bool,
+    pub output: Option<String>,
+    pub error: Option<String>,
+    pub executed_at: chrono::DateTime<chrono::Utc>,
+    pub duration_ms: u64,
+}
+
+/// Receipt for an executed action (audit record).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionReceipt {
+    pub action_id: Uuid,
+    pub action_type: ActionType,
+    pub target: String,
+    pub result: ExecutionResult,
+}
+
+/// Cancellation token for in-flight actions.
+#[derive(Debug, Clone, Default)]
+pub struct CancellationToken {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self {
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}

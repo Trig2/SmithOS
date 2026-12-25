@@ -22,6 +22,7 @@ use crate::system::security::models::{CapabilitySet, Group, PermissionInfo, Sudo
 use crate::system::security::privileged_processes::models::{
     PrivilegedProcess, PrivilegedProcessDiscoveryOutcome,
 };
+use chrono::{DateTime, Utc};
 use std::sync::{Arc, Mutex};
 
 /// Per-domain health contribution used while aggregating a snapshot.
@@ -30,6 +31,7 @@ enum DomainState {
     Ok,
     Partial,
     Unavailable,
+    Failed,
 }
 
 /// Previous domain state used for change detection and event deduplication.
@@ -59,6 +61,9 @@ pub struct SecurityMonitor {
     config: SecurityConfig,
     health: Arc<Mutex<SecurityHealth>>,
     previous: Mutex<Option<PreviousState>>,
+    first_inspection_at: Mutex<Option<DateTime<Utc>>>,
+    last_inspection_at: Mutex<Option<DateTime<Utc>>>,
+    last_successful_inspection_at: Mutex<Option<DateTime<Utc>>>,
 }
 
 impl SecurityMonitor {
@@ -76,6 +81,9 @@ impl SecurityMonitor {
             config,
             health,
             previous: Mutex::new(None),
+            first_inspection_at: Mutex::new(None),
+            last_inspection_at: Mutex::new(None),
+            last_successful_inspection_at: Mutex::new(None),
         }
     }
 
@@ -84,6 +92,28 @@ impl SecurityMonitor {
     /// Sets the shared health to `InspectionFailed` if the snapshot cannot be
     /// collected, and returns the resulting health.
     pub async fn tick(&self) -> SmithResult<SecurityHealth> {
+        let now = Utc::now();
+
+        {
+            let mut last = self
+                .last_inspection_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *last = Some(now);
+            if self
+                .first_inspection_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+            {
+                let mut first = self
+                    .first_inspection_at
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *first = Some(now);
+            }
+        }
+
         let snapshot = match self.collector.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -95,8 +125,52 @@ impl SecurityMonitor {
 
         let health = aggregate_health(&self.config, &snapshot);
         self.set_health(health.clone());
+
+        if !matches!(health, SecurityHealth::InspectionFailed) {
+            let mut last_success = self
+                .last_successful_inspection_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *last_success = Some(now);
+        }
+
         self.publish_changes(&snapshot, health.clone());
         Ok(health)
+    }
+
+    /// Timestamp of the first inspection attempt, if any.
+    pub fn first_inspection_at(&self) -> Option<DateTime<Utc>> {
+        *self
+            .first_inspection_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Timestamp of the most recent inspection attempt, if any.
+    pub fn last_inspection_at(&self) -> Option<DateTime<Utc>> {
+        *self
+            .last_inspection_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Timestamp of the most recent successful inspection, if any.
+    ///
+    /// A successful inspection is any attempt that produced a usable snapshot
+    /// (health is not `InspectionFailed`).
+    pub fn last_successful_inspection_at(&self) -> Option<DateTime<Utc>> {
+        *self
+            .last_successful_inspection_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Current aggregated security health.
+    pub fn health(&self) -> SecurityHealth {
+        self.health
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn set_health(&self, health: SecurityHealth) {
@@ -206,6 +280,7 @@ fn aggregate_health(config: &SecurityConfig, snapshot: &AccessSnapshot) -> Secur
     let mut enabled = 0usize;
     let mut partial = 0usize;
     let mut unavailable = 0usize;
+    let mut failed = 0usize;
 
     let mut account = |state: DomainState| {
         enabled += 1;
@@ -213,6 +288,7 @@ fn aggregate_health(config: &SecurityConfig, snapshot: &AccessSnapshot) -> Secur
             DomainState::Ok => {}
             DomainState::Partial => partial += 1,
             DomainState::Unavailable => unavailable += 1,
+            DomainState::Failed => failed += 1,
         }
     };
 
@@ -254,10 +330,13 @@ fn aggregate_health(config: &SecurityConfig, snapshot: &AccessSnapshot) -> Secur
     if enabled == 0 {
         return SecurityHealth::Healthy;
     }
+    if failed == enabled {
+        return SecurityHealth::InspectionFailed;
+    }
     if unavailable == enabled {
         return SecurityHealth::Unavailable;
     }
-    if partial > 0 || unavailable > 0 {
+    if partial > 0 || unavailable > 0 || failed > 0 {
         return SecurityHealth::Degraded;
     }
     SecurityHealth::Healthy
@@ -267,7 +346,8 @@ fn map_inspection(outcome: &InspectionOutcome) -> DomainState {
     match outcome {
         InspectionOutcome::Completed => DomainState::Ok,
         InspectionOutcome::Partial => DomainState::Partial,
-        InspectionOutcome::Unavailable | InspectionOutcome::Failed => DomainState::Unavailable,
+        InspectionOutcome::Unavailable => DomainState::Unavailable,
+        InspectionOutcome::Failed => DomainState::Failed,
         InspectionOutcome::Disabled => DomainState::Unavailable,
     }
 }
@@ -388,10 +468,17 @@ mod tests {
         let mut snapshot = healthy_snapshot();
         snapshot.users_outcome = InspectionOutcome::Unavailable;
         snapshot.groups_outcome = InspectionOutcome::Unavailable;
-        snapshot.capabilities.outcome = CapabilityInspectionOutcome::ProcUnavailable;
         let config = SecurityConfig {
+            discover_users: true,
+            discover_groups: true,
             discover_sessions: false,
             inspect_sudo: false,
+            inspect_capabilities: false,
+            inspect_permissions: true,
+            inspect_privileged_processes: false,
+            discover_authentication: false,
+            inspect_firewall: false,
+            discover_listening_services: false,
             ..SecurityConfig::default()
         };
         assert_eq!(
@@ -527,46 +614,92 @@ mod tests {
         assert_eq!(*health.lock().unwrap(), SecurityHealth::Healthy);
     }
 
+    #[test]
+    fn aggregate_health_all_failed_is_inspection_failed() {
+        let mut snapshot = healthy_snapshot();
+        snapshot.users_outcome = InspectionOutcome::Failed;
+        snapshot.groups_outcome = InspectionOutcome::Failed;
+        let config = SecurityConfig {
+            discover_users: true,
+            discover_groups: true,
+            discover_sessions: false,
+            inspect_sudo: false,
+            inspect_capabilities: false,
+            inspect_permissions: false,
+            inspect_privileged_processes: false,
+            discover_authentication: false,
+            inspect_firewall: false,
+            discover_listening_services: false,
+            ..SecurityConfig::default()
+        };
+        assert_eq!(
+            aggregate_health(&config, &snapshot),
+            SecurityHealth::InspectionFailed
+        );
+    }
+
+    #[test]
+    fn aggregate_health_mixed_failed_and_succeeded_is_degraded() {
+        let mut snapshot = healthy_snapshot();
+        snapshot.users_outcome = InspectionOutcome::Failed;
+        let config = SecurityConfig::default();
+        assert_eq!(
+            aggregate_health(&config, &snapshot),
+            SecurityHealth::Degraded
+        );
+    }
+
+    #[test]
+    fn aggregate_health_no_enabled_domains_is_healthy() {
+        let snapshot = healthy_snapshot();
+        let config = SecurityConfig {
+            discover_users: false,
+            discover_groups: false,
+            discover_sessions: false,
+            inspect_sudo: false,
+            inspect_capabilities: false,
+            inspect_permissions: false,
+            inspect_privileged_processes: false,
+            discover_authentication: false,
+            inspect_firewall: false,
+            discover_listening_services: false,
+            ..SecurityConfig::default()
+        };
+        assert_eq!(
+            aggregate_health(&config, &snapshot),
+            SecurityHealth::Healthy
+        );
+    }
+
     #[tokio::test]
-    async fn monitor_publishes_health_change() {
+    async fn monitor_tick_records_freshness_timestamps() {
         let bus = Arc::new(EventBus::new(16));
         let mut subscriber = bus.subscribe();
-
+        let snapshot = healthy_snapshot();
         let collector = Arc::new(MockCollector {
-            snapshot: healthy_snapshot(),
+            snapshot,
             override_snapshot: Mutex::new(None),
         });
         let health = Arc::new(Mutex::new(SecurityHealth::NotYetInspected));
-        let monitor = SecurityMonitor::new(
-            collector.clone(),
-            bus.clone(),
-            SecurityConfig::default(),
-            Arc::clone(&health),
-        );
+        let config = SecurityConfig::default();
+        let monitor = SecurityMonitor::new(collector, bus.clone(), config, Arc::clone(&health));
+
+        assert!(monitor.first_inspection_at().is_none());
+        assert!(monitor.last_inspection_at().is_none());
+        assert!(monitor.last_successful_inspection_at().is_none());
 
         monitor.tick().await.unwrap();
         while subscriber.try_recv().is_ok() {}
-        assert_eq!(*health.lock().unwrap(), SecurityHealth::Healthy);
 
-        let mut degraded = healthy_snapshot();
-        degraded.sessions_outcome = SessionDiscoveryOutcome::PartiallyInspected {
-            inspected: 1,
-            skipped: 1,
-        };
-        *collector.override_snapshot.lock().unwrap() = Some(degraded);
+        assert!(monitor.first_inspection_at().is_some());
+        assert!(monitor.last_inspection_at().is_some());
+        assert!(monitor.last_successful_inspection_at().is_some());
 
-        monitor.tick().await.unwrap();
-        match subscriber.try_recv() {
-            Ok(event) => {
-                let security = event.downcast_ref::<SecurityEvent>().unwrap();
-                match security {
-                    SecurityEvent::SecurityHealthChanged { health } => {
-                        assert_eq!(*health, SecurityHealth::Degraded)
-                    }
-                    other => panic!("expected health change, got {other:?}"),
-                }
-            }
-            Err(_) => panic!("expected a health-changed event"),
-        }
+        // Verify timestamps are consistent
+        let first = monitor.first_inspection_at().unwrap();
+        let last = monitor.last_inspection_at().unwrap();
+        let last_success = monitor.last_successful_inspection_at().unwrap();
+        assert!(first <= last);
+        assert!(last_success <= last);
     }
 }

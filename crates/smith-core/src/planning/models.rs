@@ -35,6 +35,15 @@ pub enum TaskStatus {
     Cancelled,
 }
 
+/// Risk level for a task or plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RiskLevel {
+    Low,
+    Moderate,
+    High,
+    Critical,
+}
+
 /// A single planned step within a task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Step {
@@ -77,6 +86,7 @@ pub struct Task {
     pub steps: Vec<Step>,
     pub depends_on: Vec<TaskId>,
     pub progress: Progress,
+    pub risk_level: RiskLevel,
 }
 
 impl Task {
@@ -89,11 +99,17 @@ impl Task {
             steps: Vec::new(),
             depends_on: Vec::new(),
             progress: Progress::new(0, 0),
+            risk_level: RiskLevel::Low,
         }
     }
 
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_risk_level(mut self, risk: RiskLevel) -> Self {
+        self.risk_level = risk;
         self
     }
 
@@ -140,6 +156,34 @@ impl Plan {
     pub fn add_task(mut self, task: Task) -> Self {
         self.tasks.push(task);
         self
+    }
+
+    /// Topological execution order based on task dependencies.
+    /// Returns task indices in dependency-respecting order.
+    pub fn execution_order(&self) -> Vec<usize> {
+        let n = self.tasks.len();
+        let mut in_degree = vec![0usize; n];
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, task) in self.tasks.iter().enumerate() {
+            for dep in &task.depends_on {
+                if let Some(j) = self.tasks.iter().position(|t| t.id == *dep) {
+                    adj[j].push(i);
+                    in_degree[i] += 1;
+                }
+            }
+        }
+        let mut queue: Vec<usize> = (0..n).filter(|&i| in_degree[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = queue.pop() {
+            order.push(i);
+            for &j in &adj[i] {
+                in_degree[j] -= 1;
+                if in_degree[j] == 0 {
+                    queue.push(j);
+                }
+            }
+        }
+        order
     }
 }
 
