@@ -1,0 +1,12 @@
+[package]
+name = "smith-computer-use"
+version = "0.1.0"
+edition = "2024"
+description = "SMITH computer-use — screen capture, mouse/keyboard control, and automation"
+
+[dependencies]
+
+serde = { version = "1", features = ["derive"] }
+
+[lib]
+path = "src/lib.rs"

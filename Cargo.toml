@@ -1,6 +1,20 @@
 [workspace]
 resolver = "2"
-members = ["crates/smith-core"]
+members = [
+  "crates/smith-core",
+  "crates/smith-memory",
+  "crates/smith-intelligence",
+  "crates/smith-planning",
+  "crates/smith-execution",
+  "crates/smith-permissions",
+  "crates/smith-events",
+  "crates/smith-system",
+  "crates/smith-network",
+  "crates/smith-security",
+    "crates/smith-agent",
+  "crates/smith-runtime",
+  "crates/smith-computer-use",
+]
 
 [profile.dev]
 opt-level = 1

@@ -1,0 +1,29 @@
+[package]
+name = "smith-agent"
+version = "0.1.0"
+edition = "2024"
+description = "SMITH — persistent OS-level agent integration"
+
+[dependencies]
+smith-core = { path = "../smith-core" }
+smith-events = { path = "../smith-events" }
+smith-runtime = { path = "../smith-runtime" }
+smith-system = { path = "../smith-system" }
+smith-memory = { path = "../smith-memory" }
+smith-intelligence = { path = "../smith-intelligence" }
+smith-planning = { path = "../smith-planning" }
+smith-execution = { path = "../smith-execution" }
+smith-permissions = { path = "../smith-permissions" }
+smith-network = { path = "../smith-network" }
+smith-security = { path = "../smith-security" }
+
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[lib]
+path = "src/lib.rs"
