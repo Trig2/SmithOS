@@ -8,21 +8,30 @@ use crate::models::{
 #[allow(clippy::derivable_impls)]
 impl Default for RuntimeConfig {
     fn default() -> Self {
-        Self { startup_timeout_secs: 30, shutdown_timeout_secs: 15 }
+        Self {
+            startup_timeout_secs: 30,
+            shutdown_timeout_secs: 15,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for LoggingConfig {
     fn default() -> Self {
-        Self { level: "info".into(), format: "plain".into(), file: None }
+        Self {
+            level: "info".into(),
+            format: "plain".into(),
+            file: None,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for EventsConfig {
     fn default() -> Self {
-        Self { channel_capacity: 1024 }
+        Self {
+            channel_capacity: 1024,
+        }
     }
 }
 
@@ -84,34 +93,49 @@ impl Default for SecurityConfig {
 #[allow(clippy::derivable_impls)]
 impl Default for IntelligenceConfig {
     fn default() -> Self {
-        Self { default_provider: None, provider_timeout_secs: 30 }
+        Self {
+            default_provider: None,
+            provider_timeout_secs: 30,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for MemoryConfig {
     fn default() -> Self {
-        Self { persistence_path: None, max_entries: 10_000 }
+        Self {
+            persistence_path: None,
+            max_entries: 10_000,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for PlanningConfig {
     fn default() -> Self {
-        Self { max_tasks: 1000, max_steps_per_plan: 100 }
+        Self {
+            max_tasks: 1000,
+            max_steps_per_plan: 100,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for ExecutionConfig {
     fn default() -> Self {
-        Self { require_explicit_authorization: true, allow_shell_execution: false }
+        Self {
+            require_explicit_authorization: true,
+            allow_shell_execution: false,
+        }
     }
 }
 
 #[allow(clippy::derivable_impls)]
 impl Default for PermissionConfig {
     fn default() -> Self {
-        Self { default_deny: true, record_decisions: true }
+        Self {
+            default_deny: true,
+            record_decisions: true,
+        }
     }
 }

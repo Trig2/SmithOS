@@ -66,7 +66,10 @@ mod tests {
         let default = SecurityConfig::default();
         assert_eq!(default.inspection_interval_secs, 60);
 
-        let config = SecurityConfig { inspection_interval_secs: 7, ..default };
+        let config = SecurityConfig {
+            inspection_interval_secs: 7,
+            ..default
+        };
         let serialized = toml::to_string(&config).unwrap();
         let parsed: SecurityConfig = toml::from_str(&serialized).unwrap();
         assert_eq!(parsed.inspection_interval_secs, 7);
@@ -110,7 +113,10 @@ mod tests {
         let path = temporary_path("invalid-fallback");
         std::fs::write(&path, "not valid TOML = [").unwrap();
 
-        assert!(matches!(load_config_or_default(&path), Err(ConfigError::Parse(_))));
+        assert!(matches!(
+            load_config_or_default(&path),
+            Err(ConfigError::Parse(_))
+        ));
         std::fs::remove_file(path).unwrap();
     }
 }
