@@ -1,0 +1,390 @@
+//! RSS, Atom, and JSON Feed ingestion backed by feed-rs.
+
+use crate::{
+    config::NetworkSettings,
+    domain::{
+        CategoryOrigin, ContentAuthor, ContentCategory, ContentItem, ContentSource, ContentType,
+        SourceStatus,
+    },
+    errors::{ContentError, ContentResult},
+    ports::ContentSourceProvider,
+};
+use feed_rs::{model::Entry, parser};
+use reqwest::{Client, Url, redirect::Policy};
+use std::time::Duration;
+
+/// Fetches and normalizes RSS, Atom, and JSON Feed sources.
+///
+/// Redirects are deliberately disabled. Redirect destinations must be validated
+/// by a future network-policy component before they can be followed.
+pub struct FeedSourceProvider {
+    client: Client,
+    network: NetworkSettings,
+}
+
+impl FeedSourceProvider {
+    /// Build a provider using the subsystem's network policy.
+    pub fn new(network: NetworkSettings) -> ContentResult<Self> {
+        if network.request_timeout_secs == 0 || network.max_response_bytes == 0 {
+            return Err(ContentError::Configuration(
+                "feed provider requires non-zero timeout and response-size limits".into(),
+            ));
+        }
+
+        let client = Client::builder()
+            .timeout(Duration::from_secs(network.request_timeout_secs))
+            .redirect(Policy::none())
+            .user_agent("SmithOS Content Intelligence/0.1")
+            .build()
+            .map_err(|error| provider_error(format!("could not build HTTP client: {error}")))?;
+
+        Ok(Self { client, network })
+    }
+
+    /// Parse already-downloaded feed bytes. Exposed for deterministic ingestion tests
+    /// and for callers that obtain feed bytes through a separately managed transport.
+    pub fn parse_bytes(
+        &self,
+        source: &ContentSource,
+        bytes: &[u8],
+        limit: usize,
+    ) -> ContentResult<Vec<ContentItem>> {
+        validate_source(source)?;
+
+        if bytes.len() > self.network.max_response_bytes {
+            return Err(provider_error("feed response exceeds configured size limit"));
+        }
+
+        let feed = parser::parse(bytes)
+            .map_err(|error| provider_error(format!("feed parsing failed: {error}")))?;
+
+        let mut items = Vec::with_capacity(feed.entries.len().min(limit));
+        for entry in feed.entries.iter().take(limit) {
+            if let Some(item) = normalize_entry(source, entry)? {
+                items.push(item);
+            }
+        }
+
+        Ok(items)
+    }
+
+    async fn download(&self, url: &Url) -> ContentResult<Vec<u8>> {
+        let response = self
+            .client
+            .get(url.clone())
+            .header(
+                reqwest::header::ACCEPT,
+                "application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json;q=0.9, */*;q=0.1",
+            )
+            .send()
+            .await
+            .map_err(|error| provider_error(format!("feed request failed: {error}")))?;
+
+        if response.status().is_redirection() {
+            return Err(provider_error(format!(
+                "feed server returned redirect status {}; redirects are disabled",
+                response.status()
+            )));
+        }
+
+        if !response.status().is_success() {
+            return Err(provider_error(format!(
+                "feed server returned HTTP status {}",
+                response.status()
+            )));
+        }
+
+        if let Some(length) = response.content_length() {
+            if length > self.network.max_response_bytes as u64 {
+                return Err(provider_error("feed response exceeds configured size limit"));
+            }
+        }
+
+        let mut response = response;
+        let mut body = Vec::new();
+
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| provider_error(format!("could not read feed response: {error}")))?
+        {
+            if body.len().saturating_add(chunk.len()) > self.network.max_response_bytes {
+                return Err(provider_error("feed response exceeds configured size limit"));
+            }
+            body.extend_from_slice(&chunk);
+        }
+
+        Ok(body)
+    }
+}
+
+#[async_trait::async_trait]
+impl ContentSourceProvider for FeedSourceProvider {
+    fn provider_id(&self) -> &'static str {
+        "feed"
+    }
+
+    async fn fetch(&self, source: &ContentSource, limit: usize) -> ContentResult<Vec<ContentItem>> {
+        if !self.network.enabled {
+            return Err(provider_error("network access is disabled by configuration"));
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        validate_source(source)?;
+
+        if source.status != SourceStatus::Active {
+            return Err(ContentError::InvalidSource(
+                "content source is not active".into(),
+            ));
+        }
+
+        let raw_url = source.feed_url.as_deref().unwrap_or(&source.base_url);
+        let url = validate_http_url(raw_url)?;
+        let bytes = self.download(&url).await?;
+        self.parse_bytes(source, &bytes, limit)
+    }
+}
+
+fn validate_source(source: &ContentSource) -> ContentResult<()> {
+    source
+        .validate()
+        .map_err(|error| ContentError::InvalidSource(error.into()))?;
+
+    let provider = source.provider.to_ascii_lowercase();
+    if !matches!(provider.as_str(), "feed" | "rss" | "atom" | "json_feed") {
+        return Err(ContentError::InvalidSource(format!(
+            "unsupported feed provider identifier: {}",
+            source.provider
+        )));
+    }
+
+    Ok(())
+}
+
+fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
+    let url = Url::parse(raw_url)
+        .map_err(|error| ContentError::InvalidSource(format!("invalid feed URL: {error}")))?;
+
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ContentError::InvalidSource(
+            "feed URL must use HTTP or HTTPS".into(),
+        ));
+    }
+    if url.host_str().is_none() {
+        return Err(ContentError::InvalidSource(
+            "feed URL must contain a host".into(),
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(ContentError::InvalidSource(
+            "feed URL must not contain embedded credentials".into(),
+        ));
+    }
+
+    Ok(url)
+}
+
+fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Option<ContentItem>> {
+    let Some(title) = entry
+        .title
+        .as_ref()
+        .map(|text| text.content.trim())
+        .filter(|title| !title.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let link = entry
+        .links
+        .iter()
+        .find(|link| link.rel.as_deref().map_or(true, |rel| rel == "alternate"))
+        .or_else(|| entry.links.first())
+        .map(|link| link.href.as_str());
+
+    let Some(link) = link else {
+        return Ok(None);
+    };
+
+    let canonical_url = resolve_entry_url(source, entry, link)?;
+    let mut item = ContentItem::from_source(
+        source,
+        canonical_url,
+        title.to_owned(),
+        ContentType::Article,
+    );
+
+    item.external_id = Some(entry.id.clone()).filter(|id| !id.trim().is_empty());
+    item.description = entry
+        .summary
+        .as_ref()
+        .map(|summary| summary.content.trim().to_owned())
+        .filter(|summary| !summary.is_empty());
+    item.body = entry
+        .content
+        .as_ref()
+        .and_then(|content| content.body.clone())
+        .filter(|body| !body.trim().is_empty());
+    item.authors = entry
+        .authors
+        .iter()
+        .map(|person| person.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(ContentAuthor::new)
+        .collect();
+    item.categories = entry
+        .categories
+        .iter()
+        .map(|category| category.term.trim())
+        .filter(|term| !term.is_empty())
+        .map(|term| ContentCategory::new(term, CategoryOrigin::Provider))
+        .collect();
+    item.language = entry.language.clone();
+    item.published_at = entry.published;
+    item.updated_at = entry.updated.unwrap_or(item.discovered_at);
+
+    item.validate()
+        .map_err(|error| ContentError::InvalidContent(error.into()))?;
+
+    Ok(Some(item))
+}
+
+fn resolve_entry_url(source: &ContentSource, entry: &Entry, link: &str) -> ContentResult<String> {
+    let base = entry
+        .base
+        .as_deref()
+        .or(source.feed_url.as_deref())
+        .unwrap_or(&source.base_url);
+
+    let base_url = validate_http_url(base)?;
+    let resolved = base_url
+        .join(link)
+        .map_err(|error| ContentError::InvalidContent(format!("invalid entry URL: {error}")))?;
+
+    if !matches!(resolved.scheme(), "http" | "https") || resolved.host_str().is_none() {
+        return Err(ContentError::InvalidContent(
+            "entry URL must resolve to HTTP or HTTPS".into(),
+        ));
+    }
+
+    Ok(resolved.to_string())
+}
+
+fn provider_error(message: impl Into<String>) -> ContentError {
+    ContentError::Provider {
+        provider: "feed".into(),
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> ContentSource {
+        ContentSource::new(
+            "Example feed",
+            "https://example.com/",
+            "rss",
+        )
+    }
+
+    fn provider() -> FeedSourceProvider {
+        FeedSourceProvider::new(NetworkSettings::default()).expect("valid defaults")
+    }
+
+    #[test]
+    fn parses_rss_entries_into_normalized_content() {
+        let xml = br#"<?xml version="1.0"?>
+            <rss version="2.0">
+              <channel>
+                <title>Example</title>
+                <link>https://example.com/</link>
+                <description>Example feed</description>
+                <item>
+                  <title>Linux systems</title>
+                  <link>/articles/linux</link>
+                  <guid>article-1</guid>
+                  <description>Learning about Linux.</description>
+                  <author>Al Example</author>
+                  <category>Operating Systems</category>
+                  <pubDate>Sat, 26 Dec 2026 00:00:00 +0000</pubDate>
+                </item>
+              </channel>
+            </rss>"#;
+
+        let items = provider().parse_bytes(&source(), xml, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Linux systems");
+        assert_eq!(items[0].canonical_url, "https://example.com/articles/linux");
+        assert_eq!(items[0].external_id.as_deref(), Some("article-1"));
+        assert_eq!(items[0].description.as_deref(), Some("Learning about Linux."));
+        assert_eq!(items[0].authors[0].name, "Al Example");
+        assert_eq!(items[0].categories[0].label, "Operating Systems");
+        assert!(items[0].published_at.is_some());
+    }
+
+    #[test]
+    fn parses_atom_entries() {
+        let xml = br#"<?xml version="1.0"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <title>Example Atom</title>
+              <id>https://example.com/feed</id>
+              <updated>2026-12-26T00:00:00Z</updated>
+              <entry>
+                <title>Atom article</title>
+                <id>https://example.com/atom-article</id>
+                <updated>2026-12-26T00:00:00Z</updated>
+                <link rel="alternate" href="https://example.com/atom-article"/>
+                <summary>Atom summary</summary>
+                <author><name>Author One</name></author>
+              </entry>
+            </feed>"#;
+
+        let items = provider().parse_bytes(&source(), xml, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Atom article");
+        assert_eq!(items[0].authors[0].name, "Author One");
+        assert_eq!(items[0].description.as_deref(), Some("Atom summary"));
+    }
+
+    #[test]
+    fn skips_entries_without_title_or_link() {
+        let xml = br#"<rss version="2.0"><channel><title>Example</title>
+            <item><link>https://example.com/no-title</link></item>
+            <item><title>No link</title></item>
+            </channel></rss>"#;
+
+        let items = provider().parse_bytes(&source(), xml, 10).unwrap();
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn enforces_item_limit() {
+        let xml = br#"<rss version="2.0"><channel><title>Example</title>
+            <item><title>One</title><link>https://example.com/1</link></item>
+            <item><title>Two</title><link>https://example.com/2</link></item>
+            </channel></rss>"#;
+
+        let items = provider().parse_bytes(&source(), xml, 1).unwrap();
+        assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn rejects_unsupported_provider_and_unsafe_feed_url() {
+        let mut invalid_provider = source();
+        invalid_provider.provider = "scraper".into();
+        assert!(validate_source(&invalid_provider).is_err());
+        assert!(validate_http_url("file:///etc/passwd").is_err());
+        assert!(validate_http_url("https://user:pass@example.com/feed").is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_feed_before_parsing() {
+        let mut settings = NetworkSettings::default();
+        settings.max_response_bytes = 4;
+        let provider = FeedSourceProvider::new(settings).unwrap();
+        assert!(provider.parse_bytes(&source(), b"<rss/>", 10).is_err());
+    }
+}
