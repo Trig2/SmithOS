@@ -446,6 +446,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_content_by_source_scoped_external_id() {
+        run_async(async {
+            let (_database, repository, source_id) = setup().await;
+            let item = sample_item(source_id);
+            repository.insert(&item).await.unwrap();
+
+            assert_eq!(
+                repository.find_by_source_external_id(source_id, "external-1").await.unwrap(),
+                Some(item.clone())
+            );
+            assert_eq!(
+                repository.find_by_source_external_id(source_id, "missing").await.unwrap(),
+                None
+            );
+            assert_eq!(
+                repository.find_by_source_external_id(Uuid::new_v4(), "external-1").await.unwrap(),
+                None
+            );
+        });
+    }
+
+    #[test]
     fn lists_recent_content_with_a_limit() {
         run_async(async {
             let (_database, repository, source_id) = setup().await;
