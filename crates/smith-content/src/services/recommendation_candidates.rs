@@ -5,6 +5,8 @@ use std::{collections::HashSet, sync::Arc};
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 
+const MAX_CANDIDATE_SCAN_ITEMS: usize = 10_000;
+
 use crate::{
     domain::{ContentItem, ContentStatus, ContentType},
     errors::{ContentError, ContentResult},
@@ -44,6 +46,11 @@ impl CandidateGenerationPolicy {
             return Err(ContentError::Configuration(
                 "candidate scan and result limits must be greater than zero".into(),
             ));
+        }
+        if self.max_scan_items > MAX_CANDIDATE_SCAN_ITEMS {
+            return Err(ContentError::Configuration(format!(
+                "candidate scan limit cannot exceed {MAX_CANDIDATE_SCAN_ITEMS}"
+            )));
         }
         if self.max_candidates > self.max_scan_items {
             return Err(ContentError::Configuration(
@@ -135,7 +142,19 @@ impl RecommendationCandidateService {
         let cutoff = self
             .policy
             .max_age_secs
-            .map(|seconds| now - Duration::seconds(seconds as i64));
+            .map(|seconds| {
+                let duration = Duration::try_seconds(seconds as i64).ok_or_else(|| {
+                    ContentError::Configuration(
+                        "candidate maximum age exceeds the supported time range".into(),
+                    )
+                })?;
+                now.checked_sub_signed(duration).ok_or_else(|| {
+                    ContentError::Configuration(
+                        "candidate age cutoff is outside the supported time range".into(),
+                    )
+                })
+            })
+            .transpose()?;
         let allowed_languages: HashSet<String> = self
             .policy
             .allowed_languages
@@ -245,6 +264,10 @@ mod tests {
         }.validate().is_err());
         assert!(CandidateGenerationPolicy {
             allowed_languages: vec![" ".into()],
+            ..CandidateGenerationPolicy::default()
+        }.validate().is_err());
+        assert!(CandidateGenerationPolicy {
+            max_scan_items: MAX_CANDIDATE_SCAN_ITEMS + 1,
             ..CandidateGenerationPolicy::default()
         }.validate().is_err());
     }
