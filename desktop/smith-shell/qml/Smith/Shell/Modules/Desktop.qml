@@ -27,11 +27,15 @@ Window {
         z: 200
     }
 
-    // Keep the original bottom bar above the panel's dismiss layer.
-    // This preserves one SMITH button and lets it toggle the panel reliably.
     BottomBar {
         visibilityMode: root.bottomBarVisibilityMode
-        z: 300
-        onSmithClicked: root.smithPanelOpen = !root.smithPanelOpen
+
+        // The open panel's full-screen dismiss layer sits above the bar.
+        // Clicking outside the panel dismisses it; the bar becomes available
+        // again after the panel closes.
+        z: root.smithPanelOpen ? 100 : 300
+
+        // This button only opens the panel. It is covered while the panel is open.
+        onSmithClicked: root.smithPanelOpen = true
     }
 }
