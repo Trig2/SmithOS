@@ -97,10 +97,10 @@ impl FeedSourceProvider {
             )));
         }
 
-        if let Some(length) = response.content_length() {
-            if length > self.network.max_response_bytes as u64 {
-                return Err(provider_error("feed response exceeds configured size limit"));
-            }
+        if let Some(length) = response.content_length()
+            && length > self.network.max_response_bytes as u64
+        {
+            return Err(provider_error("feed response exceeds configured size limit"));
         }
 
         let mut response = response;
@@ -185,8 +185,13 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
             "feed URL must not contain embedded credentials".into(),
         ));
     }
-    if let Some(host) = url.host_str() {
-        if let Ok(address) = host.parse::<IpAddr>() {
+    if let Some(host) = url.host_str()
+        && let Ok(address) = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host)
+            .parse::<IpAddr>()
+    {
             let is_non_public = match address {
                 IpAddr::V4(address) => {
                     address.is_private()
@@ -209,7 +214,6 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
                     "feed URL must not target a non-public IP address".into(),
                 ));
             }
-        }
     }
 
     Ok(url)
@@ -277,8 +281,8 @@ fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Optio
         .map(|term| ContentCategory::new(term, CategoryOrigin::Provider))
         .collect();
     item.language = entry.language.clone();
-    item.published_at = entry.published.clone();
-    item.updated_at = entry.updated.clone().unwrap_or(item.discovered_at);
+    item.published_at = entry.published;
+    item.updated_at = entry.updated.unwrap_or(item.discovered_at);
 
     item.validate()
         .map_err(|error| ContentError::InvalidContent(error.into()))?;
@@ -435,8 +439,10 @@ mod tests {
 
     #[test]
     fn rejects_oversized_feed_before_parsing() {
-        let mut settings = NetworkSettings::default();
-        settings.max_response_bytes = 4;
+        let settings = NetworkSettings {
+            max_response_bytes: 4,
+            ..NetworkSettings::default()
+        };
         let provider = FeedSourceProvider::new(settings).unwrap();
         assert!(provider.parse_bytes(&source(), b"<rss/>", 10).is_err());
     }
