@@ -25,6 +25,7 @@ Window {
         opened: root.smithPanelOpen
         backgroundSource: desktopSurface.wallpaperItem
         z: 200
+        onDismissed: root.smithPanelOpen = false
     }
 
     BottomBar {
