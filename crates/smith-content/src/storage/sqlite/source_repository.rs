@@ -223,6 +223,32 @@ mod tests {
     }
 
     #[test]
+    fn lists_active_sources_by_oldest_fetch_time_and_excludes_inactive_sources() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let repository = SqliteSourceRepository::new(database);
+            let mut recently_fetched = ContentSource::new("Recent", "https://recent.example", "rss");
+            recently_fetched.last_fetched_at = Some(Utc::now());
+            let mut never_fetched = ContentSource::new("Never", "https://never.example", "rss");
+            let mut older_fetch = ContentSource::new("Older", "https://older.example", "rss");
+            older_fetch.last_fetched_at = Some(Utc::now() - chrono::Duration::hours(2));
+            let mut paused = ContentSource::new("Paused", "https://paused.example", "rss");
+            paused.status = SourceStatus::Paused;
+
+            repository.save(&recently_fetched).await.unwrap();
+            repository.save(&never_fetched).await.unwrap();
+            repository.save(&older_fetch).await.unwrap();
+            repository.save(&paused).await.unwrap();
+
+            let active = repository.list_active_for_discovery(10).await.unwrap();
+            assert_eq!(
+                active.iter().map(|source| source.id).collect::<Vec<_>>(),
+                vec![never_fetched.id, older_fetch.id, recently_fetched.id]
+            );
+        });
+    }
+
+    #[test]
     fn updates_existing_sources_without_changing_creation_time() {
         run_async(async {
             let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
