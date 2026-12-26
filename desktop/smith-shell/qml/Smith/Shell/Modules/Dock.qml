@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "."
 
 Item {
     id: root
@@ -29,26 +30,31 @@ Item {
             model: [
                 {
                     appId: "files",
+                    label: "Files",
                     icon: "org.gnome.Nautilus",
                     fallback: "system-file-manager"
                 },
                 {
                     appId: "browser",
+                    label: "Firefox",
                     icon: "firefox",
                     fallback: "web-browser"
                 },
                 {
                     appId: "terminal",
+                    label: "Terminal",
                     icon: "utilities-terminal",
                     fallback: "terminal"
                 },
                 {
                     appId: "settings",
+                    label: "Settings",
                     icon: "org.gnome.Settings",
                     fallback: "preferences-system"
                 },
                 {
                     appId: "applications",
+                    label: "Applications",
                     icon: "view-app-grid-symbolic",
                     fallback: "applications-all"
                 }
@@ -61,6 +67,8 @@ Item {
 
                 width: 34
                 height: 34
+
+                property bool hovered: false
 
                 readonly property real centerX: iconRow.x + x + width / 2
                 readonly property real distance: Math.abs(root.pointerX - centerX)
@@ -89,6 +97,22 @@ Item {
                             easing.type: Easing.OutCubic
                         }
                     }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.NoButton
+                    onEntered: appIcon.hovered = true
+                    onExited: appIcon.hovered = false
+                }
+
+                Tooltip {
+                    text: appIcon.modelData.label
+                    position: "top"
+                    tooltipHeight: 32
+                    offset: 9
+                    hovered: appIcon.hovered
                 }
             }
         }
