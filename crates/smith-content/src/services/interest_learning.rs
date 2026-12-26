@@ -2,16 +2,15 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use chrono::Utc;
 use uuid::Uuid;
 
 use crate::{
     domain::{
-        ContentInteraction, ContentItem, ContentProfile, Interest, InterestOrigin,
-        InterestSignal, InteractionKind, InteractionProvenance, SignalPolarity,
+        ContentInteraction, ContentItem, InterestOrigin, InteractionKind,
+        InteractionProvenance, SignalPolarity,
     },
     errors::{ContentError, ContentResult},
-    ports::{InterestSignalRepository, ProfileRepository},
+    ports::{InterestLearningEvidence, InterestLearningRepository},
 };
 
 /// A category-level signal before it is associated with a persisted interest.
@@ -202,30 +201,21 @@ pub struct InterestLearningReport {
     pub interests_created: usize,
     pub interests_updated: usize,
     pub skipped_personalization_disabled: bool,
+    pub already_processed: bool,
 }
 
-/// Applies deterministic interaction evidence to a persisted interest profile.
-///
-/// Profile writes preserve all interests loaded from storage. This first
-/// implementation is intentionally sequential; atomic replay-safe updates are
-/// handled by the subsequent reliability milestone.
+/// Converts deterministic evidence drafts into one atomic repository operation.
 pub struct InterestLearningService {
-    profile_repository: Arc<dyn ProfileRepository>,
-    signal_repository: Arc<dyn InterestSignalRepository>,
+    repository: Arc<dyn InterestLearningRepository>,
     policy: InteractionSignalPolicy,
 }
 
 impl InterestLearningService {
     pub fn new(
-        profile_repository: Arc<dyn ProfileRepository>,
-        signal_repository: Arc<dyn InterestSignalRepository>,
+        repository: Arc<dyn InterestLearningRepository>,
         policy: InteractionSignalPolicy,
     ) -> Self {
-        Self {
-            profile_repository,
-            signal_repository,
-            policy,
-        }
+        Self { repository, policy }
     }
 
     /// Learn from an interaction and the content categories associated with it.
@@ -241,105 +231,31 @@ impl InterestLearningService {
             ));
         }
 
-        let drafts = self.policy.map_interaction(interaction, content);
-        let mut profile = match self.profile_repository.get(profile_id).await? {
-            Some(profile) => profile,
-            None => ContentProfile {
-                id: profile_id,
-                ..ContentProfile::default()
-            },
-        };
+        let evidence = self.policy.map_interaction(interaction, content)
+            .into_iter()
+            .map(|draft| InterestLearningEvidence {
+                interest_description: draft.interest_description,
+                polarity: draft.polarity,
+                strength: draft.strength,
+                origin: draft.origin,
+                evidence: draft.evidence,
+            })
+            .collect::<Vec<_>>();
 
-        if !profile.personalization_enabled {
-            return Ok(InterestLearningReport {
-                profile_id,
-                signals_created: 0,
-                interests_created: 0,
-                interests_updated: 0,
-                skipped_personalization_disabled: true,
-            });
-        }
-
-        if drafts.is_empty() {
-            return Ok(InterestLearningReport {
-                profile_id,
-                signals_created: 0,
-                interests_created: 0,
-                interests_updated: 0,
-                skipped_personalization_disabled: false,
-            });
-        }
-
-        let mut signals = Vec::with_capacity(drafts.len());
-        let mut interests_created = 0;
-        let mut interests_updated = 0;
-        let observed_at = interaction.occurred_at;
-
-        for draft in drafts {
-            let normalized = normalize_interest_description(&draft.interest_description);
-            let existing_index = profile.interests.iter().position(|interest| {
-                normalize_interest_description(&interest.description) == normalized
-            });
-
-            let interest = if let Some(index) = existing_index {
-                interests_updated += 1;
-                &mut profile.interests[index]
-            } else {
-                interests_created += 1;
-                let mut interest = Interest::new(
-                    draft.interest_description.clone(),
-                    draft.origin.clone(),
-                );
-                interest.first_observed_at = observed_at;
-                interest.last_observed_at = observed_at;
-                profile.interests.push(interest);
-                profile.interests.last_mut().expect("interest was just inserted")
-            };
-
-            match draft.polarity {
-                SignalPolarity::Positive => {
-                    interest.positive_evidence_count =
-                        interest.positive_evidence_count.saturating_add(1);
-                    interest.confidence =
-                        1.0 - (1.0 - interest.confidence) * (1.0 - draft.strength);
-                }
-                SignalPolarity::Negative => {
-                    interest.negative_evidence_count =
-                        interest.negative_evidence_count.saturating_add(1);
-                    interest.confidence *= 1.0 - draft.strength;
-                }
-            }
-
-            if observed_at > interest.last_observed_at {
-                interest.last_observed_at = observed_at;
-            }
-            interest.active = true;
-
-            let mut signal = InterestSignal::new(
-                interest.id,
-                draft.polarity,
-                draft.strength,
-                draft.origin,
-            )
-            .map_err(|error| ContentError::InvalidProfile(error.into()))?;
-            signal.evidence = Some(draft.evidence);
-            signal.observed_at = observed_at;
-            signals.push(signal);
-        }
-
-        profile.updated_at = Utc::now();
-        self.profile_repository.save(&profile).await?;
-
-        for signal in &signals {
-            self.signal_repository.record(signal).await?;
-        }
+        let outcome = self.repository.apply_interaction(
+            profile_id,
+            interaction.id,
+            interaction.occurred_at,
+            &evidence,
+        ).await?;
 
         Ok(InterestLearningReport {
             profile_id,
-            signals_created: signals.len(),
-            interests_created,
-            interests_updated,
-            skipped_personalization_disabled: false,
+            signals_created: outcome.signals_created,
+            interests_created: outcome.interests_created,
+            interests_updated: outcome.interests_updated,
+            skipped_personalization_disabled: outcome.skipped_personalization_disabled,
+            already_processed: outcome.already_processed,
         })
     }
 }
