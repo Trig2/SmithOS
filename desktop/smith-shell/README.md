@@ -4,7 +4,9 @@ The SmithOS desktop shell is a standalone Quickshell application. It is intentio
 
 ## Current status
 
-This commit establishes the source layout and Quickshell entry point only. It does not implement desktop surfaces, visual styling, interactions, system integrations, or a design system.
+The shell currently provides a per-monitor desktop background surface. It loads the bundled nature wallpaper from `assets/wallpapers/nature/nature.jpg` and scales it with aspect-ratio preservation.
+
+The desktop surface is deliberately limited to the wallpaper foundation. Panels, dock, launcher, notifications, settings, interactions, and the visual design system will be developed separately.
 
 ## Requirements
 
@@ -12,7 +14,7 @@ This commit establishes the source layout and Quickshell entry point only. It do
 - Quickshell installed and available as `quickshell`.
 - Qt/QML runtime dependencies required by the installed Quickshell package.
 
-Hyprland is the current compositor direction under consideration. The shell scaffold does not yet depend on Hyprland-specific APIs so that compositor integration can be isolated behind adapters.
+Hyprland is the current compositor direction under consideration. The shell keeps compositor-specific behavior isolated so that it can be adapted to other supported Wayland compositors.
 
 ## Run
 
@@ -27,8 +29,6 @@ Or run the entry file directly:
 ```bash
 quickshell --path desktop/smith-shell/shell.qml
 ```
-
-The entry point is deliberately empty. A successful launch currently verifies only that Quickshell can load the project.
 
 ## Source layout
 
@@ -52,19 +52,11 @@ desktop/smith-shell/
                 └── README.md
 ```
 
-### Responsibilities
-
-- `shell.qml`: Quickshell process entry point and top-level composition.
-- `Modules/`: independently developed desktop surfaces.
-- `Services/`: QML-facing adapters for system and SMITH services. Rust remains the owner of privileged/system operations.
-- `assets/` (to be introduced when needed): exported design assets and fonts.
-- `design/` (to be introduced after the Figma design system is approved): design tokens and shared visual rules.
-
 ## Architecture constraints
 
 1. Keep the shell independent from the Rust Cargo workspace.
-2. Keep compositor-specific APIs behind dedicated adapters.
+2. Keep compositor-specific APIs isolated in the shell layer.
 3. Keep privileged operations out of QML; route them through authorized Rust services.
 4. Keep UI state and system state separate.
-5. Do not introduce visual tokens or component styling before the Figma design system is approved.
+5. Keep visual styling and design tokens deferred until the Figma design system is approved.
 6. Add modules when they are implemented; avoid creating empty placeholder directories merely to match a future folder tree.
