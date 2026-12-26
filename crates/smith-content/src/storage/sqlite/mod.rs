@@ -1,12 +1,16 @@
 //! SQLite persistence foundation shared by the content repositories.
 mod content_repository;
+mod interaction_learning_repository;
 mod interaction_repository;
+mod interest_learning_repository;
 mod interest_signal_repository;
 mod profile_repository;
 mod source_repository;
 
 pub use content_repository::SqliteContentRepository;
+pub use interaction_learning_repository::SqliteInterestLearningRepository;
 pub use interaction_repository::SqliteInteractionRepository;
+pub use interest_learning_repository::SqliteInterestLearningRepository;
 pub use interest_signal_repository::SqliteInterestSignalRepository;
 pub use profile_repository::SqliteProfileRepository;
 pub use source_repository::SqliteSourceRepository;
@@ -23,7 +27,9 @@ use crate::errors::{ContentError, ContentResult};
 
 const INITIAL_SCHEMA: &str = include_str!("../../../migrations/V1__initial_schema.sql");
 const SOURCE_RETRY_SCHEMA: &str = include_str!("../../../migrations/V2__source_retry_state.sql");
-const CURRENT_SCHEMA_VERSION: i64 = 2;
+const INTEREST_LEARNING_SCHEMA: &str =
+    include_str!("../../../migrations/V3__interest_learning_idempotency.sql");
+const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// A cloneable handle to the content subsystem's local SQLite database.
 ///
@@ -66,7 +72,6 @@ impl SqliteDatabase {
             .map_err(|error| ContentError::Repository(format!("failed to configure SQLite synchronous mode: {error}")))?;
 
         Self::apply_migrations(&connection)?;
-
         Ok(Self { connection: Arc::new(Mutex::new(connection)) })
     }
 
@@ -101,6 +106,17 @@ impl SqliteDatabase {
                 .map_err(|error| ContentError::Repository(format!("failed to record source retry schema version: {error}")))?;
             transaction.commit()
                 .map_err(|error| ContentError::Repository(format!("failed to commit source retry migration: {error}")))?;
+        }
+
+        if current_version < 3 {
+            let transaction = connection.unchecked_transaction()
+                .map_err(|error| ContentError::Repository(format!("failed to begin interest learning migration: {error}")))?;
+            transaction.execute_batch(INTEREST_LEARNING_SCHEMA)
+                .map_err(|error| ContentError::Repository(format!("failed to apply interest learning migration: {error}")))?;
+            transaction.pragma_update(None, "user_version", 3)
+                .map_err(|error| ContentError::Repository(format!("failed to record interest learning schema version: {error}")))?;
+            transaction.commit()
+                .map_err(|error| ContentError::Repository(format!("failed to commit interest learning migration: {error}")))?;
         }
         Ok(())
     }
@@ -145,8 +161,9 @@ mod tests {
 
         assert!(database.has_table("content_items").unwrap());
         assert!(database.has_table("content_sources").unwrap());
+        assert!(database.has_table("content_processed_learning_interactions").unwrap());
         assert_eq!(database.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
-        assert_eq!(CURRENT_SCHEMA_VERSION, 2);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 3);
 
         let foreign_keys: i64 = database.lock().unwrap()
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))
