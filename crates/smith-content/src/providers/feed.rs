@@ -10,15 +10,19 @@ use crate::{
     ports::ContentSourceProvider,
 };
 use feed_rs::{model::Entry, parser};
-use reqwest::{Client, Url, redirect::Policy};
-use std::{net::IpAddr, time::Duration};
+use reqwest::{Client, Url, header::LOCATION};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    time::Duration,
+};
+
+const MAX_REDIRECTS: usize = 5;
 
 /// Fetches and normalizes RSS, Atom, and JSON Feed sources.
 ///
-/// Redirects are deliberately disabled. Redirect destinations must be validated
-/// by a future network-policy component before they can be followed.
+/// Redirects are handled manually so every destination is revalidated and DNS-pinned.
 pub struct FeedSourceProvider {
-    client: Client,
     network: NetworkSettings,
 }
 
@@ -31,14 +35,10 @@ impl FeedSourceProvider {
             ));
         }
 
-        let client = Client::builder()
-            .timeout(Duration::from_secs(network.request_timeout_secs))
-            .redirect(Policy::none())
-            .user_agent("SmithOS Content Intelligence/0.1")
-            .build()
-            .map_err(|error| provider_error(format!("could not build HTTP client: {error}")))?;
-
-        Ok(Self { client, network })
+        // A fresh client is created for each validated destination. Domain names are
+        // resolved first and pinned to the validated addresses for that request.
+        build_http_client(network.request_timeout_secs, None)?;
+        Ok(Self { network })
     }
 
     /// Parse already-downloaded feed bytes. Exposed for deterministic ingestion tests
@@ -71,53 +71,78 @@ impl FeedSourceProvider {
         Ok(items)
     }
 
-    async fn download(&self, url: &Url) -> ContentResult<Vec<u8>> {
-        let response = self
-            .client
-            .get(url.clone())
-            .header(
-                reqwest::header::ACCEPT,
-                "application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json;q=0.9, */*;q=0.1",
-            )
-            .send()
-            .await
-            .map_err(|error| provider_error(format!("feed request failed: {error}")))?;
+    async fn download(&self, initial_url: &Url) -> ContentResult<Vec<u8>> {
+        let mut url = initial_url.clone();
 
-        if response.status().is_redirection() {
-            return Err(provider_error(format!(
-                "feed server returned redirect status {}; redirects are disabled",
-                response.status()
-            )));
-        }
+        for redirect_count in 0..=MAX_REDIRECTS {
+            let (host, addresses) = resolve_public_destination(&url).await?;
+            let client = build_http_client(self.network.request_timeout_secs, Some((&host, &addresses)))?;
+            let response = client
+                .get(url.clone())
+                .header(
+                    reqwest::header::ACCEPT,
+                    "application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json;q=0.9, */*;q=0.1",
+                )
+                .send()
+                .await
+                .map_err(|error| provider_error(format!("feed request failed: {error}")))?;
 
-        if !response.status().is_success() {
-            return Err(provider_error(format!(
-                "feed server returned HTTP status {}",
-                response.status()
-            )));
-        }
+            if response.status().is_redirection() {
+                if redirect_count == MAX_REDIRECTS {
+                    return Err(provider_error("feed exceeded the maximum redirect count"));
+                }
 
-        if let Some(length) = response.content_length()
-            && length > self.network.max_response_bytes as u64
-        {
-            return Err(provider_error("feed response exceeds configured size limit"));
-        }
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or_else(|| provider_error("feed redirect did not contain a valid Location header"))?;
+                let next_url = url
+                    .join(location)
+                    .map_err(|error| provider_error(format!("invalid feed redirect URL: {error}")))?;
+                let next_url = validate_http_url(next_url.as_str())?;
 
-        let mut response = response;
-        let mut body = Vec::new();
+                if url.scheme() == "https" && next_url.scheme() != "https" {
+                    return Err(provider_error("HTTPS feed redirects may not downgrade to HTTP"));
+                }
 
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| provider_error(format!("could not read feed response: {error}")))?
-        {
-            if body.len().saturating_add(chunk.len()) > self.network.max_response_bytes {
+                // The next loop iteration resolves and validates the redirect target
+                // independently before opening a connection to it.
+                url = next_url;
+                continue;
+            }
+
+            if !response.status().is_success() {
+                return Err(provider_error(format!(
+                    "feed server returned HTTP status {}",
+                    response.status()
+                )));
+            }
+
+            if let Some(length) = response.content_length()
+                && length > self.network.max_response_bytes as u64
+            {
                 return Err(provider_error("feed response exceeds configured size limit"));
             }
-            body.extend_from_slice(&chunk);
+
+            let mut response = response;
+            let mut body = Vec::new();
+
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|error| provider_error(format!("could not read feed response: {error}")))?
+            {
+                if body.len().saturating_add(chunk.len()) > self.network.max_response_bytes {
+                    return Err(provider_error("feed response exceeds configured size limit"));
+                }
+                body.extend_from_slice(&chunk);
+            }
+
+            return Ok(body);
         }
 
-        Ok(body)
+        Err(provider_error("feed redirect processing terminated unexpectedly"))
     }
 }
 
@@ -186,37 +211,120 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
         ));
     }
     if let Some(host) = url.host_str()
-        && let Ok(address) = host
-            .strip_prefix('[')
-            .and_then(|host| host.strip_suffix(']'))
-            .unwrap_or(host)
-            .parse::<IpAddr>()
+        && let Ok(address) = host.parse::<IpAddr>()
+        && !is_public_address(address)
     {
-            let is_non_public = match address {
-                IpAddr::V4(address) => {
-                    address.is_private()
-                        || address.is_loopback()
-                        || address.is_link_local()
-                        || address.is_unspecified()
-                        || address.is_broadcast()
-                        || address.is_multicast()
-                }
-                IpAddr::V6(address) => {
-                    address.is_loopback()
-                        || address.is_unique_local()
-                        || address.is_unicast_link_local()
-                        || address.is_unspecified()
-                        || address.is_multicast()
-                }
-            };
-            if is_non_public {
-                return Err(ContentError::InvalidSource(
-                    "feed URL must not target a non-public IP address".into(),
-                ));
-            }
+        return Err(ContentError::InvalidSource(
+            "feed URL must not target a non-public IP address".into(),
+        ));
     }
 
     Ok(url)
+}
+
+/// Rejects special-use, private, local, documentation, and non-global addresses.
+/// IPv6 is restricted to global-unicast space; IPv4-mapped IPv6 is checked as IPv4.
+fn is_public_address(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ip) => is_public_ipv4(ip),
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return is_public_ipv4(mapped);
+            }
+            let segments = ip.segments();
+            let global_unicast = segments[0] & 0xe000 == 0x2000; // 2000::/3
+            let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+            global_unicast
+                && !documentation
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !ip.is_unique_local()
+                && !ip.is_unicast_link_local()
+        }
+    }
+}
+
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let first = octets[0];
+    let second = octets[1];
+    let third = octets[2];
+
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || first == 0
+        || (first == 100 && (64..=127).contains(&second)) // shared address space
+        || (first == 192 && second == 0 && third == 0) // protocol assignments
+        || (first == 192 && second == 0 && third == 2) // documentation
+        || (first == 192 && second == 88 && third == 99) // deprecated 6to4 relay
+        || (first == 198 && (second == 18 || second == 19)) // benchmarking
+        || (first == 198 && second == 51 && third == 100) // documentation
+        || (first == 203 && second == 0 && third == 113) // documentation
+        || first >= 240)
+}
+
+async fn resolve_public_destination(url: &Url) -> ContentResult<(String, Vec<SocketAddr>)> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| provider_error("feed URL has no host"))?
+        .to_owned();
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| provider_error("feed URL has no known port"))?;
+
+    if let Ok(address) = host.parse::<IpAddr>() {
+        if !is_public_address(address) {
+            return Err(provider_error("feed destination resolved to a non-public IP address"));
+        }
+        return Ok((host, vec![SocketAddr::new(address, port)]));
+    }
+
+    let resolved = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|error| provider_error(format!("could not resolve feed host: {error}")))?;
+    let mut seen = HashSet::new();
+    let mut addresses = Vec::new();
+
+    for address in resolved {
+        if !is_public_address(address.ip()) {
+            return Err(provider_error(
+                "feed host resolves to a non-public IP address; request blocked",
+            ));
+        }
+        if seen.insert(address.ip()) {
+            addresses.push(SocketAddr::new(address.ip(), port));
+        }
+    }
+
+    if addresses.is_empty() {
+        return Err(provider_error("feed host did not resolve to any addresses"));
+    }
+
+    Ok((host, addresses))
+}
+
+fn build_http_client(
+    timeout_secs: u64,
+    pinned_host: Option<(&str, &[SocketAddr])>,
+) -> ContentResult<Client> {
+    let mut builder = Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .user_agent("SmithOS Content Intelligence/0.1");
+
+    if let Some((host, addresses)) = pinned_host {
+        builder = builder.resolve_to_addrs(host, addresses);
+    }
+
+    builder
+        .build()
+        .map_err(|error| provider_error(format!("could not build HTTP client: {error}")))
 }
 
 fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Option<ContentItem>> {
