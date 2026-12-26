@@ -164,6 +164,38 @@ mod tests {
     }
 
     #[test]
+    fn disabled_personalization_skips_decay_without_mutating_interests() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", StdDuration::from_secs(1)).unwrap();
+            let repository = Arc::new(SqliteProfileRepository::new(database));
+            let now = Utc::now();
+            let mut profile = ContentProfile {
+                personalization_enabled: false,
+                ..ContentProfile::default()
+            };
+            let mut interest = Interest::new(
+                "systems",
+                InterestOrigin::InferredFromInteraction { interaction_id: Uuid::new_v4() },
+            );
+            interest.confidence = 0.8;
+            interest.last_decay_at = now - Duration::days(30);
+            profile.interests.push(interest.clone());
+            repository.save(&profile).await.unwrap();
+
+            let service = InterestDecayService::new(
+                repository.clone(),
+                InterestDecayPolicy::default(),
+            ).unwrap();
+            let outcome = service.decay_profile_at(profile.id, now).await.unwrap();
+
+            assert!(outcome.skipped_personalization_disabled);
+            assert_eq!(outcome.interests_processed, 0);
+            let stored = repository.get(profile.id).await.unwrap().unwrap();
+            assert_eq!(stored.interests[0], interest);
+        });
+    }
+
+    #[test]
     fn deactivates_only_old_low_confidence_interests() {
         run_async(async {
             let database = SqliteDatabase::open(":memory:", StdDuration::from_secs(1)).unwrap();
