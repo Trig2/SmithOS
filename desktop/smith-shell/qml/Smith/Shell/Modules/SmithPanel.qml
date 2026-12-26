@@ -18,18 +18,10 @@ Item {
         }
     }
 
-    // A soft scrim pushes the desktop and bottom bar into the background.
+    // Dim the desktop and bottom bar while the SMITH surface is open.
     Rectangle {
         anchors.fill: parent
         color: "#99070B11"
-        opacity: root.opened ? 1 : 0
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: 180
-                easing.type: Easing.OutCubic
-            }
-        }
 
         MouseArea {
             anchors.fill: parent
@@ -48,6 +40,7 @@ Item {
         anchors.bottomMargin: 20
         radius: 26
         clip: true
+        z: 1
         scale: root.opened ? 1 : 0.975
         y: root.opened ? 0 : 18
 
@@ -74,7 +67,6 @@ Item {
             }
         }
 
-        // Subtle inner highlight gives the translucent surface a glass edge.
         Rectangle {
             anchors.fill: parent
             radius: parent.radius
@@ -128,12 +120,6 @@ Item {
                     }
                 }
 
-                Item {
-                    width: 1
-                    height: 1
-                    Layout.fillWidth: true
-                }
-
                 Rectangle {
                     width: 9
                     height: 9
@@ -159,6 +145,7 @@ Item {
             }
 
             Column {
+                width: parent.width
                 spacing: 8
 
                 Text {
@@ -177,19 +164,13 @@ Item {
                     lineHeight: 1.35
                 }
             }
-
-            Item {
-                width: 1
-                height: 1
-                // Keeps the lower content area flexible without adding a layout dependency.
-            }
         }
 
-        // The panel itself must not close when its contents are clicked.
+        // Keep clicks inside the panel from reaching the dismissing backdrop.
         MouseArea {
             anchors.fill: parent
-            z: -1
-            acceptedButtons: Qt.NoButton
+            acceptedButtons: Qt.AllButtons
+            onClicked: {}
         }
     }
 }
