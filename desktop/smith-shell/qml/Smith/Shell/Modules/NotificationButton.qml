@@ -6,19 +6,19 @@ Item {
     property int unreadCount: 0
     signal clicked()
 
-    implicitWidth: 54
-    implicitHeight: 54
+    implicitWidth: 42
+    implicitHeight: 42
 
     Rectangle {
         anchors.fill: parent
-        radius: 18
-        color: mouseArea.containsMouse ? "#E025303B" : "#B81A242E"
+        radius: 14
+        color: mouseArea.containsMouse ? "#C92A3944" : "#8F17232D"
         border.width: 1
-        border.color: mouseArea.containsMouse ? "#557DD8C8" : "#25D9F5E8"
+        border.color: mouseArea.containsMouse ? "#7B9DE5D1" : "#3D9DE5D1"
 
         Canvas {
-            width: 22
-            height: 24
+            width: 19
+            height: 21
             anchors.centerIn: parent
 
             onPaint: {
@@ -57,8 +57,8 @@ Item {
             border.color: "#18212A"
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.rightMargin: 10
-            anchors.topMargin: 9
+            anchors.rightMargin: 7
+            anchors.topMargin: 7
         }
     }
 
