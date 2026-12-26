@@ -3,41 +3,25 @@ import QtQuick
 Item {
     id: root
 
-    implicitHeight: 104
+    implicitHeight: 76
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
 
-    Rectangle {
-        anchors.fill: parent
-        color: "#B90B1119"
-
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: "#28E1F4EE"
-        }
-    }
-
-    SmithWidget {
-        id: smithWidget
+    SmithButton {
         anchors.left: parent.left
-        anchors.leftMargin: 28
+        anchors.leftMargin: 22
         anchors.verticalCenter: parent.verticalCenter
     }
 
     Dock {
-        id: appDock
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
     }
 
     NotificationButton {
-        id: notificationButton
         anchors.right: parent.right
-        anchors.rightMargin: 28
+        anchors.rightMargin: 22
         anchors.verticalCenter: parent.verticalCenter
     }
 }
