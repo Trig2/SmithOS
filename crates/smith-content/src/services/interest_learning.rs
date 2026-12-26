@@ -83,17 +83,9 @@ impl InteractionSignalWeights {
 ///
 /// This policy does not create or update interests, persist signals, or
 /// interpret content as belonging to a predefined taxonomy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InteractionSignalPolicy {
     weights: InteractionSignalWeights,
-}
-
-impl Default for InteractionSignalPolicy {
-    fn default() -> Self {
-        Self {
-            weights: InteractionSignalWeights::default(),
-        }
-    }
 }
 
 impl InteractionSignalPolicy {
