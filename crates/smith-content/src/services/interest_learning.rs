@@ -1,10 +1,17 @@
 //! Deterministic mapping from recorded interactions to interest evidence.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
-use crate::domain::{
-    ContentInteraction, ContentItem, InterestOrigin, InteractionKind,
-    InteractionProvenance, SignalPolarity,
+use chrono::Utc;
+use uuid::Uuid;
+
+use crate::{
+    domain::{
+        ContentInteraction, ContentItem, ContentProfile, Interest, InterestOrigin,
+        InterestSignal, InteractionKind, InteractionProvenance, SignalPolarity,
+    },
+    errors::{ContentError, ContentResult},
+    ports::{InterestSignalRepository, ProfileRepository},
 };
 
 /// A category-level signal before it is associated with a persisted interest.
@@ -185,6 +192,158 @@ impl InteractionSignalPolicy {
 
         Some((polarity, strength))
     }
+}
+
+/// Result of applying one interaction to a user's interest profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterestLearningReport {
+    pub profile_id: Uuid,
+    pub signals_created: usize,
+    pub interests_created: usize,
+    pub interests_updated: usize,
+    pub skipped_personalization_disabled: bool,
+}
+
+/// Applies deterministic interaction evidence to a persisted interest profile.
+///
+/// Profile writes preserve all interests loaded from storage. This first
+/// implementation is intentionally sequential; atomic replay-safe updates are
+/// handled by the subsequent reliability milestone.
+pub struct InterestLearningService {
+    profile_repository: Arc<dyn ProfileRepository>,
+    signal_repository: Arc<dyn InterestSignalRepository>,
+    policy: InteractionSignalPolicy,
+}
+
+impl InterestLearningService {
+    pub fn new(
+        profile_repository: Arc<dyn ProfileRepository>,
+        signal_repository: Arc<dyn InterestSignalRepository>,
+        policy: InteractionSignalPolicy,
+    ) -> Self {
+        Self {
+            profile_repository,
+            signal_repository,
+            policy,
+        }
+    }
+
+    /// Learn from an interaction and the content categories associated with it.
+    pub async fn learn_from_interaction(
+        &self,
+        profile_id: Uuid,
+        interaction: &ContentInteraction,
+        content: &ContentItem,
+    ) -> ContentResult<InterestLearningReport> {
+        if interaction.content_id != content.id {
+            return Err(ContentError::InvalidContent(
+                "interaction content ID does not match the supplied content item".into(),
+            ));
+        }
+
+        let drafts = self.policy.map_interaction(interaction, content);
+        let mut profile = match self.profile_repository.get(profile_id).await? {
+            Some(profile) => profile,
+            None => ContentProfile {
+                id: profile_id,
+                ..ContentProfile::default()
+            },
+        };
+
+        if !profile.personalization_enabled {
+            return Ok(InterestLearningReport {
+                profile_id,
+                signals_created: 0,
+                interests_created: 0,
+                interests_updated: 0,
+                skipped_personalization_disabled: true,
+            });
+        }
+
+        if drafts.is_empty() {
+            return Ok(InterestLearningReport {
+                profile_id,
+                signals_created: 0,
+                interests_created: 0,
+                interests_updated: 0,
+                skipped_personalization_disabled: false,
+            });
+        }
+
+        let mut signals = Vec::with_capacity(drafts.len());
+        let mut interests_created = 0;
+        let mut interests_updated = 0;
+
+        for draft in drafts {
+            let normalized = normalize_interest_description(&draft.interest_description);
+            let existing = profile.interests.iter_mut().find(|interest| {
+                normalize_interest_description(&interest.description) == normalized
+            });
+
+            let interest = if let Some(interest) = existing {
+                interests_updated += 1;
+                interest
+            } else {
+                interests_created += 1;
+                profile.interests.push(Interest::new(
+                    draft.interest_description.clone(),
+                    draft.origin.clone(),
+                ));
+                profile.interests.last_mut().expect("interest was just inserted")
+            };
+
+            match draft.polarity {
+                SignalPolarity::Positive => {
+                    interest.positive_evidence_count =
+                        interest.positive_evidence_count.saturating_add(1);
+                    interest.confidence =
+                        1.0 - (1.0 - interest.confidence) * (1.0 - draft.strength);
+                }
+                SignalPolarity::Negative => {
+                    interest.negative_evidence_count =
+                        interest.negative_evidence_count.saturating_add(1);
+                    interest.confidence *= 1.0 - draft.strength;
+                }
+            }
+
+            interest.last_observed_at = interaction.occurred_at;
+            interest.active = true;
+
+            let mut signal = InterestSignal::new(
+                interest.id,
+                draft.polarity,
+                draft.strength,
+                draft.origin,
+            )
+            .map_err(|error| ContentError::InvalidProfile(error.into()))?;
+            signal.evidence = Some(draft.evidence);
+            signal.observed_at = interaction.occurred_at;
+            signals.push(signal);
+        }
+
+        profile.updated_at = Utc::now();
+        self.profile_repository.save(&profile).await?;
+
+        for signal in &signals {
+            self.signal_repository.record(signal).await?;
+        }
+
+        Ok(InterestLearningReport {
+            profile_id,
+            signals_created: signals.len(),
+            interests_created,
+            interests_updated,
+            skipped_personalization_disabled: false,
+        })
+    }
+}
+
+fn normalize_interest_description(description: &str) -> String {
+    description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 fn interaction_kind_name(kind: InteractionKind) -> &'static str {
