@@ -8,17 +8,15 @@ Item {
 
     property real pointerX: -1000
 
-    // The dock surface and icon tiles stay transparent.
-    // Pointer distance drives the classic macOS-style magnification curve.
-    HoverHandler {
-        id: dockHover
-        acceptedDevices: PointerDevice.Mouse
-
-        onPointChanged: root.pointerX = point.position.x
-        onHoveredChanged: {
-            if (!hovered)
-                root.pointerX = -1000
-        }
+    // Track the pointer across the entire transparent dock area.
+    // No buttons are accepted, so this does not consume clicks.
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+        onEntered: root.pointerX = mouseX
+        onPositionChanged: root.pointerX = mouseX
+        onExited: root.pointerX = -1000
     }
 
     Row {
@@ -38,7 +36,6 @@ Item {
             delegate: Item {
                 id: appIcon
 
-                required property int index
                 required property var modelData
 
                 width: 34
@@ -48,27 +45,24 @@ Item {
                 readonly property real distance: Math.abs(root.pointerX - centerX)
                 readonly property real magnification: root.pointerX < 0
                     ? 1
-                    : 1 + 0.65 * Math.max(0, 1 - distance / 88)
+                    : 1 + 0.8 * Math.max(0, 1 - distance / 92)
 
                 Text {
-                    anchors.centerIn: parent
+                    id: glyph
+
+                    anchors.fill: parent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                     text: appIcon.modelData.glyph
                     color: appIcon.modelData.tint
                     font.pixelSize: appIcon.modelData.appId === "terminal" ? 13 : 19
                     font.weight: Font.Medium
+                    transformOrigin: Item.Bottom
                     scale: appIcon.magnification
-                    y: (parent.height - height) / 2 - (appIcon.magnification - 1) * 11
 
                     Behavior on scale {
                         NumberAnimation {
-                            duration: 130
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-
-                    Behavior on y {
-                        NumberAnimation {
-                            duration: 130
+                            duration: 120
                             easing.type: Easing.OutCubic
                         }
                     }
