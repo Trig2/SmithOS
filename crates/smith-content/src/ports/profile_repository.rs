@@ -3,12 +3,13 @@ use crate::{domain::ContentProfile, errors::ContentResult};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterestDecayOutcome {
     pub interests_processed: usize,
     pub interests_decayed: usize,
     pub interests_deactivated: usize,
     pub explicit_interests_protected: usize,
+    pub skipped_personalization_disabled: bool,
 }
 
 #[async_trait]
