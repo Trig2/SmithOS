@@ -11,7 +11,7 @@ use crate::{
 };
 use feed_rs::{model::Entry, parser};
 use reqwest::{Client, Url, redirect::Policy};
-use std::time::Duration;
+use std::{net::IpAddr, time::Duration};
 
 /// Fetches and normalizes RSS, Atom, and JSON Feed sources.
 ///
@@ -181,6 +181,32 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
         return Err(ContentError::InvalidSource(
             "feed URL must not contain embedded credentials".into(),
         ));
+    }
+    if let Some(host) = url.host_str() {
+        if let Ok(address) = host.parse::<IpAddr>() {
+            let is_non_public = match address {
+                IpAddr::V4(address) => {
+                    address.is_private()
+                        || address.is_loopback()
+                        || address.is_link_local()
+                        || address.is_unspecified()
+                        || address.is_broadcast()
+                        || address.is_multicast()
+                }
+                IpAddr::V6(address) => {
+                    address.is_loopback()
+                        || address.is_unique_local()
+                        || address.is_unicast_link_local()
+                        || address.is_unspecified()
+                        || address.is_multicast()
+                }
+            };
+            if is_non_public {
+                return Err(ContentError::InvalidSource(
+                    "feed URL must not target a non-public IP address".into(),
+                ));
+            }
+        }
     }
 
     Ok(url)
@@ -385,6 +411,8 @@ mod tests {
         assert!(validate_source(&invalid_provider).is_err());
         assert!(validate_http_url("file:///etc/passwd").is_err());
         assert!(validate_http_url("https://user:pass@example.com/feed").is_err());
+        assert!(validate_http_url("http://127.0.0.1/feed").is_err());
+        assert!(validate_http_url("http://[::1]/feed").is_err());
     }
 
     #[test]
