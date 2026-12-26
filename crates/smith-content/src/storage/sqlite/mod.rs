@@ -31,14 +31,14 @@ impl SqliteDatabase {
         }
 
         let path = path.as_ref();
-        if path != Path::new(":memory:") {
-            if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    ContentError::Repository(format!(
-                        "failed to create SQLite database directory: {error}"
-                    ))
-                })?;
-            }
+        if path != Path::new(":memory:")
+            && let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ContentError::Repository(format!(
+                    "failed to create SQLite database directory: {error}"
+                ))
+            })?;
         }
 
         let connection = Connection::open(path)
