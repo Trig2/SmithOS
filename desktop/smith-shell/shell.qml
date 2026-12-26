@@ -1,12 +1,15 @@
 import Quickshell
+import QtQuick
 import "qml/Smith/Shell/Modules"
 
 ShellRoot {
     Variants {
         model: Quickshell.screens
 
-        Desktop {
-            required property var modelData
+        delegate: Component {
+            Desktop {
+                required property var modelData
+            }
         }
     }
 }
