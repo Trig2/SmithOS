@@ -219,7 +219,7 @@ where
             };
         }
 
-        let newline = available.iter().position(|byte| *byte == b'\\n');
+        let newline = available.iter().position(|byte| *byte == b'\n');
         let consumed = newline.map_or(available.len(), |index| index + 1);
         let payload_len = if newline.is_some() {
             consumed - 1
@@ -238,7 +238,7 @@ where
         reader.consume(consumed);
 
         if newline.is_some() {
-            if frame.last() == Some(&b'\\r') {
+            if frame.last() == Some(&b'\r') {
                 frame.pop();
             }
             if frame.is_empty() {
