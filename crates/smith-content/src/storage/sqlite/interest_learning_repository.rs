@@ -152,17 +152,24 @@ impl InterestLearningRepository for SqliteInterestLearningRepository {
                     interests.last_mut().expect("new interest was just appended")
                 };
 
+                let explicit_preference =
+                    matches!(&interest.origin, InterestOrigin::ExplicitUser);
+
                 match item.polarity {
                     SignalPolarity::Positive => {
                         interest.positive_evidence_count =
                             interest.positive_evidence_count.saturating_add(1);
-                        interest.confidence =
-                            1.0 - (1.0 - interest.confidence) * (1.0 - item.strength);
+                        if !explicit_preference {
+                            interest.confidence =
+                                1.0 - (1.0 - interest.confidence) * (1.0 - item.strength);
+                        }
                     }
                     SignalPolarity::Negative => {
                         interest.negative_evidence_count =
                             interest.negative_evidence_count.saturating_add(1);
-                        interest.confidence *= 1.0 - item.strength;
+                        if !explicit_preference {
+                            interest.confidence *= 1.0 - item.strength;
+                        }
                     }
                 }
 
