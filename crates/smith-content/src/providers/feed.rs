@@ -259,7 +259,7 @@ fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Optio
         .authors
         .iter()
         .filter_map(|person| {
-            let name = person.name.as_deref()?.trim();
+            let name = person.name.trim();
             if name.is_empty() {
                 return None;
             }
