@@ -11,15 +11,17 @@ pub use validation::ValidationPolicy;
 use crate::{domain::ContentItem, errors::ContentResult};
 use std::collections::HashSet;
 
-/// A normalized content item together with its explainable quality assessment.
+/// Computes the same deterministic completeness assessment used during ingestion.
+pub(crate) fn assess_quality(item: &ContentItem) -> QualityAssessment {
+    quality::assess(item)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessedContent {
     pub item: ContentItem,
     pub quality: QualityAssessment,
 }
 
-/// Summary of a processing pass. Rejected and duplicate records are reported
-/// separately so callers can decide whether to log, retry, or discard them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProcessingReport {
     pub accepted: Vec<ProcessedContent>,
@@ -33,8 +35,6 @@ pub struct ProcessingRejection {
     pub reason: String,
 }
 
-/// Stateless processor. Persistence and source fetching are intentionally outside
-/// this type so the same rules apply to every provider.
 #[derive(Debug, Clone, Default)]
 pub struct ContentProcessor {
     policy: ValidationPolicy,
