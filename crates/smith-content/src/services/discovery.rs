@@ -133,12 +133,39 @@ impl ContentDiscoveryService {
         Ok(report)
     }
 
+    async fn mark_source_failed(
+        &self,
+        source: &ContentSource,
+        message: &str,
+        report: &mut DiscoveryReport,
+    ) {
+        let mut updated = source.clone();
+        updated.failure_count = updated.failure_count.saturating_add(1);
+        updated.last_error = Some(message.chars().take(1_000).collect());
+
+        // Exponential backoff starts at 30 seconds and is capped at six hours.
+        let exponent = updated.failure_count.saturating_sub(1).min(10);
+        let delay_seconds = 30_u64.saturating_mul(1_u64 << exponent).min(6 * 60 * 60);
+        updated.next_retry_at = Some(
+            Utc::now() + chrono::Duration::seconds(delay_seconds as i64),
+        );
+
+        if let Err(error) = self.sources.save(&updated).await {
+            report.failures.push(DiscoveryFailure {
+                source_id: source.id.to_string(),
+                message: format!("failed to persist source retry state: {error}"),
+            });
+        }
+    }
+
     async fn discover_one(&self, source: &ContentSource, report: &mut DiscoveryReport) {
         let provider_key = source.provider.to_ascii_lowercase();
         let Some(provider) = self.providers.get(&provider_key) else {
+            let message = format!("no provider registered for '{}'", source.provider);
+            self.mark_source_failed(source, &message, report).await;
             report.failures.push(DiscoveryFailure {
                 source_id: source.id.to_string(),
-                message: format!("no provider registered for '{}'", source.provider),
+                message,
             });
             return;
         };
@@ -146,9 +173,11 @@ impl ContentDiscoveryService {
         let incoming = match provider.fetch(source, self.max_items_per_source).await {
             Ok(items) => items,
             Err(error) => {
+                let message = error.to_string();
+                self.mark_source_failed(source, &message, report).await;
                 report.failures.push(DiscoveryFailure {
                     source_id: source.id.to_string(),
-                    message: error.to_string(),
+                    message,
                 });
                 return;
             }
@@ -159,6 +188,9 @@ impl ContentDiscoveryService {
 
         let mut updated_source = source.clone();
         updated_source.last_fetched_at = Some(Utc::now());
+        updated_source.failure_count = 0;
+        updated_source.last_error = None;
+        updated_source.next_retry_at = None;
         if let Err(error) = self.sources.save(&updated_source).await {
             report.failures.push(DiscoveryFailure {
                 source_id: source.id.to_string(),
