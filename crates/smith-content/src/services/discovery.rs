@@ -1,6 +1,6 @@
 //! Orchestration for fetching, processing, deduplicating, and persisting content.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use chrono::Utc;
 
@@ -80,7 +80,10 @@ impl ContentDiscoveryService {
                 "provider identifiers and aliases cannot be empty".into(),
             ));
         }
-        if identifiers.iter().any(|identifier| self.providers.contains_key(identifier)) {
+        let unique_identifiers = identifiers.iter().collect::<HashSet<_>>();
+        if unique_identifiers.len() != identifiers.len()
+            || identifiers.iter().any(|identifier| self.providers.contains_key(identifier))
+        {
             return Err(ContentError::Configuration(
                 "a provider identifier or alias is already registered".into(),
             ));
@@ -94,10 +97,10 @@ impl ContentDiscoveryService {
 
     /// Discovers content from active sources, continuing when an individual source fails.
     pub async fn discover_all(&self) -> ContentResult<DiscoveryReport> {
-        let sources = self.sources.list(self.max_sources_per_cycle).await?;
+        let sources = self.sources.list_active_for_discovery(self.max_sources_per_cycle).await?;
         let mut report = DiscoveryReport::default();
 
-        for source in sources.into_iter().filter(|source| source.status == SourceStatus::Active) {
+        for source in sources {
             report.sources_considered += 1;
             self.discover_one(&source, &mut report).await;
         }
