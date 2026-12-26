@@ -273,6 +273,7 @@ impl InterestLearningService {
         let mut signals = Vec::with_capacity(drafts.len());
         let mut interests_created = 0;
         let mut interests_updated = 0;
+        let observed_at = interaction.occurred_at.clone();
 
         for draft in drafts {
             let normalized = normalize_interest_description(&draft.interest_description);
@@ -285,10 +286,13 @@ impl InterestLearningService {
                 interest
             } else {
                 interests_created += 1;
-                profile.interests.push(Interest::new(
+                let mut interest = Interest::new(
                     draft.interest_description.clone(),
                     draft.origin.clone(),
-                ));
+                );
+                interest.first_observed_at = observed_at.clone();
+                interest.last_observed_at = observed_at.clone();
+                profile.interests.push(interest);
                 profile.interests.last_mut().expect("interest was just inserted")
             };
 
@@ -306,7 +310,9 @@ impl InterestLearningService {
                 }
             }
 
-            interest.last_observed_at = interaction.occurred_at;
+            if observed_at > interest.last_observed_at {
+                interest.last_observed_at = observed_at.clone();
+            }
             interest.active = true;
 
             let mut signal = InterestSignal::new(
@@ -317,7 +323,7 @@ impl InterestLearningService {
             )
             .map_err(|error| ContentError::InvalidProfile(error.into()))?;
             signal.evidence = Some(draft.evidence);
-            signal.observed_at = interaction.occurred_at;
+            signal.observed_at = observed_at.clone();
             signals.push(signal);
         }
 
