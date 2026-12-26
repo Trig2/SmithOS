@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::{
-    domain::{ContentSource, SourceStatus},
+    domain::ContentSource,
     errors::{ContentError, ContentResult},
     ports::SourceRepository,
 };
