@@ -14,6 +14,7 @@ members = [
     "crates/smith-agent",
   "crates/smith-runtime",
   "crates/smith-computer-use",
+  "crates/smith-content",
 ]
 
 [profile.dev]
