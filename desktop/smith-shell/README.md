@@ -26,7 +26,7 @@ Set it to `"alwaysVisible"` to keep the bar on screen. The preference is deliber
 
 ## Telemetry status
 
-The SMITH control is currently an icon-only launcher affordance. Its panel and contextual system information will be implemented as a separate popover when the interaction is designed. Live telemetry must come from a QML-facing adapter backed by SMITH's system-awareness services; the QML layer remains read-only.
+The SMITH control opens a half-width glass-styled panel above the bottom bar. The panel currently provides the visual shell and dismiss interaction; conversational controls and live contextual system information will be connected in a later stage. Live telemetry must come from a QML-facing adapter backed by SMITH's system-awareness services; the QML layer remains read-only.
 
 The dock icons are visual placeholders at this stage. Application discovery, pinning, launching, and running-state indicators are not implemented yet. The notification control is also presentation-only until connected to the notification service.
 
