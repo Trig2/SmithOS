@@ -35,7 +35,6 @@ Item {
                 width: 50
                 height: 50
                 radius: 16
-                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                 color: iconMouse.containsMouse ? "#34414C" : "#202B35"
                 border.width: 1
                 border.color: iconMouse.containsMouse ? "#6489A9A0" : "#263A4650"
