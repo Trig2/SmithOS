@@ -94,9 +94,9 @@ fn normalize_context(context: Option<String>) -> ContentResult<Option<String>> {
 }
 
 fn normalize_provenance(provenance: InteractionProvenance) -> ContentResult<InteractionProvenance> {
-    let source = match provenance {
+    let source = match &provenance {
         InteractionProvenance::PassiveObservation { source }
-        | InteractionProvenance::AuthorizedContext { source } => Some(source),
+        | InteractionProvenance::AuthorizedContext { source } => Some(source.as_str()),
         InteractionProvenance::ExplicitUserAction | InteractionProvenance::SystemGenerated => None,
     };
 
