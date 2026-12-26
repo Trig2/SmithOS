@@ -301,9 +301,9 @@ mod tests {
         let second_id = second.id;
 
         let mut first_frame = serde_json::to_vec(&first).unwrap();
-        first_frame.push(b'\\n');
+        first_frame.push(b'\n');
         let mut second_frame = serde_json::to_vec(&second).unwrap();
-        second_frame.push(b'\\n');
+        second_frame.push(b'\n');
         write_half.write_all(&first_frame).await.unwrap();
         write_half.write_all(&second_frame).await.unwrap();
 
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(second_response.id, Some(second_id));
         assert_eq!(second_response.result.unwrap()["params"]["sequence"], 2);
 
-        write_half.write_all(b"{invalid json}\\n").await.unwrap();
+        write_half.write_all(b"{invalid json}\n").await.unwrap();
         let malformed = read_response(&mut reader).await;
         assert_eq!(malformed.id, None);
         assert_eq!(malformed.error.unwrap().code, -32700);
@@ -323,7 +323,7 @@ mod tests {
         unsupported.version = super::super::protocol::IPC_PROTOCOL_VERSION + 1;
         let unsupported_id = unsupported.id;
         let mut frame = serde_json::to_vec(&unsupported).unwrap();
-        frame.push(b'\\n');
+        frame.push(b'\n');
         write_half.write_all(&frame).await.unwrap();
         let invalid_version = read_response(&mut reader).await;
         assert_eq!(invalid_version.id, Some(unsupported_id));
