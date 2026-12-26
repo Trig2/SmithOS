@@ -585,6 +585,42 @@ mod tests {
     }
 
     #[test]
+    fn one_interaction_can_be_learned_by_multiple_profiles() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, first_profile_id) = learning_service().await;
+            let second_profile_id = Uuid::new_v4();
+            let content = content_with_categories(&["Rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+
+            let first = service.learn_from_interaction(first_profile_id, &event, &content).await.unwrap();
+            let second = service.learn_from_interaction(second_profile_id, &event, &content).await.unwrap();
+
+            assert!(!first.already_processed);
+            assert!(!second.already_processed);
+            let first_profile = profiles.get(first_profile_id).await.unwrap().unwrap();
+            let second_profile = profiles.get(second_profile_id).await.unwrap().unwrap();
+            assert_eq!(first_profile.interests.len(), 1);
+            assert_eq!(second_profile.interests.len(), 1);
+            assert_eq!(signals.list_recent(10).await.unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    fn interactions_without_evidence_do_not_create_empty_profiles() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let content = content_with_categories(&[]);
+            let event = interaction_for(&content, InteractionKind::Impression);
+
+            let report = service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+
+            assert_eq!(report.signals_created, 0);
+            assert_eq!(profiles.get(profile_id).await.unwrap(), None);
+            assert!(signals.list_recent(10).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn learning_does_not_replace_an_explicit_interest_origin() {
         tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
             let (service, profiles, _, profile_id) = learning_service().await;
