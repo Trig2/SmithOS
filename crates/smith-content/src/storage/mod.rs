@@ -4,5 +4,5 @@ pub mod sqlite;
 pub use sqlite::{
     SqliteContentRepository, SqliteDatabase, SqliteInteractionRepository,
     SqliteInterestLearningRepository, SqliteInterestSignalRepository,
-    SqliteProfileRepository, SqliteSourceRepository,
+    SqliteProfileRepository, SqliteRecommendationRepository, SqliteSourceRepository,
 };
