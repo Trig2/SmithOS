@@ -8,5 +8,7 @@ pub mod config;
 pub mod domain;
 pub mod errors;
 pub mod ports;
+pub mod providers;
 
 pub use errors::ContentError;
+pub use providers::FeedSourceProvider;
