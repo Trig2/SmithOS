@@ -379,7 +379,7 @@ mod tests {
             sources.save(&source).await.unwrap();
 
             let service = ContentDiscoveryService::new(
-                sources,
+                sources.clone(),
                 content,
                 ContentProcessor::default(),
                 10,
@@ -391,6 +391,14 @@ mod tests {
             assert_eq!(report.sources_succeeded, 0);
             assert_eq!(report.failures.len(), 1);
             assert!(report.failures[0].message.contains("no provider registered"));
+
+            let stored = sources.get(source.id).await.unwrap().unwrap();
+            assert_eq!(stored.failure_count, 1);
+            assert!(stored.last_error.is_some());
+            assert!(stored.next_retry_at.is_some());
+
+            let next_cycle = service.discover_all().await.unwrap();
+            assert_eq!(next_cycle.sources_considered, 0);
         });
     }
 
