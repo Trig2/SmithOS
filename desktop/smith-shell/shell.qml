@@ -7,9 +7,7 @@ ShellRoot {
         model: Quickshell.screens
 
         delegate: Component {
-            Desktop {
-                required property var modelData
-            }
+            Desktop {}
         }
     }
 }
