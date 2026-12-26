@@ -164,3 +164,69 @@ fn parse_datetime(value: &str) -> rusqlite::Result<DateTime<Utc>> {
 fn repository_error(error: rusqlite::Error) -> ContentError {
     ContentError::Repository(format!("SQLite source operation failed: {error}"))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn run_async(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime should build")
+            .block_on(test);
+    }
+
+    #[test]
+    fn persists_and_retrieves_a_source() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let repository = SqliteSourceRepository::new(database);
+            let mut source = ContentSource::new("Example", "https://example.com", "rss");
+            source.feed_url = Some("https://example.com/feed.xml".into());
+            source.trusted = true;
+
+            repository.save(&source).await.unwrap();
+
+            assert_eq!(repository.get(source.id).await.unwrap(), Some(source.clone()));
+            assert_eq!(repository.list(10).await.unwrap(), vec![source]);
+        });
+    }
+
+    #[test]
+    fn updates_existing_sources_without_changing_creation_time() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let repository = SqliteSourceRepository::new(database);
+            let source = ContentSource::new("Example", "https://example.com", "rss");
+            repository.save(&source).await.unwrap();
+
+            let mut updated = source.clone();
+            updated.name = "Updated".into();
+            updated.status = crate::domain::SourceStatus::Paused;
+            repository.save(&updated).await.unwrap();
+
+            let stored = repository.get(source.id).await.unwrap().unwrap();
+            assert_eq!(stored.name, "Updated");
+            assert_eq!(stored.status, crate::domain::SourceStatus::Paused);
+            assert_eq!(stored.created_at, source.created_at);
+        });
+    }
+
+    #[test]
+    fn rejects_invalid_sources_and_deletes_existing_sources() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let repository = SqliteSourceRepository::new(database);
+            let invalid = ContentSource::new(" ", "https://example.com", "rss");
+            assert!(repository.save(&invalid).await.is_err());
+
+            let source = ContentSource::new("Example", "https://example.com", "rss");
+            repository.save(&source).await.unwrap();
+            assert!(repository.delete(source.id).await.unwrap());
+            assert!(!repository.delete(source.id).await.unwrap());
+            assert_eq!(repository.get(source.id).await.unwrap(), None);
+        });
+    }
+}
