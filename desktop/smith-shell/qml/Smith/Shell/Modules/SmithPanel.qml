@@ -7,6 +7,8 @@ Item {
     property bool opened: false
     property Item backgroundSource: null
 
+    signal dismissed()
+
     anchors.fill: parent
     z: 200
     visible: true
@@ -27,7 +29,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
-            onClicked: root.opened = false
+            onClicked: root.dismissed()
         }
     }
 
