@@ -35,6 +35,7 @@ pub struct ContentDiscoveryService {
     processor: ContentProcessor,
     providers: HashMap<String, Arc<dyn ContentSourceProvider>>,
     max_sources_per_cycle: usize,
+    max_items_per_source: usize,
 }
 
 impl ContentDiscoveryService {
@@ -43,10 +44,11 @@ impl ContentDiscoveryService {
         content: Arc<dyn ContentRepository>,
         processor: ContentProcessor,
         max_sources_per_cycle: usize,
+        max_items_per_source: usize,
     ) -> ContentResult<Self> {
-        if max_sources_per_cycle == 0 {
+        if max_sources_per_cycle == 0 || max_items_per_source == 0 {
             return Err(ContentError::Configuration(
-                "maximum sources per discovery cycle must be greater than zero".into(),
+                "discovery source and item limits must be greater than zero".into(),
             ));
         }
 
@@ -56,6 +58,7 @@ impl ContentDiscoveryService {
             processor,
             providers: HashMap::new(),
             max_sources_per_cycle,
+            max_items_per_source,
         })
     }
 
@@ -135,7 +138,7 @@ impl ContentDiscoveryService {
             return;
         };
 
-        let incoming = match provider.fetch(source, usize::MAX).await {
+        let incoming = match provider.fetch(source, self.max_items_per_source).await {
             Ok(items) => items,
             Err(error) => {
                 report.failures.push(DiscoveryFailure {
