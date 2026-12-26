@@ -10,15 +10,15 @@ Item {
 
     property real pointerX: -1000
 
-    // Track the pointer across the entire transparent dock area.
-    // No buttons are accepted, so this does not consume clicks.
-    MouseArea {
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.NoButton
-        onEntered: root.pointerX = mouseX
-        onPositionChanged: root.pointerX = mouseX
-        onExited: root.pointerX = -1000
+    // Track the pointer without competing with the app hover handlers.
+    HoverHandler {
+        id: dockPointer
+
+        onPointChanged: root.pointerX = point.position.x
+        onHoveredChanged: {
+            if (!hovered)
+                root.pointerX = -1000
+        }
     }
 
     Row {
@@ -99,12 +99,8 @@ Item {
                     }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.NoButton
-                    onEntered: appIcon.hovered = true
-                    onExited: appIcon.hovered = false
+                HoverHandler {
+                    onHoveredChanged: appIcon.hovered = hovered
                 }
 
                 Tooltip {
