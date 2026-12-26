@@ -6,15 +6,23 @@ Item {
     implicitWidth: 232
     implicitHeight: 46
 
-    Rectangle {
-        anchors.fill: parent
-        radius: 16
-        color: "#C8141D26"
-        border.width: 1
-        border.color: "#35DCE8E5"
+    property real pointerX: -1000
+
+    // The dock surface and icon tiles stay transparent.
+    // Pointer distance drives the classic macOS-style magnification curve.
+    HoverHandler {
+        id: dockHover
+        acceptedDevices: PointerDevice.Mouse
+
+        onPointChanged: root.pointerX = point.position.x
+        onHoveredChanged: {
+            if (!hovered)
+                root.pointerX = -1000
+        }
     }
 
     Row {
+        id: iconRow
         anchors.centerIn: parent
         spacing: 5
 
@@ -27,33 +35,43 @@ Item {
                 { appId: "applications", glyph: "▦", tint: "#E8D2AD" }
             ]
 
-            delegate: Rectangle {
+            delegate: Item {
                 id: appIcon
 
+                required property int index
                 required property var modelData
 
                 width: 34
                 height: 34
-                radius: 11
-                color: iconMouse.containsMouse ? "#35434D" : "transparent"
 
-                Behavior on color {
-                    ColorAnimation { duration: 110 }
-                }
+                readonly property real centerX: iconRow.x + x + width / 2
+                readonly property real distance: Math.abs(root.pointerX - centerX)
+                readonly property real magnification: root.pointerX < 0
+                    ? 1
+                    : 1 + 0.65 * Math.max(0, 1 - distance / 88)
 
                 Text {
                     anchors.centerIn: parent
                     text: appIcon.modelData.glyph
                     color: appIcon.modelData.tint
-                    font.pixelSize: appIcon.modelData.appId === "terminal" ? 12 : 17
+                    font.pixelSize: appIcon.modelData.appId === "terminal" ? 13 : 19
                     font.weight: Font.Medium
-                }
+                    scale: appIcon.magnification
+                    y: (parent.height - height) / 2 - (appIcon.magnification - 1) * 11
 
-                MouseArea {
-                    id: iconMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 130
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: 130
+                            easing.type: Easing.OutCubic
+                        }
+                    }
                 }
             }
         }
