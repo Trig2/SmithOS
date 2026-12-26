@@ -4,6 +4,7 @@ mod interaction_repository;
 mod interest_learning_repository;
 mod interest_signal_repository;
 mod profile_repository;
+mod recommendation_repository;
 mod source_repository;
 
 pub use content_repository::SqliteContentRepository;
@@ -11,6 +12,7 @@ pub use interaction_repository::SqliteInteractionRepository;
 pub use interest_learning_repository::SqliteInterestLearningRepository;
 pub use interest_signal_repository::SqliteInterestSignalRepository;
 pub use profile_repository::SqliteProfileRepository;
+pub use recommendation_repository::SqliteRecommendationRepository;
 pub use source_repository::SqliteSourceRepository;
 
 use std::{
