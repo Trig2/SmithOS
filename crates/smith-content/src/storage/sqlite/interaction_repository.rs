@@ -182,7 +182,7 @@ fn interaction_kind_from_db(value: &str) -> rusqlite::Result<InteractionKind> {
         "skipped" => Ok(InteractionKind::Skipped),
         "not_interested" => Ok(InteractionKind::NotInterested),
         "explicitly_requested" => Ok(InteractionKind::ExplicitlyRequested),
-        _ => Err(conversion_error(2, format!("unknown interaction kind: {value}"))),
+        _ => Err(conversion_error(2, std::io::Error::other(format!("unknown interaction kind: {value}")))),
     }
 }
 
