@@ -12,8 +12,8 @@ use crate::{
 };
 
 use super::{
-    CandidateGenerationPolicy, CandidateGenerationReport, CandidateGenerationRequest,
-    RecommendationCandidateService, RecommendationRankingReport, RecommendationRankingService,
+    CandidateGenerationReport, CandidateGenerationRequest, RecommendationCandidateService,
+    RecommendationRankingReport, RecommendationRankingService,
 };
 
 const MAX_INTERACTION_HISTORY: usize = 10_000;
@@ -217,7 +217,7 @@ impl RecommendationGenerationService {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::CandidateGenerationPolicy, *};
     use crate::{
         domain::{
             CategoryOrigin, ContentCategory, ContentItem, ContentProfile, ContentSource,
@@ -231,7 +231,6 @@ mod tests {
             SqliteContentRepository, SqliteDatabase, SqliteInteractionRepository,
             SqliteProfileRepository, SqliteRecommendationRepository, SqliteSourceRepository,
         },
-        CandidateGenerationPolicy,
     };
     use std::time::Duration as StdDuration;
 
