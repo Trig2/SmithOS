@@ -10,6 +10,8 @@ pub mod errors;
 pub mod ports;
 pub mod processing;
 pub mod providers;
+pub mod storage;
 
 pub use errors::ContentError;
 pub use providers::FeedSourceProvider;
+pub use storage::SqliteDatabase;
