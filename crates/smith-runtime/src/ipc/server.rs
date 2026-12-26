@@ -254,6 +254,87 @@ mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
+
+    struct EchoHandler;
+
+    #[async_trait]
+    impl IpcRequestHandler for EchoHandler {
+        async fn handle(&self, request: IpcRequest) -> IpcResponse {
+            IpcResponse::success(
+                request.id,
+                serde_json::json!({ "method": request.method, "params": request.params }),
+            )
+        }
+    }
+
+    fn test_socket_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "smith-ipc-{label}-{}-{}.sock",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    async fn read_response(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>) -> IpcResponse {
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[tokio::test]
+    async fn unix_server_dispatches_multiple_requests_and_returns_protocol_errors() {
+        let path = test_socket_path("integration");
+        let server = UnixIpcServer::bind(&path, Arc::new(EchoHandler)).unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server_task = tokio::spawn(server.run(shutdown_rx));
+
+        let stream = UnixStream::connect(&path).await.unwrap();
+        let (read_half, mut write_half) = stream.into_split();
+        let mut reader = BufReader::new(read_half);
+
+        let first = IpcRequest::new("test.echo", serde_json::json!({ "sequence": 1 }));
+        let first_id = first.id;
+        let second = IpcRequest::new("test.echo", serde_json::json!({ "sequence": 2 }));
+        let second_id = second.id;
+
+        let mut first_frame = serde_json::to_vec(&first).unwrap();
+        first_frame.push(b'\\n');
+        let mut second_frame = serde_json::to_vec(&second).unwrap();
+        second_frame.push(b'\\n');
+        write_half.write_all(&first_frame).await.unwrap();
+        write_half.write_all(&second_frame).await.unwrap();
+
+        let first_response = read_response(&mut reader).await;
+        let second_response = read_response(&mut reader).await;
+        assert_eq!(first_response.id, Some(first_id));
+        assert_eq!(first_response.result.unwrap()["params"]["sequence"], 1);
+        assert_eq!(second_response.id, Some(second_id));
+        assert_eq!(second_response.result.unwrap()["params"]["sequence"], 2);
+
+        write_half.write_all(b"{invalid json}\\n").await.unwrap();
+        let malformed = read_response(&mut reader).await;
+        assert_eq!(malformed.id, None);
+        assert_eq!(malformed.error.unwrap().code, -32700);
+
+        let mut unsupported = IpcRequest::new("test.echo", serde_json::json!({}));
+        unsupported.version = super::super::protocol::IPC_PROTOCOL_VERSION + 1;
+        let unsupported_id = unsupported.id;
+        let mut frame = serde_json::to_vec(&unsupported).unwrap();
+        frame.push(b'\\n');
+        write_half.write_all(&frame).await.unwrap();
+        let invalid_version = read_response(&mut reader).await;
+        assert_eq!(invalid_version.id, Some(unsupported_id));
+        assert_eq!(invalid_version.error.unwrap().code, -32600);
+
+        shutdown_tx.send(true).unwrap();
+        server_task.await.unwrap().unwrap();
+        drop(write_half);
+        assert!(!path.exists());
+    }
+
     #[tokio::test]
     async fn reads_multiple_frames_and_skips_blank_lines() {
         let (mut writer, reader) = tokio::io::duplex(128);
