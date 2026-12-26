@@ -1,0 +1,166 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+
+use crate::{
+    domain::{ContentSource, SourceStatus},
+    errors::{ContentError, ContentResult},
+    ports::SourceRepository,
+};
+
+use super::SqliteDatabase;
+
+/// SQLite-backed persistence for content sources.
+#[derive(Debug, Clone)]
+pub struct SqliteSourceRepository {
+    database: SqliteDatabase,
+}
+
+impl SqliteSourceRepository {
+    pub fn new(database: SqliteDatabase) -> Self {
+        Self { database }
+    }
+}
+
+#[async_trait]
+impl SourceRepository for SqliteSourceRepository {
+    async fn save(&self, source: &ContentSource) -> ContentResult<()> {
+        source.validate().map_err(|error| ContentError::InvalidSource(error.into()))?;
+        let database = self.database.clone();
+        let source = source.clone();
+
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            connection.execute(
+                "INSERT INTO content_sources
+                    (id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    base_url = excluded.base_url,
+                    feed_url = excluded.feed_url,
+                    provider = excluded.provider,
+                    status = excluded.status,
+                    trusted = excluded.trusted,
+                    last_fetched_at = excluded.last_fetched_at",
+                params![
+                    source.id.to_string(),
+                    source.name,
+                    source.base_url,
+                    source.feed_url,
+                    source.provider,
+                    encode(&source.status)?,
+                    source.trusted,
+                    source.created_at.to_rfc3339(),
+                    source.last_fetched_at.map(|value| value.to_rfc3339()),
+                ],
+            ).map_err(repository_error)?;
+            Ok(())
+        })
+        .await
+        .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
+    }
+
+    async fn get(&self, id: Uuid) -> ContentResult<Option<ContentSource>> {
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            connection.query_row(
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                 FROM content_sources WHERE id = ?1",
+                [id.to_string()],
+                decode_source,
+            ).optional().map_err(repository_error)
+        })
+        .await
+        .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
+    }
+
+    async fn list(&self, limit: usize) -> ContentResult<Vec<ContentSource>> {
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            let mut statement = connection.prepare(
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                 FROM content_sources ORDER BY created_at DESC LIMIT ?1"
+            ).map_err(repository_error)?;
+            let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
+                .map_err(repository_error)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
+        })
+        .await
+        .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
+    }
+
+    async fn delete(&self, id: Uuid) -> ContentResult<bool> {
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            connection.execute("DELETE FROM content_sources WHERE id = ?1", [id.to_string()])
+                .map(|changed| changed > 0)
+                .map_err(repository_error)
+        })
+        .await
+        .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
+    }
+}
+
+fn decode_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContentSource> {
+    let id: String = row.get(0)?;
+    let status: String = row.get(5)?;
+    let created_at: String = row.get(7)?;
+    let last_fetched_at: Option<String> = row.get(8)?;
+
+    Ok(ContentSource {
+        id: parse_uuid(&id)?,
+        name: row.get(1)?,
+        base_url: row.get(2)?,
+        feed_url: row.get(3)?,
+        provider: row.get(4)?,
+        status: decode(&status)?,
+        trusted: row.get(6)?,
+        created_at: parse_datetime(&created_at)?,
+        last_fetched_at: last_fetched_at.as_deref().map(parse_datetime).transpose()?,
+    })
+}
+
+fn encode<T: serde::Serialize>(value: &T) -> ContentResult<String> {
+    serde_json::to_string(value).map_err(ContentError::from)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: &str) -> rusqlite::Result<T> {
+    serde_json::from_str(value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
+}
+
+fn parse_uuid(value: &str) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
+}
+
+fn parse_datetime(value: &str) -> rusqlite::Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|value| value.with_timezone(&Utc))
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+}
+
+fn repository_error(error: rusqlite::Error) -> ContentError {
+    ContentError::Repository(format!("SQLite source operation failed: {error}"))
+}
