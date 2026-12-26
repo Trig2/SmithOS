@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::{
     domain::{ContentProfile, Interest, InterestOrigin},
     errors::{ContentError, ContentResult},
-    ports::ProfileRepository,
+    ports::{InterestDecayOutcome, ProfileRepository},
 };
 
 use super::SqliteDatabase;
@@ -144,6 +144,103 @@ impl ProfileRepository for SqliteProfileRepository {
                 .execute("DELETE FROM content_profiles WHERE id = ?1", [profile_id.to_string()])
                 .map(|changed| changed > 0)
                 .map_err(repository_error)
+        })
+        .await
+        .map_err(task_error)?
+    }
+
+    async fn decay_interests(
+        &self,
+        profile_id: Uuid,
+        now: DateTime<Utc>,
+        half_life_seconds: u64,
+        inactivity_seconds: u64,
+        inactive_confidence_threshold: f32,
+    ) -> ContentResult<InterestDecayOutcome> {
+        if half_life_seconds == 0 || inactivity_seconds == 0 {
+            return Err(ContentError::Configuration(
+                "interest decay durations must be greater than zero".into(),
+            ));
+        }
+        if !inactive_confidence_threshold.is_finite()
+            || !(0.0..=1.0).contains(&inactive_confidence_threshold)
+        {
+            return Err(ContentError::Configuration(
+                "inactive confidence threshold must be between 0.0 and 1.0".into(),
+            ));
+        }
+
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = database.lock()?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(repository_error)?;
+            let mut outcome = InterestDecayOutcome {
+                interests_processed: 0,
+                interests_decayed: 0,
+                interests_deactivated: 0,
+                explicit_interests_protected: 0,
+            };
+
+            let mut interests = load_interests(&transaction, profile_id)?;
+            for interest in &mut interests {
+                if matches!(interest.origin, InterestOrigin::ExplicitUser) {
+                    outcome.explicit_interests_protected += 1;
+                    continue;
+                }
+
+                let elapsed = now.signed_duration_since(interest.last_decay_at).num_seconds();
+                if elapsed <= 0 {
+                    continue;
+                }
+
+                outcome.interests_processed += 1;
+                let previous_confidence = interest.confidence;
+                let decay_factor = 2.0_f64.powf(
+                    -(elapsed as f64) / (half_life_seconds as f64),
+                );
+                interest.confidence =
+                    (f64::from(interest.confidence) * decay_factor).clamp(0.0, 1.0) as f32;
+                interest.last_decay_at = now;
+
+                if interest.confidence < previous_confidence {
+                    outcome.interests_decayed += 1;
+                }
+
+                let inactive_for = now
+                    .signed_duration_since(interest.last_observed_at)
+                    .num_seconds();
+                if interest.active
+                    && inactive_for >= inactivity_seconds as i64
+                    && interest.confidence <= inactive_confidence_threshold
+                {
+                    interest.active = false;
+                    outcome.interests_deactivated += 1;
+                }
+
+                transaction.execute(
+                    "UPDATE content_interests
+                     SET confidence = ?2, last_decay_at = ?3, active = ?4
+                     WHERE id = ?1 AND profile_id = ?5",
+                    params![
+                        interest.id.to_string(),
+                        f64::from(interest.confidence),
+                        interest.last_decay_at.to_rfc3339(),
+                        bool_to_db(interest.active),
+                        profile_id.to_string(),
+                    ],
+                ).map_err(repository_error)?;
+            }
+
+            if outcome.interests_processed > 0 {
+                transaction.execute(
+                    "UPDATE content_profiles SET updated_at = ?2 WHERE id = ?1",
+                    params![profile_id.to_string(), now.to_rfc3339()],
+                ).map_err(repository_error)?;
+            }
+            transaction.commit().map_err(repository_error)?;
+            Ok(outcome)
         })
         .await
         .map_err(task_error)?
