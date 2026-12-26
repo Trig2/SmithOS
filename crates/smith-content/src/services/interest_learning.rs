@@ -1,0 +1,380 @@
+//! Deterministic mapping from recorded interactions to interest evidence.
+
+use std::collections::HashSet;
+
+use crate::domain::{
+    ContentInteraction, ContentItem, InterestOrigin, InteractionKind,
+    InteractionProvenance, SignalPolarity,
+};
+
+/// A category-level signal before it is associated with a persisted interest.
+///
+/// Keeping this intermediate value independent of a profile lets the policy
+/// remain deterministic and easy to test without mutating user data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterestSignalDraft {
+    pub interest_description: String,
+    pub polarity: SignalPolarity,
+    pub strength: f32,
+    pub origin: InterestOrigin,
+    pub evidence: String,
+}
+
+/// Configurable strengths for interaction-derived evidence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractionSignalWeights {
+    pub opened: f32,
+    pub read_base: f32,
+    pub read_bonus_per_minute: f32,
+    pub read_max: f32,
+    pub completed: f32,
+    pub saved: f32,
+    pub shared: f32,
+    pub searched: f32,
+    pub skipped: f32,
+    pub not_interested: f32,
+    pub explicitly_requested: f32,
+}
+
+impl Default for InteractionSignalWeights {
+    fn default() -> Self {
+        Self {
+            opened: 0.10,
+            read_base: 0.15,
+            read_bonus_per_minute: 0.08,
+            read_max: 0.75,
+            completed: 0.85,
+            saved: 0.95,
+            shared: 0.75,
+            searched: 0.65,
+            skipped: 0.20,
+            not_interested: 1.0,
+            explicitly_requested: 0.90,
+        }
+    }
+}
+
+impl InteractionSignalWeights {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let values = [
+            self.opened,
+            self.read_base,
+            self.read_bonus_per_minute,
+            self.read_max,
+            self.completed,
+            self.saved,
+            self.shared,
+            self.searched,
+            self.skipped,
+            self.not_interested,
+            self.explicitly_requested,
+        ];
+        if values.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
+            return Err("interaction signal weights must be finite values between 0.0 and 1.0");
+        }
+        if self.read_max < self.read_base {
+            return Err("read_max cannot be lower than read_base");
+        }
+        Ok(())
+    }
+}
+
+/// Maps engagement events to explainable category-level evidence.
+///
+/// This policy does not create or update interests, persist signals, or
+/// interpret content as belonging to a predefined taxonomy.
+#[derive(Debug, Clone)]
+pub struct InteractionSignalPolicy {
+    weights: InteractionSignalWeights,
+}
+
+impl Default for InteractionSignalPolicy {
+    fn default() -> Self {
+        Self {
+            weights: InteractionSignalWeights::default(),
+        }
+    }
+}
+
+impl InteractionSignalPolicy {
+    pub fn new(weights: InteractionSignalWeights) -> Result<Self, &'static str> {
+        weights.validate()?;
+        Ok(Self { weights })
+    }
+
+    pub fn weights(&self) -> &InteractionSignalWeights {
+        &self.weights
+    }
+
+    /// Produce one draft per unique, non-empty category on the content item.
+    ///
+    /// Category matching is case-insensitive for deduplication, while the
+    /// first category's trimmed spelling is retained for display.
+    pub fn map_interaction(
+        &self,
+        interaction: &ContentInteraction,
+        content: &ContentItem,
+    ) -> Vec<InterestSignalDraft> {
+        let Some((polarity, strength)) = self.signal_strength(interaction) else {
+            return Vec::new();
+        };
+
+        if strength <= 0.0 {
+            return Vec::new();
+        }
+
+        let origin = match &interaction.provenance {
+            InteractionProvenance::AuthorizedContext { source } => {
+                InterestOrigin::AuthorizedContext {
+                    source: source.clone(),
+                }
+            }
+            InteractionProvenance::SystemGenerated => return Vec::new(),
+            InteractionProvenance::ExplicitUserAction
+            | InteractionProvenance::PassiveObservation { .. } => {
+                InterestOrigin::InferredFromInteraction {
+                    interaction_id: interaction.id,
+                }
+            }
+        };
+
+        let evidence = format!(
+            "interaction:{};duration_secs={}",
+            interaction_kind_name(interaction.kind),
+            interaction.duration_secs.unwrap_or(0)
+        );
+
+        let mut seen = HashSet::new();
+        content
+            .categories
+            .iter()
+            .filter_map(|category| {
+                let label = category.label.trim();
+                if label.is_empty() || !seen.insert(label.to_lowercase()) {
+                    return None;
+                }
+
+                Some(InterestSignalDraft {
+                    interest_description: label.to_owned(),
+                    polarity,
+                    strength,
+                    origin: origin.clone(),
+                    evidence: evidence.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn signal_strength(
+        &self,
+        interaction: &ContentInteraction,
+    ) -> Option<(SignalPolarity, f32)> {
+        use InteractionKind as Kind;
+        use SignalPolarity::{Negative, Positive};
+
+        let (polarity, strength) = match interaction.kind {
+            Kind::Impression => return None,
+            Kind::Opened => (Positive, self.weights.opened),
+            Kind::Read => {
+                let minutes = interaction.duration_secs.unwrap_or(0) as f32 / 60.0;
+                let strength = (self.weights.read_base
+                    + minutes * self.weights.read_bonus_per_minute)
+                    .min(self.weights.read_max);
+                (Positive, strength)
+            }
+            Kind::Completed => (Positive, self.weights.completed),
+            Kind::Saved => (Positive, self.weights.saved),
+            Kind::Shared => (Positive, self.weights.shared),
+            Kind::Searched => (Positive, self.weights.searched),
+            Kind::Skipped => (Negative, self.weights.skipped),
+            Kind::NotInterested => (Negative, self.weights.not_interested),
+            Kind::ExplicitlyRequested => (Positive, self.weights.explicitly_requested),
+        };
+
+        Some((polarity, strength))
+    }
+}
+
+fn interaction_kind_name(kind: InteractionKind) -> &'static str {
+    use InteractionKind as Kind;
+    match kind {
+        Kind::Impression => "impression",
+        Kind::Opened => "opened",
+        Kind::Read => "read",
+        Kind::Completed => "completed",
+        Kind::Saved => "saved",
+        Kind::Shared => "shared",
+        Kind::Searched => "searched",
+        Kind::Skipped => "skipped",
+        Kind::NotInterested => "not_interested",
+        Kind::ExplicitlyRequested => "explicitly_requested",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{CategoryOrigin, ContentCategory, ContentType};
+    use uuid::Uuid;
+
+    fn content_with_categories(labels: &[&str]) -> ContentItem {
+        let mut content = ContentItem::new(
+            Uuid::new_v4(),
+            "https://example.test/item",
+            "A test item",
+            ContentType::Article,
+        );
+        content.categories = labels
+            .iter()
+            .map(|label| ContentCategory::new(*label, CategoryOrigin::Provider))
+            .collect();
+        content
+    }
+
+    fn interaction(kind: InteractionKind) -> ContentInteraction {
+        ContentInteraction::new(
+            Uuid::new_v4(),
+            kind,
+            InteractionProvenance::ExplicitUserAction,
+        )
+    }
+
+    #[test]
+    fn defaults_are_valid_and_weights_are_bounded() {
+        assert!(InteractionSignalWeights::default().validate().is_ok());
+        assert!(InteractionSignalPolicy::default().weights().validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_weights_and_inconsistent_read_bounds() {
+        let invalid = InteractionSignalWeights {
+            opened: f32::NAN,
+            ..InteractionSignalWeights::default()
+        };
+        assert!(InteractionSignalPolicy::new(invalid).is_err());
+
+        let invalid = InteractionSignalWeights {
+            read_base: 0.8,
+            read_max: 0.5,
+            ..InteractionSignalWeights::default()
+        };
+        assert!(InteractionSignalPolicy::new(invalid).is_err());
+    }
+
+    #[test]
+    fn opened_is_weak_positive_evidence() {
+        let content = content_with_categories(&["Rust"]);
+        let event = interaction(InteractionKind::Opened);
+        let signals = InteractionSignalPolicy::default().map_interaction(&event, &content);
+
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].polarity, SignalPolarity::Positive);
+        assert_eq!(signals[0].strength, 0.10);
+        assert_eq!(
+            signals[0].origin,
+            InterestOrigin::InferredFromInteraction {
+                interaction_id: event.id
+            }
+        );
+    }
+
+    #[test]
+    fn read_strength_increases_with_duration_and_is_capped() {
+        let content = content_with_categories(&["systems"]);
+        let policy = InteractionSignalPolicy::default();
+
+        let mut short_read = interaction(InteractionKind::Read);
+        short_read.duration_secs = Some(30);
+        let mut long_read = short_read.clone();
+        long_read.duration_secs = Some(3_600);
+
+        let short = policy.map_interaction(&short_read, &content);
+        let long = policy.map_interaction(&long_read, &content);
+
+        assert!(long[0].strength > short[0].strength);
+        assert_eq!(long[0].strength, policy.weights().read_max);
+    }
+
+    #[test]
+    fn negative_feedback_produces_negative_evidence() {
+        let content = content_with_categories(&["machine learning"]);
+        let event = interaction(InteractionKind::NotInterested);
+        let signals = InteractionSignalPolicy::default().map_interaction(&event, &content);
+
+        assert_eq!(signals[0].polarity, SignalPolarity::Negative);
+        assert_eq!(signals[0].strength, 1.0);
+    }
+
+    #[test]
+    fn saved_and_completed_are_stronger_than_opened() {
+        let content = content_with_categories(&["Rust"]);
+        let policy = InteractionSignalPolicy::default();
+
+        let opened = policy.map_interaction(&interaction(InteractionKind::Opened), &content);
+        let completed = policy.map_interaction(&interaction(InteractionKind::Completed), &content);
+        let saved = policy.map_interaction(&interaction(InteractionKind::Saved), &content);
+
+        assert!(completed[0].strength > opened[0].strength);
+        assert!(saved[0].strength > completed[0].strength);
+    }
+
+    #[test]
+    fn impression_and_system_generated_events_do_not_infer_interests() {
+        let content = content_with_categories(&["Rust"]);
+        let policy = InteractionSignalPolicy::default();
+
+        let impression = policy.map_interaction(&interaction(InteractionKind::Impression), &content);
+        let system_event = ContentInteraction::new(
+            Uuid::new_v4(),
+            InteractionKind::Saved,
+            InteractionProvenance::SystemGenerated,
+        );
+
+        assert!(impression.is_empty());
+        assert!(policy.map_interaction(&system_event, &content).is_empty());
+    }
+
+    #[test]
+    fn preserves_authorized_context_provenance() {
+        let content = content_with_categories(&["distributed systems"]);
+        let event = ContentInteraction::new(
+            Uuid::new_v4(),
+            InteractionKind::Read,
+            InteractionProvenance::AuthorizedContext {
+                source: "approved_project".into(),
+            },
+        );
+        let signals = InteractionSignalPolicy::default().map_interaction(&event, &content);
+
+        assert_eq!(
+            signals[0].origin,
+            InterestOrigin::AuthorizedContext {
+                source: "approved_project".into()
+            }
+        );
+    }
+
+    #[test]
+    fn ignores_empty_and_duplicate_category_labels() {
+        let content = content_with_categories(&["Rust", " rust ", "", "Systems"]);
+        let signals = InteractionSignalPolicy::default()
+            .map_interaction(&interaction(InteractionKind::Saved), &content);
+
+        assert_eq!(
+            signals
+                .iter()
+                .map(|signal| signal.interest_description.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Rust", "Systems"]
+        );
+    }
+
+    #[test]
+    fn content_without_categories_produces_no_interest_signals() {
+        let content = content_with_categories(&[]);
+        let signals = InteractionSignalPolicy::default()
+            .map_interaction(&interaction(InteractionKind::Saved), &content);
+
+        assert!(signals.is_empty());
+    }
+}
