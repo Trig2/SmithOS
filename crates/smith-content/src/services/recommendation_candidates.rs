@@ -80,7 +80,7 @@ pub struct CandidateGenerationRequest {
 
 /// Counts why records were filtered, making candidate generation observable
 /// without exposing recommendation internals to the desktop shell.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CandidateGenerationReport {
     pub scanned: usize,
     pub rejected_unavailable: usize,
