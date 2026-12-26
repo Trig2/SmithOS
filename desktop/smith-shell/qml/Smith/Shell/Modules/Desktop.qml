@@ -17,6 +17,7 @@ Window {
     flags: Qt.FramelessWindowHint
 
     DesktopSurface {
+        id: desktopSurface
         anchors.fill: parent
     }
 
@@ -27,5 +28,6 @@ Window {
 
     SmithPanel {
         opened: root.smithPanelOpen
+        backgroundSource: desktopSurface.wallpaperItem
     }
 }
