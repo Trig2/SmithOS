@@ -277,13 +277,13 @@ impl InterestLearningService {
 
         for draft in drafts {
             let normalized = normalize_interest_description(&draft.interest_description);
-            let existing = profile.interests.iter_mut().find(|interest| {
+            let existing_index = profile.interests.iter().position(|interest| {
                 normalize_interest_description(&interest.description) == normalized
             });
 
-            let interest = if let Some(interest) = existing {
+            let interest = if let Some(index) = existing_index {
                 interests_updated += 1;
-                interest
+                &mut profile.interests[index]
             } else {
                 interests_created += 1;
                 let mut interest = Interest::new(
