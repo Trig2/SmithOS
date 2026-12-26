@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 
 Item {
     id: root
@@ -26,11 +27,31 @@ Item {
 
         Repeater {
             model: [
-                { appId: "files", glyph: "▤", tint: "#B9DCCF" },
-                { appId: "browser", glyph: "◎", tint: "#B9CDE8" },
-                { appId: "terminal", glyph: ">_", tint: "#D1C2EA" },
-                { appId: "settings", glyph: "⚙", tint: "#D4DADD" },
-                { appId: "applications", glyph: "▦", tint: "#E8D2AD" }
+                {
+                    appId: "files",
+                    icon: "org.gnome.Nautilus",
+                    fallback: "system-file-manager"
+                },
+                {
+                    appId: "browser",
+                    icon: "firefox",
+                    fallback: "web-browser"
+                },
+                {
+                    appId: "terminal",
+                    icon: "utilities-terminal",
+                    fallback: "terminal"
+                },
+                {
+                    appId: "settings",
+                    icon: "org.gnome.Settings",
+                    fallback: "preferences-system"
+                },
+                {
+                    appId: "applications",
+                    icon: "view-app-grid-symbolic",
+                    fallback: "applications-all"
+                }
             ]
 
             delegate: Item {
@@ -47,17 +68,19 @@ Item {
                     ? 1
                     : 1 + 0.8 * Math.max(0, 1 - distance / 92)
 
-                Text {
-                    id: glyph
-
-                    anchors.fill: parent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: appIcon.modelData.glyph
-                    color: appIcon.modelData.tint
-                    font.pixelSize: appIcon.modelData.appId === "terminal" ? 13 : 19
-                    font.weight: Font.Medium
-                    transformOrigin: Item.Bottom
+                Image {
+                    anchors.centerIn: parent
+                    width: 27
+                    height: 27
+                    source: Quickshell.iconPath(
+                        appIcon.modelData.icon,
+                        appIcon.modelData.fallback
+                    )
+                    sourceSize.width: 64
+                    sourceSize.height: 64
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
                     scale: appIcon.magnification
 
                     Behavior on scale {
