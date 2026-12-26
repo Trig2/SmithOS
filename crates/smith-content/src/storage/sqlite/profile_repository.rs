@@ -102,8 +102,8 @@ impl ProfileRepository for SqliteProfileRepository {
                     "INSERT INTO content_interests
                         (id, profile_id, description, confidence, origin_json,
                          positive_evidence_count, negative_evidence_count,
-                         first_observed_at, last_observed_at, active)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                         first_observed_at, last_observed_at, last_decay_at, active)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                      ON CONFLICT(id) DO UPDATE SET
                         profile_id = excluded.profile_id,
                         description = excluded.description,
@@ -113,6 +113,7 @@ impl ProfileRepository for SqliteProfileRepository {
                         negative_evidence_count = excluded.negative_evidence_count,
                         first_observed_at = excluded.first_observed_at,
                         last_observed_at = excluded.last_observed_at,
+                        last_decay_at = excluded.last_decay_at,
                         active = excluded.active",
                     params![
                         interest.id.to_string(),
@@ -124,6 +125,7 @@ impl ProfileRepository for SqliteProfileRepository {
                         u64_to_sqlite(interest.negative_evidence_count)?,
                         interest.first_observed_at.to_rfc3339(),
                         interest.last_observed_at.to_rfc3339(),
+                        interest.last_decay_at.to_rfc3339(),
                         bool_to_db(interest.active),
                     ],
                 ).map_err(repository_error)?;
@@ -155,7 +157,7 @@ fn load_interests(
     let mut statement = connection.prepare(
         "SELECT id, description, confidence, origin_json,
                 positive_evidence_count, negative_evidence_count,
-                first_observed_at, last_observed_at, active
+                first_observed_at, last_observed_at, last_decay_at, active
          FROM content_interests WHERE profile_id = ?1
          ORDER BY first_observed_at ASC, id ASC"
     ).map_err(repository_error)?;
@@ -185,6 +187,7 @@ fn decode_interest(row: &rusqlite::Row<'_>) -> rusqlite::Result<Interest> {
     let negative_count: i64 = row.get(5)?;
     let first_observed_at: String = row.get(6)?;
     let last_observed_at: String = row.get(7)?;
+    let last_decay_at: String = row.get(8)?;
 
     let origin = serde_json::from_str::<InterestOrigin>(&origin_json)
         .map_err(|error| conversion_error(3, error))?;
@@ -198,7 +201,8 @@ fn decode_interest(row: &rusqlite::Row<'_>) -> rusqlite::Result<Interest> {
         negative_evidence_count: i64_to_u64(negative_count, 5)?,
         first_observed_at: parse_datetime(&first_observed_at, 6)?,
         last_observed_at: parse_datetime(&last_observed_at, 7)?,
-        active: db_to_bool(row.get(8)?, 8)?,
+        last_decay_at: parse_datetime(&last_decay_at, 8)?,
+        active: db_to_bool(row.get(9)?, 9)?,
     })
 }
 
