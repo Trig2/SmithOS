@@ -34,8 +34,8 @@ impl SourceRepository for SqliteSourceRepository {
             let connection = database.lock()?;
             connection.execute(
                 "INSERT INTO content_sources
-                    (id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                    (id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at, failure_count, last_error, next_retry_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     base_url = excluded.base_url,
@@ -43,7 +43,10 @@ impl SourceRepository for SqliteSourceRepository {
                     provider = excluded.provider,
                     status = excluded.status,
                     trusted = excluded.trusted,
-                    last_fetched_at = excluded.last_fetched_at",
+                    last_fetched_at = excluded.last_fetched_at,
+                    failure_count = excluded.failure_count,
+                    last_error = excluded.last_error,
+                    next_retry_at = excluded.next_retry_at",
                 params![
                     source.id.to_string(),
                     source.name,
@@ -54,6 +57,9 @@ impl SourceRepository for SqliteSourceRepository {
                     source.trusted,
                     source.created_at.to_rfc3339(),
                     source.last_fetched_at.map(|value| value.to_rfc3339()),
+                    i64::from(source.failure_count),
+                    source.last_error,
+                    source.next_retry_at.map(|value| value.to_rfc3339()),
                 ],
             ).map_err(repository_error)?;
             Ok(())
@@ -67,7 +73,7 @@ impl SourceRepository for SqliteSourceRepository {
         tokio::task::spawn_blocking(move || {
             let connection = database.lock()?;
             connection.query_row(
-                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at, failure_count, last_error, next_retry_at
                  FROM content_sources WHERE id = ?1",
                 [id.to_string()],
                 decode_source,
@@ -85,7 +91,8 @@ impl SourceRepository for SqliteSourceRepository {
                 "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
                  FROM content_sources ORDER BY created_at DESC LIMIT ?1"
             ).map_err(repository_error)?;
-            let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
+            let now = Utc::now().to_rfc3339();
+            let rows = statement.query_map(params![now, limit.min(i64::MAX as usize) as i64], decode_source)
                 .map_err(repository_error)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
         })
@@ -100,9 +107,9 @@ impl SourceRepository for SqliteSourceRepository {
             let mut statement = connection.prepare(
                 "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
                  FROM content_sources
-                 WHERE status = 'active'
+                 WHERE status = 'active' AND (next_retry_at IS NULL OR next_retry_at <= ?1)
                  ORDER BY last_fetched_at ASC, created_at ASC
-                 LIMIT ?1"
+                 LIMIT ?2"
             ).map_err(repository_error)?;
             let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
                 .map_err(repository_error)?;
@@ -130,6 +137,9 @@ fn decode_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContentSource> {
     let status: String = row.get(5)?;
     let created_at: String = row.get(7)?;
     let last_fetched_at: Option<String> = row.get(8)?;
+    let failure_count: i64 = row.get(9)?;
+    let last_error: Option<String> = row.get(10)?;
+    let next_retry_at: Option<String> = row.get(11)?;
 
     Ok(ContentSource {
         id: parse_uuid(&id)?,
@@ -141,6 +151,9 @@ fn decode_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContentSource> {
         trusted: row.get(6)?,
         created_at: parse_datetime(&created_at)?,
         last_fetched_at: last_fetched_at.as_deref().map(parse_datetime).transpose()?,
+        failure_count: u32::try_from(failure_count).map_err(|error| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Integer, Box::new(error)))?,
+        last_error,
+        next_retry_at: next_retry_at.as_deref().map(parse_datetime).transpose()?,
     })
 }
 
