@@ -8,6 +8,7 @@ pub mod scheduler;
 pub use discovery::{ContentDiscoveryService, DiscoveryFailure, DiscoveryReport};
 pub use interactions::InteractionTrackingService;
 pub use interest_learning::{
-    InteractionSignalPolicy, InteractionSignalWeights, InterestSignalDraft,
+    InteractionSignalPolicy, InteractionSignalWeights, InterestLearningReport,
+    InterestLearningService, InterestSignalDraft,
 };
 pub use scheduler::DiscoveryScheduler;
