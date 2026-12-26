@@ -176,6 +176,9 @@ impl InterestLearningRepository for SqliteInterestLearningRepository {
                 if observed_at > interest.last_observed_at {
                     interest.last_observed_at = observed_at;
                 }
+                if observed_at > interest.last_decay_at {
+                    interest.last_decay_at = observed_at;
+                }
                 interest.active = true;
 
                 // Explicit and authorized interests retain their declared origin.
