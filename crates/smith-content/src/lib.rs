@@ -1,0 +1,12 @@
+//! SMITH Content Intelligence domain and provider abstractions.
+//!
+//! This crate defines storage- and transport-independent content models.
+//! Concrete discovery, persistence, and recommendation implementations belong
+//! in adapters and services built on top of these contracts.
+
+pub mod config;
+pub mod domain;
+pub mod errors;
+pub mod ports;
+
+pub use errors::ContentError;
