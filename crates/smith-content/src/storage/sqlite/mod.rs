@@ -1,4 +1,8 @@
 //! SQLite persistence foundation shared by the content repositories.
+mod source_repository;
+
+pub use source_repository::SqliteSourceRepository;
+
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
