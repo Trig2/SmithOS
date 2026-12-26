@@ -14,6 +14,6 @@ pub use interest_learning_repository::{
     InterestLearningEvidence, InterestLearningOutcome, InterestLearningRepository,
 };
 pub use interest_signal_repository::InterestSignalRepository;
-pub use profile_repository::ProfileRepository;
+pub use profile_repository::{InterestDecayOutcome, ProfileRepository};
 pub use source_provider::ContentSourceProvider;
 pub use source_repository::SourceRepository;
