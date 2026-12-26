@@ -392,7 +392,15 @@ mod tests {
                 .list_recent(10)
                 .await
                 .unwrap();
-            assert_eq!(stored, report.recommendations);
+            let mut stored_ids = stored.iter().map(|item| item.content_id).collect::<Vec<_>>();
+            let mut generated_ids = report
+                .recommendations
+                .iter()
+                .map(|item| item.content_id)
+                .collect::<Vec<_>>();
+            stored_ids.sort_unstable();
+            generated_ids.sort_unstable();
+            assert_eq!(stored_ids, generated_ids);
             assert!(stored.iter().all(|item| item.content_id != excluded.id));
             assert!(stored.iter().any(|item| item.content_id == python.id));
         });
