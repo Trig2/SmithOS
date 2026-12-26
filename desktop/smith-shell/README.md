@@ -7,16 +7,16 @@ The SmithOS desktop shell is a standalone Quickshell application. It is intentio
 The shell provides a per-monitor fullscreen wallpaper preview and a first bottom-bar UI pass.
 
 - The wallpaper is implemented as a reusable `DesktopSurface`.
-- The bottom bar spans the full screen width.
-- The SMITH widget occupies the left zone and exposes telemetry presentation properties.
-- The application dock is centered independently of the side zones.
+- The bottom bar spans the full screen width but has no background panel; its controls float directly over the wallpaper.
+- A compact SMITH launcher icon occupies the left zone.
+- The application dock is compact and centered independently of the side zones.
 - The notification control occupies the right zone and exposes an unread-count property and click signal.
 
 The current GNOME-compatible preview uses a regular fullscreen Qt Quick window. It is an ordinary application window, not a true desktop background. A compositor-specific layer-shell host can be added separately for Hyprland while reusing the same visual components.
 
 ### Telemetry status
 
-The SMITH widget currently displays explicit unavailable placeholders for CPU, memory, and network values. It does not fabricate readings. The next integration step is to connect it to a QML-facing service adapter backed by SMITH's system-awareness services. The QML layer must remain read-only for system telemetry; privileged operations belong in the Rust permission and execution architecture.
+The SMITH control is currently an icon-only launcher affordance. Its panel and contextual system information will be implemented as a separate popover when the interaction is designed. Live telemetry must come from a QML-facing adapter backed by SMITH's system-awareness services; the QML layer remains read-only.
 
 The dock icons are visual placeholders at this stage. Application discovery, pinning, launching, and running-state indicators are not implemented yet. The notification control is also presentation-only until connected to the notification service.
 
