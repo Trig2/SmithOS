@@ -29,6 +29,8 @@ pub struct Interest {
     pub negative_evidence_count: u64,
     pub first_observed_at: DateTime<Utc>,
     pub last_observed_at: DateTime<Utc>,
+    /// Last time confidence decay was applied to this interest.
+    pub last_decay_at: DateTime<Utc>,
     pub active: bool,
 }
 
