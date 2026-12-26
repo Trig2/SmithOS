@@ -419,6 +419,23 @@ mod tests {
     }
 
     #[test]
+    fn sanitizes_untrusted_html_in_feed_descriptions() {
+        let xml = br#"<rss version="2.0"><channel><title>Example</title>
+            <item>
+              <title>Unsafe markup</title>
+              <link>https://example.com/unsafe</link>
+              <description><![CDATA[<p>Safe text</p><script>alert('xss')</script>]]></description>
+            </item>
+            </channel></rss>"#;
+
+        let items = provider().parse_bytes(&source(), xml, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        let description = items[0].description.as_deref().unwrap();
+        assert!(description.contains("Safe text"));
+        assert!(!description.contains("<script"));
+    }
+
+    #[test]
     fn rejects_oversized_feed_before_parsing() {
         let mut settings = NetworkSettings::default();
         settings.max_response_bytes = 4;
