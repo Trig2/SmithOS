@@ -27,7 +27,8 @@ const INITIAL_SCHEMA: &str = include_str!("../../../migrations/V1__initial_schem
 const SOURCE_RETRY_SCHEMA: &str = include_str!("../../../migrations/V2__source_retry_state.sql");
 const INTEREST_LEARNING_SCHEMA: &str =
     include_str!("../../../migrations/V3__interest_learning_idempotency.sql");
-const CURRENT_SCHEMA_VERSION: i64 = 3;
+const INTEREST_DECAY_SCHEMA: &str = include_str!("../../../migrations/V4__interest_decay_state.sql");
+const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 /// A cloneable handle to the content subsystem's local SQLite database.
 ///
@@ -116,6 +117,17 @@ impl SqliteDatabase {
             transaction.commit()
                 .map_err(|error| ContentError::Repository(format!("failed to commit interest learning migration: {error}")))?;
         }
+        if current_version < 4 {
+            let transaction = connection.unchecked_transaction()
+                .map_err(|error| ContentError::Repository(format!("failed to begin interest decay migration: {error}")))?;
+            transaction.execute_batch(INTEREST_DECAY_SCHEMA)
+                .map_err(|error| ContentError::Repository(format!("failed to apply interest decay migration: {error}")))?;
+            transaction.pragma_update(None, "user_version", 4)
+                .map_err(|error| ContentError::Repository(format!("failed to record interest decay schema version: {error}")))?;
+            transaction.commit()
+                .map_err(|error| ContentError::Repository(format!("failed to commit interest decay migration: {error}")))?;
+        }
+
         Ok(())
     }
 
@@ -161,7 +173,7 @@ mod tests {
         assert!(database.has_table("content_sources").unwrap());
         assert!(database.has_table("content_processed_learning_interactions").unwrap());
         assert_eq!(database.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
-        assert_eq!(CURRENT_SCHEMA_VERSION, 3);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 4);
 
         let foreign_keys: i64 = database.lock().unwrap()
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))
