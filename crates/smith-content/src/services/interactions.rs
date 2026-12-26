@@ -50,7 +50,7 @@ impl InteractionTrackingService {
     ) -> ContentResult<ContentInteraction> {
         validate_duration(duration_secs)?;
         let context = normalize_context(context)?;
-        validate_provenance(&provenance)?;
+        let provenance = normalize_provenance(provenance)?;
 
         if self.content_repository.get(content_id).await?.is_none() {
             return Err(ContentError::NotFound {
@@ -93,7 +93,7 @@ fn normalize_context(context: Option<String>) -> ContentResult<Option<String>> {
     Ok(Some(context.to_owned()))
 }
 
-fn validate_provenance(provenance: &InteractionProvenance) -> ContentResult<()> {
+fn normalize_provenance(provenance: InteractionProvenance) -> ContentResult<InteractionProvenance> {
     let source = match provenance {
         InteractionProvenance::PassiveObservation { source }
         | InteractionProvenance::AuthorizedContext { source } => Some(source),
@@ -107,8 +107,17 @@ fn validate_provenance(provenance: &InteractionProvenance) -> ContentResult<()> 
                 "interaction provenance source must contain 1 to {MAX_PROVENANCE_SOURCE_CHARS} characters"
             )));
         }
+        return Ok(match provenance {
+            InteractionProvenance::PassiveObservation { .. } => {
+                InteractionProvenance::PassiveObservation { source: source.to_owned() }
+            }
+            InteractionProvenance::AuthorizedContext { .. } => {
+                InteractionProvenance::AuthorizedContext { source: source.to_owned() }
+            }
+            _ => unreachable!("source is only present for source-based provenance"),
+        });
     }
-    Ok(())
+    Ok(provenance)
 }
 
 #[cfg(test)]
@@ -134,17 +143,17 @@ mod tests {
 
     #[test]
     fn rejects_invalid_provenance_sources() {
-        assert!(validate_provenance(&InteractionProvenance::PassiveObservation {
-            source: "browser".into(),
-        })
-        .is_ok());
-        assert!(validate_provenance(&InteractionProvenance::AuthorizedContext {
+        assert_eq!(
+            normalize_provenance(InteractionProvenance::PassiveObservation {
+                source: "  browser  ".into(),
+            }).unwrap(),
+            InteractionProvenance::PassiveObservation { source: "browser".into() }
+        );
+        assert!(normalize_provenance(InteractionProvenance::AuthorizedContext {
             source: "  ".into(),
-        })
-        .is_err());
-        assert!(validate_provenance(&InteractionProvenance::PassiveObservation {
+        }).is_err());
+        assert!(normalize_provenance(InteractionProvenance::PassiveObservation {
             source: "x".repeat(MAX_PROVENANCE_SOURCE_CHARS + 1),
-        })
-        .is_err());
+        }).is_err());
     }
 }
