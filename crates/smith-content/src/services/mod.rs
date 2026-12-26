@@ -6,6 +6,7 @@ pub mod interest_learning;
 pub mod interest_decay;
 pub mod profile_management;
 pub mod recommendation_candidates;
+pub mod recommendation_ranking;
 pub mod recommendation_scoring;
 pub mod scheduler;
 
@@ -20,6 +21,10 @@ pub use profile_management::ProfileManagementService;
 pub use recommendation_candidates::{
     CandidateGenerationPolicy, CandidateGenerationReport, CandidateGenerationRequest,
     RecommendationCandidateService,
+};
+pub use recommendation_ranking::{
+    RankedContent, RecommendationRankingPolicy, RecommendationRankingReport,
+    RecommendationRankingService,
 };
 pub use recommendation_scoring::{RecommendationScorer, RecommendationScoringWeights};
 pub use scheduler::DiscoveryScheduler;
