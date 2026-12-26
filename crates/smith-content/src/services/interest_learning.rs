@@ -280,6 +280,7 @@ fn interaction_kind_name(kind: InteractionKind) -> &'static str {
 mod tests {
     use super::*;
     use crate::{
+        ports::{InterestSignalRepository, ProfileRepository},
         domain::{
             CategoryOrigin, ContentCategory, ContentProfile, ContentType, Interest,
             InterestOrigin,
