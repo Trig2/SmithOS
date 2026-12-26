@@ -4,17 +4,27 @@ The SmithOS desktop shell is a standalone Quickshell application. It is intentio
 
 ## Current status
 
-The shell provides a per-monitor fullscreen wallpaper preview and a first bottom-bar UI pass.
+The shell provides a per-monitor fullscreen wallpaper preview and a compact floating bottom bar.
 
 - The wallpaper is implemented as a reusable `DesktopSurface`.
-- The bottom bar spans the full screen width but has no background panel; its controls float directly over the wallpaper.
-- A compact SMITH launcher icon occupies the left zone.
-- The application dock is compact and centered independently of the side zones.
-- The notification control occupies the right zone and exposes an unread-count property and click signal.
+- The bottom bar has no full-width background panel; its controls float over the wallpaper.
+- The compact SMITH launcher sits on the left, the application dock is centered, and notifications sit on the right.
+- The bar auto-hides by default, slides back in when the pointer reaches the bottom screen edge, and remains visible while hovered.
+- The bar supports `autoHide` and `alwaysVisible` modes.
 
 The current GNOME-compatible preview uses a regular fullscreen Qt Quick window. It is an ordinary application window, not a true desktop background. A compositor-specific layer-shell host can be added separately for Hyprland while reusing the same visual components.
 
-### Telemetry status
+## Bottom bar preference
+
+The default is `autoHide`. The current preview exposes the preference on the `Desktop` window:
+
+```qml
+property string bottomBarVisibilityMode: "autoHide"
+```
+
+Set it to `"alwaysVisible"` to keep the bar on screen. The preference is deliberately isolated from the visual component so the future Settings UI can control and persist it without changing the bar implementation.
+
+## Telemetry status
 
 The SMITH control is currently an icon-only launcher affordance. Its panel and contextual system information will be implemented as a separate popover when the interaction is designed. Live telemetry must come from a QML-facing adapter backed by SMITH's system-awareness services; the QML layer remains read-only.
 
@@ -61,7 +71,7 @@ desktop/smith-shell/
             │   ├── NotificationButton.qml
             │   ├── NotificationCenter.qml
             │   ├── QuickSettings.qml
-            │   ├── SmithWidget.qml
+            │   ├── SmithButton.qml
             │   ├── TopBar.qml
             │   └── Workspaces.qml
             └── Services/
