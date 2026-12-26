@@ -30,4 +30,16 @@ Window {
         opened: root.smithPanelOpen
         backgroundSource: desktopSurface.wallpaperItem
     }
+
+    // Keep the SMITH control reachable above the full-screen panel.
+    // The regular bottom-bar control remains responsible when the panel is closed.
+    SmithButton {
+        visible: root.smithPanelOpen
+        anchors.left: parent.left
+        anchors.leftMargin: 16
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 10
+        z: 300
+        onClicked: root.smithPanelOpen = false
+    }
 }
