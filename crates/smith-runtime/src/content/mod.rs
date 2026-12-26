@@ -20,6 +20,7 @@ use smith_content::{
     },
     services::{
         CandidateGenerationPolicy, RankedContent, RecommendationCandidateService,
+        RecommendationScoringWeights,
         RecommendationGenerationPolicy, RecommendationGenerationRequest,
         RecommendationGenerationService, RecommendationRankingPolicy,
         RecommendationRankingService, InteractionTrackingService,
@@ -84,7 +85,7 @@ impl ContentApplicationService {
             config.candidates,
         )?;
         let ranking = RecommendationRankingService::new(
-            Default::default(),
+            RecommendationScoringWeights::default(),
             config.ranking,
         )?;
         let generation = RecommendationGenerationService::new(
