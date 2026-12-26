@@ -73,7 +73,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::{ContentItem, ContentSource},
-        ports::ContentSourceProvider,
+        ports::{ContentSourceProvider, SourceRepository},
         processing::ContentProcessor,
         storage::sqlite::{
             SqliteContentRepository, SqliteDatabase, SqliteSourceRepository,
