@@ -1,6 +1,5 @@
 //! SQLite persistence foundation shared by the content repositories.
 mod content_repository;
-mod interaction_learning_repository;
 mod interaction_repository;
 mod interest_learning_repository;
 mod interest_signal_repository;
@@ -8,7 +7,6 @@ mod profile_repository;
 mod source_repository;
 
 pub use content_repository::SqliteContentRepository;
-pub use interaction_learning_repository::SqliteInterestLearningRepository;
 pub use interaction_repository::SqliteInteractionRepository;
 pub use interest_learning_repository::SqliteInterestLearningRepository;
 pub use interest_signal_repository::SqliteInterestSignalRepository;
