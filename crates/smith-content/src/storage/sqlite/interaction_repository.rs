@@ -68,9 +68,10 @@ impl InteractionRepository for SqliteInteractionRepository {
             ).map_err(repository_error)?;
             let mut rows = statement.query([id.to_string()]).map_err(repository_error)?;
             rows.next()
-                .transpose()
-                .map(|row| row.map(decode_interaction).transpose())
                 .map_err(repository_error)?
+                .map(decode_interaction)
+                .transpose()
+                .map_err(repository_error)
         })
         .await
         .map_err(task_error)?
