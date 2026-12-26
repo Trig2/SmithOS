@@ -208,10 +208,12 @@ mod tests {
 
     async fn setup() -> (SqliteInterestSignalRepository, Uuid) {
         let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
-        let mut profile = ContentProfile::default();
         let interest = Interest::new("distributed systems", InterestOrigin::ExplicitUser);
         let interest_id = interest.id;
-        profile.interests.push(interest);
+        let profile = ContentProfile {
+            interests: vec![interest],
+            ..ContentProfile::default()
+        };
         SqliteProfileRepository::new(database.clone()).save(&profile).await.unwrap();
         (SqliteInterestSignalRepository::new(database), interest_id)
     }
