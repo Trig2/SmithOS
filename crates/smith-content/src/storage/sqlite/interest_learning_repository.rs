@@ -148,6 +148,7 @@ impl InterestLearningRepository for SqliteInterestLearningRepository {
                     );
                     interest.first_observed_at = observed_at;
                     interest.last_observed_at = observed_at;
+                    interest.last_decay_at = observed_at;
                     interests.push(interest);
                     interests.last_mut().expect("new interest was just appended")
                 };
