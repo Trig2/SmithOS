@@ -23,7 +23,7 @@ Item {
     Row {
         id: iconRow
         anchors.centerIn: parent
-        spacing: 5
+        spacing: 10
 
         Repeater {
             model: [
