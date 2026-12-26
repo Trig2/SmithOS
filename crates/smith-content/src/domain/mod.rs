@@ -17,7 +17,10 @@ pub use interaction::{ContentInteraction, InteractionKind, InteractionProvenance
 pub use interest::{InterestOrigin, InterestSignal, SignalPolarity};
 pub use media::{ContentMedia, MediaKind};
 pub use profile::{ContentProfile, Interest};
-pub use recommendation::{ContentRecommendation, RecommendationReason};
+pub use recommendation::{
+    ContentRecommendation, RecommendationFeatures, RecommendationReason,
+    RecommendationScoreBreakdown,
+};
 pub use source::{ContentSource, SourceStatus};
 
 #[cfg(test)]
