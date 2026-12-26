@@ -46,7 +46,7 @@ impl ContentRepository for SqliteContentRepository {
                     item.id.to_string(), item.source_id.to_string(), item.external_id,
                     item.canonical_url, item.title, item.description, item.body,
                     content_type_to_db(item.content_type), item.language,
-                    item.published_at.map(|value| value.to_rfc3339()),
+                    item.published_at.as_ref().map(|value| value.to_rfc3339()),
                     item.discovered_at.to_rfc3339(), item.updated_at.to_rfc3339(),
                     content_status_to_db(item.status),
                 ],
@@ -240,41 +240,41 @@ fn load_authors(connection: &rusqlite::Connection, content_id: Uuid) -> ContentR
     let mut statement = connection.prepare(
         "SELECT id, name, profile_url FROM content_authors WHERE content_id = ?1 ORDER BY position"
     ).map_err(repository_error)?;
-    statement.query_map([content_id.to_string()], |row| {
+    let rows = statement.query_map([content_id.to_string()], |row| {
         let id: String = row.get(0)?;
         Ok(ContentAuthor { id: parse_uuid(&id)?, name: row.get(1)?, profile_url: row.get(2)? })
-    }).map_err(repository_error)?
-      .collect::<Result<Vec<_>, _>>().map_err(repository_error)
+    }).map_err(repository_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
 }
 
 fn load_categories(connection: &rusqlite::Connection, content_id: Uuid) -> ContentResult<Vec<ContentCategory>> {
     let mut statement = connection.prepare(
         "SELECT id, label, confidence, origin FROM content_categories WHERE content_id = ?1 ORDER BY position"
     ).map_err(repository_error)?;
-    statement.query_map([content_id.to_string()], |row| {
+    let rows = statement.query_map([content_id.to_string()], |row| {
         let id: String = row.get(0)?;
         let origin: String = row.get(3)?;
         Ok(ContentCategory {
             id: parse_uuid(&id)?, label: row.get(1)?, confidence: row.get(2)?,
             origin: category_origin_from_db(&origin)?,
         })
-    }).map_err(repository_error)?
-      .collect::<Result<Vec<_>, _>>().map_err(repository_error)
+    }).map_err(repository_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
 }
 
 fn load_media(connection: &rusqlite::Connection, content_id: Uuid) -> ContentResult<Vec<ContentMedia>> {
     let mut statement = connection.prepare(
         "SELECT id, kind, url, alt_text, mime_type FROM content_media WHERE content_id = ?1 ORDER BY position"
     ).map_err(repository_error)?;
-    statement.query_map([content_id.to_string()], |row| {
+    let rows = statement.query_map([content_id.to_string()], |row| {
         let id: String = row.get(0)?;
         let kind: String = row.get(1)?;
         Ok(ContentMedia {
             id: parse_uuid(&id)?, kind: media_kind_from_db(&kind)?, url: row.get(2)?,
             alt_text: row.get(3)?, mime_type: row.get(4)?,
         })
-    }).map_err(repository_error)?
-      .collect::<Result<Vec<_>, _>>().map_err(repository_error)
+    }).map_err(repository_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
 }
 
 fn decode_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContentItem> {
