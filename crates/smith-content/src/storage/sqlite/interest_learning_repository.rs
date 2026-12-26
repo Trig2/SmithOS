@@ -241,7 +241,7 @@ fn load_interests(
     let mut statement = transaction.prepare(
         "SELECT id, description, confidence, origin_json,
                 positive_evidence_count, negative_evidence_count,
-                first_observed_at, last_observed_at, active
+                first_observed_at, last_observed_at, last_decay_at, active
          FROM content_interests WHERE profile_id = ?1
          ORDER BY first_observed_at ASC, id ASC"
     ).map_err(repository_error)?;
@@ -252,6 +252,7 @@ fn load_interests(
         let origin_json: String = row.get(3)?;
         let first: String = row.get(6)?;
         let last: String = row.get(7)?;
+        let last_decay: String = row.get(8)?;
         let origin = serde_json::from_str::<InterestOrigin>(&origin_json)
             .map_err(|error| conversion_error(3, error))?;
         Ok(Interest {
@@ -263,10 +264,11 @@ fn load_interests(
             negative_evidence_count: nonnegative_count(row.get(5)?, 5)?,
             first_observed_at: parse_datetime(&first, 6)?,
             last_observed_at: parse_datetime(&last, 7)?,
-            active: match row.get::<_, i64>(8)? {
+            last_decay_at: parse_datetime(&last_decay, 8)?,
+            active: match row.get::<_, i64>(9)? {
                 0 => false,
                 1 => true,
-                value => return Err(conversion_error(8, std::io::Error::other(format!("invalid boolean value: {value}")))),
+                value => return Err(conversion_error(9, std::io::Error::other(format!("invalid boolean value: {value}")))),
             },
         })
     }).map_err(repository_error)?;
@@ -289,8 +291,8 @@ fn persist_interest(
         "INSERT INTO content_interests
             (id, profile_id, description, confidence, origin_json,
              positive_evidence_count, negative_evidence_count,
-             first_observed_at, last_observed_at, active)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             first_observed_at, last_observed_at, last_decay_at, active)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(id) DO UPDATE SET
             description = excluded.description,
             confidence = excluded.confidence,
@@ -299,6 +301,7 @@ fn persist_interest(
             negative_evidence_count = excluded.negative_evidence_count,
             first_observed_at = excluded.first_observed_at,
             last_observed_at = excluded.last_observed_at,
+            last_decay_at = excluded.last_decay_at,
             active = excluded.active",
         params![
             interest.id.to_string(),
@@ -310,6 +313,7 @@ fn persist_interest(
             negative,
             interest.first_observed_at.to_rfc3339(),
             interest.last_observed_at.to_rfc3339(),
+            interest.last_decay_at.to_rfc3339(),
             if interest.active { 1_i64 } else { 0_i64 },
         ],
     ).map_err(repository_error)?;
