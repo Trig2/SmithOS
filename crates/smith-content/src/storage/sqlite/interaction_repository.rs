@@ -58,6 +58,24 @@ impl InteractionRepository for SqliteInteractionRepository {
         .map_err(task_error)?
     }
 
+    async fn get(&self, id: Uuid) -> ContentResult<Option<ContentInteraction>> {
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            let mut statement = connection.prepare(
+                "SELECT id, content_id, kind, provenance_json, occurred_at, duration_secs, context
+                 FROM content_interactions WHERE id = ?1"
+            ).map_err(repository_error)?;
+            let mut rows = statement.query([id.to_string()]).map_err(repository_error)?;
+            rows.next()
+                .transpose()
+                .map(|row| row.map(decode_interaction).transpose())
+                .map_err(repository_error)?
+        })
+        .await
+        .map_err(task_error)?
+    }
+
     async fn list_for_content(
         &self,
         content_id: Uuid,
