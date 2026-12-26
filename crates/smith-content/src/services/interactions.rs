@@ -48,20 +48,40 @@ impl InteractionTrackingService {
         duration_secs: Option<u64>,
         context: Option<String>,
     ) -> ContentResult<ContentInteraction> {
-        validate_duration(duration_secs)?;
-        let context = normalize_context(context)?;
-        let provenance = normalize_provenance(provenance)?;
-
-        if self.content_repository.get(content_id).await?.is_none() {
-            return Err(ContentError::NotFound {
-                entity: "content",
-                id: content_id.to_string(),
-            });
-        }
-
         let mut interaction = ContentInteraction::new(content_id, kind, provenance);
         interaction.duration_secs = duration_secs;
         interaction.context = context;
+        self.record_event(interaction).await
+    }
+
+    /// Persist a caller-created event using its stable identifier.
+    ///
+    /// Replaying the exact same event is safe: an existing identical event is
+    /// returned without creating a duplicate. Reusing an identifier for a
+    /// different event is rejected.
+    pub async fn record_event(
+        &self,
+        mut interaction: ContentInteraction,
+    ) -> ContentResult<ContentInteraction> {
+        validate_duration(interaction.duration_secs)?;
+        interaction.context = normalize_context(interaction.context)?;
+        interaction.provenance = normalize_provenance(interaction.provenance)?;
+
+        if let Some(existing) = self.interaction_repository.get(interaction.id).await? {
+            if existing == interaction {
+                return Ok(existing);
+            }
+            return Err(ContentError::InvalidContent(
+                "interaction identifier is already associated with a different event".into(),
+            ));
+        }
+
+        if self.content_repository.get(interaction.content_id).await?.is_none() {
+            return Err(ContentError::NotFound {
+                entity: "content",
+                id: interaction.content_id.to_string(),
+            });
+        }
 
         self.interaction_repository.record(&interaction).await?;
         Ok(interaction)
