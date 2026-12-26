@@ -5,6 +5,10 @@ Window {
 
     required property var modelData
 
+    // User preference; the Settings UI will expose this option.
+    // Supported values: "autoHide" and "alwaysVisible".
+    property string bottomBarVisibilityMode: "autoHide"
+
     screen: modelData
     visible: true
     visibility: Window.FullScreen
@@ -15,5 +19,7 @@ Window {
         anchors.fill: parent
     }
 
-    BottomBar {}
+    BottomBar {
+        visibilityMode: root.bottomBarVisibilityMode
+    }
 }
