@@ -16,7 +16,7 @@ pub use content::{ContentItem, ContentStatus, ContentType};
 pub use interaction::{ContentInteraction, InteractionKind, InteractionProvenance};
 pub use interest::{InterestOrigin, InterestSignal, SignalPolarity};
 pub use media::{ContentMedia, MediaKind};
-pub use profile::ContentProfile;
+pub use profile::{ContentProfile, Interest};
 pub use recommendation::{ContentRecommendation, RecommendationReason};
 pub use source::{ContentSource, SourceStatus};
 
