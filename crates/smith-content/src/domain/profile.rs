@@ -42,7 +42,7 @@ fn default_interest_timestamp() -> DateTime<Utc> {
 impl Interest {
     pub fn new(description: impl Into<String>, origin: super::interest::InterestOrigin) -> Self {
         let now = Utc::now();
-        Self { id: Uuid::new_v4(), description: description.into(), confidence: 0.0, origin, positive_evidence_count: 0, negative_evidence_count: 0, first_observed_at: now, last_observed_at: now, active: true }
+        Self { id: Uuid::new_v4(), description: description.into(), confidence: 0.0, origin, positive_evidence_count: 0, negative_evidence_count: 0, first_observed_at: now, last_observed_at: now, last_decay_at: now, active: true }
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
