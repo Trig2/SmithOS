@@ -8,6 +8,8 @@ Item {
     property string visibilityMode: "autoHide"
     property bool barVisible: visibilityMode === "alwaysVisible"
 
+    signal smithClicked()
+
     implicitHeight: 56
     anchors.left: parent.left
     anchors.right: parent.right
@@ -71,6 +73,7 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
+            onClicked: root.smithClicked()
         }
 
         Dock {
