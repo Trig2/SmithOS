@@ -11,7 +11,8 @@ use async_trait::async_trait;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::{JoinSet, watch},
+    sync::watch,
+    task::JoinSet,
 };
 
 use super::protocol::{IpcError, IpcRequest, IpcResponse};
