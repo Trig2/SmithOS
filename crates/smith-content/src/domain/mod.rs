@@ -1,0 +1,21 @@
+//! Provider-independent content and personalization domain models.
+
+pub mod author;
+pub mod category;
+pub mod content;
+pub mod interaction;
+pub mod interest;
+pub mod media;
+pub mod profile;
+pub mod recommendation;
+pub mod source;
+
+pub use author::ContentAuthor;
+pub use category::ContentCategory;
+pub use content::{ContentItem, ContentStatus, ContentType};
+pub use interaction::{ContentInteraction, InteractionKind, InteractionProvenance};
+pub use interest::{InterestOrigin, InterestSignal, SignalPolarity};
+pub use media::{ContentMedia, MediaKind};
+pub use profile::ContentProfile;
+pub use recommendation::{ContentRecommendation, RecommendationReason};
+pub use source::{ContentSource, SourceStatus};
