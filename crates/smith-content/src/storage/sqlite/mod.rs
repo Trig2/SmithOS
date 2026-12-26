@@ -1,28 +1,29 @@
-//! Asynchronous SQLite persistence adapter.
-use std::{path::Path, time::Duration};
-
-use sqlx::{
-    migrate::Migrator,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
-    SqlitePool,
+//! SQLite persistence foundation shared by the content repositories.
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::errors::{ContentError, ContentResult};
 
-static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+const INITIAL_SCHEMA: &str = include_str!("../../../migrations/V1__initial_schema.sql");
+const CURRENT_SCHEMA_VERSION: i64 = 1;
 
-/// A pooled SQLite database with foreign keys, WAL journaling, and schema migrations.
+/// A cloneable handle to the content subsystem's local SQLite database.
+///
+/// Connections are serialized through a mutex. Repository implementations
+/// should move blocking database work to Tokio's blocking thread pool.
 #[derive(Debug, Clone)]
 pub struct SqliteDatabase {
-    pool: SqlitePool,
+    connection: Arc<Mutex<Connection>>,
 }
 
 impl SqliteDatabase {
-    /// Opens or creates a SQLite database and applies all pending migrations.
-    ///
-    /// The caller is responsible for resolving relative paths against the
-    /// subsystem data directory before passing them here.
-    pub async fn connect(path: impl AsRef<Path>, busy_timeout: Duration) -> ContentResult<Self> {
+    /// Opens or creates a SQLite database, configures it, and applies migrations.
+    pub fn open(path: impl AsRef<Path>, busy_timeout: Duration) -> ContentResult<Self> {
         if busy_timeout.is_zero() {
             return Err(ContentError::Configuration(
                 "SQLite busy timeout must be greater than zero".into(),
@@ -40,76 +41,111 @@ impl SqliteDatabase {
             }
         }
 
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .create_if_missing(true)
-            .foreign_keys(true)
-            .busy_timeout(busy_timeout)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal);
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(5)
-            .connect_with(options)
-            .await
+        let connection = Connection::open(path)
             .map_err(|error| ContentError::Repository(format!("failed to open SQLite database: {error}")))?;
+        connection.busy_timeout(busy_timeout)
+            .map_err(|error| ContentError::Repository(format!("failed to configure SQLite busy timeout: {error}")))?;
+        connection.pragma_update(None, "foreign_keys", "ON")
+            .map_err(|error| ContentError::Repository(format!("failed to enable SQLite foreign keys: {error}")))?;
+        connection.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|error| ContentError::Repository(format!("failed to enable SQLite WAL: {error}")))?;
+        connection.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(|error| ContentError::Repository(format!("failed to configure SQLite synchronous mode: {error}")))?;
 
-        if let Err(error) = MIGRATOR.run(&pool).await {
-            pool.close().await;
+        Self::apply_migrations(&connection)?;
+
+        Ok(Self { connection: Arc::new(Mutex::new(connection)) })
+    }
+
+    fn apply_migrations(connection: &Connection) -> ContentResult<()> {
+        let current_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|error| ContentError::Repository(format!("failed to read SQLite schema version: {error}")))?;
+
+        if current_version > CURRENT_SCHEMA_VERSION {
             return Err(ContentError::Repository(format!(
-                "failed to apply SQLite migrations: {error}"
+                "database schema version {current_version} is newer than supported version {CURRENT_SCHEMA_VERSION}"
             )));
         }
 
-        Ok(Self { pool })
+        if current_version < 1 {
+            let transaction = connection.unchecked_transaction()
+                .map_err(|error| ContentError::Repository(format!("failed to begin SQLite migration: {error}")))?;
+            transaction.execute_batch(INITIAL_SCHEMA)
+                .map_err(|error| ContentError::Repository(format!("failed to apply initial SQLite schema: {error}")))?;
+            transaction.pragma_update(None, "user_version", 1)
+                .map_err(|error| ContentError::Repository(format!("failed to record SQLite schema version: {error}")))?;
+            transaction.commit()
+                .map_err(|error| ContentError::Repository(format!("failed to commit SQLite migration: {error}")))?;
+        }
+        Ok(())
     }
 
-    /// Returns the pool for repository adapters in this storage module.
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
+    /// Locks the underlying connection for a bounded synchronous database operation.
+    pub fn lock(&self) -> ContentResult<MutexGuard<'_, Connection>> {
+        self.connection.lock().map_err(|_| {
+            ContentError::Repository("SQLite connection mutex was poisoned".into())
+        })
     }
 
-    /// Gracefully closes all pooled connections.
-    pub async fn close(&self) {
-        self.pool.close().await;
+    /// Returns the current migration version.
+    pub fn schema_version(&self) -> ContentResult<i64> {
+        self.lock()?
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|error| ContentError::Repository(format!("failed to read SQLite schema version: {error}")))
+    }
+
+    /// Reads a table's existence, useful for diagnostics and integration tests.
+    pub fn has_table(&self, table: &str) -> ContentResult<bool> {
+        self.lock()?
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|value| value.is_some())
+            .map_err(|error| ContentError::Repository(format!("failed to inspect SQLite schema: {error}")))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::Row;
 
-    #[tokio::test]
-    async fn creates_database_and_applies_initial_schema() {
+    #[test]
+    fn creates_database_and_applies_initial_schema() {
         let path = std::env::temp_dir().join(format!("smith-content-{}.db", uuid::Uuid::new_v4()));
-        let database = SqliteDatabase::connect(&path, Duration::from_secs(5))
-            .await
+        let database = SqliteDatabase::open(&path, Duration::from_secs(5))
             .expect("database should initialize");
 
-        let row = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'content_items'")
-            .fetch_one(database.pool())
-            .await
-            .expect("content_items table should exist");
-        assert_eq!(row.get::<String, _>("name"), "content_items");
+        assert!(database.has_table("content_items").unwrap());
+        assert!(database.has_table("content_sources").unwrap());
+        assert_eq!(database.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
 
-        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
-            .fetch_one(database.pool())
-            .await
+        let foreign_keys: i64 = database.lock().unwrap()
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
             .expect("foreign key pragma should be readable");
         assert_eq!(foreign_keys, 1);
 
-        database.close().await;
+        drop(database);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
     }
 
-    #[tokio::test]
-    async fn rejects_zero_busy_timeout() {
-        let error = SqliteDatabase::connect(":memory:", Duration::ZERO)
-            .await
+    #[test]
+    fn rejects_zero_busy_timeout() {
+        let error = SqliteDatabase::open(":memory:", Duration::ZERO)
             .expect_err("zero timeout must be rejected");
         assert!(error.to_string().contains("busy timeout"));
+    }
+
+    #[test]
+    fn rejects_a_database_with_a_newer_schema_version() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1).unwrap();
+        let error = SqliteDatabase::apply_migrations(&connection).unwrap_err();
+        assert!(error.to_string().contains("newer than supported"));
     }
 }
