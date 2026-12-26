@@ -292,7 +292,7 @@ mod tests {
             CategoryOrigin, ContentCategory, ContentProfile, ContentType, Interest,
             InterestOrigin,
         },
-        storage::{SqliteDatabase, SqliteInterestSignalRepository, SqliteProfileRepository},
+        storage::{SqliteDatabase, SqliteInterestLearningRepository, SqliteInterestSignalRepository, SqliteProfileRepository},
     };
     use std::{sync::Arc, time::Duration};
     use uuid::Uuid;
@@ -468,9 +468,9 @@ mod tests {
         let profiles = SqliteProfileRepository::new(database.clone());
         let signals = SqliteInterestSignalRepository::new(database);
         let profile_id = Uuid::new_v4();
+        let learning = SqliteInterestLearningRepository::new(database);
         let service = InterestLearningService::new(
-            Arc::new(profiles.clone()),
-            Arc::new(signals.clone()),
+            Arc::new(learning),
             InteractionSignalPolicy::default(),
         );
         (service, profiles, signals, profile_id)
@@ -516,6 +516,79 @@ mod tests {
             assert_eq!(profile.interests[0].positive_evidence_count, 2);
             assert!((profile.interests[0].confidence - 0.955).abs() < 0.0001);
             assert_eq!(signals.list_for_interest(profile.interests[0].id, 10).await.unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    fn replaying_an_interaction_does_not_apply_evidence_twice() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let content = content_with_categories(&["Rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+
+            let first = service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+            let replay = service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+
+            assert_eq!(first.signals_created, 1);
+            assert!(!first.already_processed);
+            assert_eq!(replay.signals_created, 0);
+            assert!(replay.already_processed);
+            let profile = profiles.get(profile_id).await.unwrap().unwrap();
+            assert_eq!(profile.interests[0].positive_evidence_count, 1);
+            assert_eq!(signals.list_recent(10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn concurrent_replays_apply_evidence_only_once() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let content = content_with_categories(&["Rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+
+            let (first, second) = tokio::join!(
+                service.learn_from_interaction(profile_id, &event, &content),
+                service.learn_from_interaction(profile_id, &event, &content),
+            );
+            let reports = [first.unwrap(), second.unwrap()];
+            assert_eq!(reports.iter().filter(|report| report.already_processed).count(), 1);
+            assert_eq!(reports.iter().map(|report| report.signals_created).sum::<usize>(), 1);
+
+            let profile = profiles.get(profile_id).await.unwrap().unwrap();
+            assert_eq!(profile.interests[0].positive_evidence_count, 1);
+            assert_eq!(signals.list_recent(10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn profile_signals_and_idempotency_record_roll_back_together() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let profiles = SqliteProfileRepository::new(database.clone());
+            let signals = SqliteInterestSignalRepository::new(database.clone());
+            database.lock().unwrap().execute_batch(
+                "CREATE TRIGGER reject_learning_signal
+                 BEFORE INSERT ON content_interest_signals
+                 BEGIN SELECT RAISE(ABORT, 'forced signal failure'); END;"
+            ).unwrap();
+
+            let service = InterestLearningService::new(
+                Arc::new(SqliteInterestLearningRepository::new(database.clone())),
+                InteractionSignalPolicy::default(),
+            );
+            let profile_id = Uuid::new_v4();
+            let content = content_with_categories(&["Rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+
+            assert!(service.learn_from_interaction(profile_id, &event, &content).await.is_err());
+            assert_eq!(profiles.get(profile_id).await.unwrap(), None);
+            assert!(signals.list_recent(10).await.unwrap().is_empty());
+            let processed: i64 = database.lock().unwrap().query_row(
+                "SELECT COUNT(*) FROM content_processed_learning_interactions",
+                [],
+                |row| row.get(0),
+            ).unwrap();
+            assert_eq!(processed, 0);
         });
     }
 
