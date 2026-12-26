@@ -183,7 +183,7 @@ fn task_error(error: tokio::task::JoinError) -> ContentError {
 mod tests {
     use super::*;
     use crate::{
-        domain::{ContentItem, ContentSource, ContentType, ContentStatus, RecommendationReason, SourceStatus},
+        domain::{ContentItem, ContentSource, ContentType, RecommendationReason, SourceStatus},
         ports::{ContentRepository, RecommendationRepository, SourceRepository},
         storage::sqlite::{SqliteContentRepository, SqliteSourceRepository},
     };
