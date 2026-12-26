@@ -3,28 +3,38 @@ import QtQuick
 Item {
     id: root
 
-    implicitWidth: 392
-    implicitHeight: 72
+    implicitWidth: 286
+    implicitHeight: 58
 
     Rectangle {
         anchors.fill: parent
-        radius: 24
-        color: "#D416202B"
+        radius: 20
+        color: "#9C111C25"
         border.width: 1
-        border.color: "#30D9F5E8"
+        border.color: "#3DDAE9E5"
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 1
+            height: 1
+            radius: 1
+            color: "#35FFFFFF"
+        }
     }
 
     Row {
         anchors.centerIn: parent
-        spacing: 10
+        spacing: 7
 
         Repeater {
             model: [
-                { appId: "files", glyph: "▤", tint: "#8DBEAE" },
-                { appId: "browser", glyph: "◎", tint: "#8CAFD7" },
-                { appId: "terminal", glyph: ">_", tint: "#C6B3E8" },
-                { appId: "settings", glyph: "⚙", tint: "#C5CDD3" },
-                { appId: "applications", glyph: "▦", tint: "#E5C58F" }
+                { appId: "files", glyph: "▤", tint: "#9BCDBB" },
+                { appId: "browser", glyph: "◎", tint: "#9ABCE2" },
+                { appId: "terminal", glyph: ">_", tint: "#C9B8E8" },
+                { appId: "settings", glyph: "⚙", tint: "#D0D8DC" },
+                { appId: "applications", glyph: "▦", tint: "#E9C994" }
             ]
 
             delegate: Rectangle {
@@ -32,30 +42,23 @@ Item {
 
                 required property var modelData
 
-                width: 50
-                height: 50
-                radius: 16
-                color: iconMouse.containsMouse ? "#34414C" : "#202B35"
+                width: 42
+                height: 42
+                radius: 13
+                color: iconMouse.containsMouse ? "#394954" : "#202C36"
                 border.width: 1
-                border.color: iconMouse.containsMouse ? "#6489A9A0" : "#263A4650"
+                border.color: iconMouse.containsMouse ? "#6688A99A" : "#273C4850"
+
+                Behavior on color {
+                    ColorAnimation { duration: 120 }
+                }
 
                 Text {
                     anchors.centerIn: parent
                     text: appIcon.modelData.glyph
                     color: appIcon.modelData.tint
-                    font.pixelSize: appIcon.modelData.appId === "terminal" ? 16 : 22
+                    font.pixelSize: appIcon.modelData.appId === "terminal" ? 14 : 19
                     font.weight: Font.Medium
-                }
-
-                Rectangle {
-                    width: 4
-                    height: 4
-                    radius: 2
-                    color: "#83DCC7"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 4
-                    opacity: 0
                 }
 
                 MouseArea {
