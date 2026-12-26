@@ -267,9 +267,11 @@ mod tests {
     }
 
     fn sample_profile() -> ContentProfile {
-        let mut profile = ContentProfile::default();
-        profile.personalization_enabled = false;
-        profile.exploration_enabled = true;
+        let mut profile = ContentProfile {
+            personalization_enabled: false,
+            exploration_enabled: true,
+            ..ContentProfile::default()
+        };
 
         let mut interest = Interest::new(
             "systems programming",
