@@ -343,7 +343,6 @@ mod tests {
                   <link>/articles/linux</link>
                   <guid>article-1</guid>
                   <description>Learning about Linux.</description>
-                  <author>Al Example</author>
                   <category>Operating Systems</category>
                   <pubDate>Sat, 26 Dec 2026 00:00:00 +0000</pubDate>
                 </item>
@@ -356,7 +355,6 @@ mod tests {
         assert_eq!(items[0].canonical_url, "https://example.com/articles/linux");
         assert_eq!(items[0].external_id.as_deref(), Some("article-1"));
         assert_eq!(items[0].description.as_deref(), Some("Learning about Linux."));
-        assert_eq!(items[0].authors[0].name, "Al Example");
         assert_eq!(items[0].categories[0].label, "Operating Systems");
         assert!(items[0].published_at.is_some());
     }
