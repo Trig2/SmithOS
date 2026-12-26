@@ -55,6 +55,17 @@ impl InterestLearningRepository for SqliteInterestLearningRepository {
                 .optional()
                 .map_err(repository_error)?;
 
+            if profile.is_none() && evidence.is_empty() {
+                transaction.commit().map_err(repository_error)?;
+                return Ok(InterestLearningOutcome {
+                    signals_created: 0,
+                    interests_created: 0,
+                    interests_updated: 0,
+                    skipped_personalization_disabled: false,
+                    already_processed: false,
+                });
+            }
+
             if profile.is_none() {
                 transaction.execute(
                     "INSERT INTO content_profiles
