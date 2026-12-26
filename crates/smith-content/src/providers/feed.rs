@@ -203,7 +203,7 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
         ));
     }
     if let Some(host) = url.host_str()
-        && let Ok(address) = host.parse::<IpAddr>()
+        && let Some(address) = parse_ip_address(host)
         && !is_public_address(address)
     {
         return Err(ContentError::InvalidSource(
@@ -212,6 +212,14 @@ fn validate_http_url(raw_url: &str) -> ContentResult<Url> {
     }
 
     Ok(url)
+}
+
+fn parse_ip_address(host: &str) -> Option<IpAddr> {
+    host.strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse()
+        .ok()
 }
 
 /// Rejects special-use, private, local, documentation, and non-global addresses.
@@ -283,7 +291,7 @@ async fn resolve_public_destination(url: &Url) -> ContentResult<(String, Vec<Soc
         .port_or_known_default()
         .ok_or_else(|| provider_error("feed URL has no known port"))?;
 
-    if let Ok(address) = host.parse::<IpAddr>() {
+    if let Some(address) = parse_ip_address(&host) {
         if !is_public_address(address) {
             return Err(provider_error("feed destination resolved to a non-public IP address"));
         }
