@@ -15,6 +15,15 @@ pub struct ContentSource {
     pub trusted: bool,
     pub created_at: DateTime<Utc>,
     pub last_fetched_at: Option<DateTime<Utc>>,
+    /// Consecutive discovery failures since the last successful fetch.
+    #[serde(default)]
+    pub failure_count: u32,
+    /// Most recent discovery failure, bounded by the discovery service.
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// Earliest time this source may be attempted again.
+    #[serde(default)]
+    pub next_retry_at: Option<DateTime<Utc>>,
 }
 
 impl ContentSource {
@@ -23,6 +32,7 @@ impl ContentSource {
             id: Uuid::new_v4(), name: name.into(), base_url: base_url.into(),
             feed_url: None, provider: provider.into(), status: SourceStatus::Active,
             trusted: false, created_at: Utc::now(), last_fetched_at: None,
+            failure_count: 0, last_error: None, next_retry_at: None,
         }
     }
 
