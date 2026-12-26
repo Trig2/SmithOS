@@ -30,8 +30,13 @@ pub struct Interest {
     pub first_observed_at: DateTime<Utc>,
     pub last_observed_at: DateTime<Utc>,
     /// Last time confidence decay was applied to this interest.
+    #[serde(default = "default_interest_timestamp")]
     pub last_decay_at: DateTime<Utc>,
     pub active: bool,
+}
+
+fn default_interest_timestamp() -> DateTime<Utc> {
+    Utc::now()
 }
 
 impl Interest {
