@@ -37,7 +37,6 @@ impl FeedSourceProvider {
 
         // A fresh client is created for each validated destination. Domain names are
         // resolved first and pinned to the validated addresses for that request.
-        build_http_client(network.request_timeout_secs, None)?;
         Ok(Self { network })
     }
 
@@ -97,14 +96,7 @@ impl FeedSourceProvider {
                     .get(LOCATION)
                     .and_then(|value| value.to_str().ok())
                     .ok_or_else(|| provider_error("feed redirect did not contain a valid Location header"))?;
-                let next_url = url
-                    .join(location)
-                    .map_err(|error| provider_error(format!("invalid feed redirect URL: {error}")))?;
-                let next_url = validate_http_url(next_url.as_str())?;
-
-                if url.scheme() == "https" && next_url.scheme() != "https" {
-                    return Err(provider_error("HTTPS feed redirects may not downgrade to HTTP"));
-                }
+                let next_url = validate_redirect_url(&url, location)?;
 
                 // The next loop iteration resolves and validates the redirect target
                 // independently before opening a connection to it.
@@ -266,6 +258,20 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         || (first == 198 && second == 51 && third == 100) // documentation
         || (first == 203 && second == 0 && third == 113) // documentation
         || first >= 240)
+}
+
+fn validate_redirect_url(current: &Url, location: &str) -> ContentResult<Url> {
+    let joined = current
+        .join(location)
+        .map_err(|error| provider_error(format!("invalid feed redirect URL: {error}")))?;
+    let next = validate_http_url(joined.as_str())
+        .map_err(|error| provider_error(format!("unsafe feed redirect destination: {error}")))?;
+
+    if current.scheme() == "https" && next.scheme() != "https" {
+        return Err(provider_error("HTTPS feed redirects may not downgrade to HTTP"));
+    }
+
+    Ok(next)
 }
 
 async fn resolve_public_destination(url: &Url) -> ContentResult<(String, Vec<SocketAddr>)> {
@@ -526,6 +532,77 @@ mod tests {
         assert!(validate_http_url("https://user:pass@example.com/feed").is_err());
         assert!(validate_http_url("http://127.0.0.1/feed").is_err());
         assert!(validate_http_url("http://[::1]/feed").is_err());
+    }
+
+    #[test]
+    fn blocks_special_use_and_non_global_ip_ranges() {
+        for address in [
+            "0.1.2.3",
+            "100.64.0.1",
+            "100.127.255.254",
+            "192.0.0.1",
+            "192.0.2.10",
+            "198.18.0.1",
+            "198.19.255.254",
+            "198.51.100.10",
+            "203.0.113.10",
+            "240.0.0.1",
+            "169.254.169.254",
+        ] {
+            assert!(
+                validate_http_url(&format!("http://{address}/feed")).is_err(),
+                "expected {address} to be blocked"
+            );
+        }
+
+        for address in ["8.8.8.8", "1.1.1.1"] {
+            assert!(
+                validate_http_url(&format!("https://{address}/feed")).is_ok(),
+                "expected {address} to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn blocks_non_global_ipv6_and_ipv4_mapped_addresses() {
+        for address in [
+            "[::]",
+            "[::1]",
+            "[fc00::1]",
+            "[fe80::1]",
+            "[ff02::1]",
+            "[2001:db8::1]",
+            "[::ffff:127.0.0.1]",
+            "[::ffff:169.254.169.254]",
+        ] {
+            assert!(
+                validate_http_url(&format!("http://{address}/feed")).is_err(),
+                "expected {address} to be blocked"
+            );
+        }
+
+        assert!(validate_http_url("https://[2606:4700:4700::1111]/feed").is_ok());
+    }
+
+    #[test]
+    fn validates_each_redirect_destination_and_prevents_https_downgrade() {
+        let current = Url::parse("https://example.com/feed").unwrap();
+
+        assert!(
+            validate_redirect_url(&current, "http://127.0.0.1/internal").is_err()
+        );
+        assert!(
+            validate_redirect_url(&current, "http://example.org/feed").is_err()
+        );
+        assert!(
+            validate_redirect_url(&current, "file:///etc/passwd").is_err()
+        );
+        assert!(
+            validate_redirect_url(&current, "https://user:pass@example.org/feed").is_err()
+        );
+
+        let safe = validate_redirect_url(&current, "../latest").unwrap();
+        assert_eq!(safe.as_str(), "https://example.com/latest");
     }
 
     #[test]
