@@ -93,6 +93,25 @@ impl SourceRepository for SqliteSourceRepository {
         .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
     }
 
+    async fn list_active_for_discovery(&self, limit: usize) -> ContentResult<Vec<ContentSource>> {
+        let database = self.database.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            let mut statement = connection.prepare(
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                 FROM content_sources
+                 WHERE status = 'active'
+                 ORDER BY last_fetched_at ASC, created_at ASC
+                 LIMIT ?1"
+            ).map_err(repository_error)?;
+            let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
+                .map_err(repository_error)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
+        })
+        .await
+        .map_err(|error| ContentError::Repository(format!("SQLite source task failed: {error}")))?
+    }
+
     async fn delete(&self, id: Uuid) -> ContentResult<bool> {
         let database = self.database.clone();
         tokio::task::spawn_blocking(move || {
