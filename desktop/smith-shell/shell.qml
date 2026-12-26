@@ -1,4 +1,5 @@
 import Quickshell
+import "qml/Smith/Shell/Modules"
 
 ShellRoot {
     Variants {
