@@ -1,4 +1,4 @@
 //! Concrete persistence adapters.
 pub mod sqlite;
 
-pub use sqlite::{SqliteDatabase, SqliteSourceRepository};
+pub use sqlite::{SqliteContentRepository, SqliteDatabase, SqliteSourceRepository};
