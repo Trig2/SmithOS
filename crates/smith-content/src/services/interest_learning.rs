@@ -260,14 +260,6 @@ impl InterestLearningService {
     }
 }
 
-fn normalize_interest_description(description: &str) -> String {
-    description
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 fn interaction_kind_name(kind: InteractionKind) -> &'static str {
     use InteractionKind as Kind;
     match kind {
