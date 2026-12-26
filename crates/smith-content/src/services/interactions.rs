@@ -96,12 +96,11 @@ fn normalize_context(context: Option<String>) -> ContentResult<Option<String>> {
 fn normalize_provenance(provenance: InteractionProvenance) -> ContentResult<InteractionProvenance> {
     let source = match &provenance {
         InteractionProvenance::PassiveObservation { source }
-        | InteractionProvenance::AuthorizedContext { source } => Some(source.as_str()),
+        | InteractionProvenance::AuthorizedContext { source } => Some(source.trim().to_owned()),
         InteractionProvenance::ExplicitUserAction | InteractionProvenance::SystemGenerated => None,
     };
 
     if let Some(source) = source {
-        let source = source.trim();
         if source.is_empty() || source.chars().count() > MAX_PROVENANCE_SOURCE_CHARS {
             return Err(ContentError::InvalidContent(format!(
                 "interaction provenance source must contain 1 to {MAX_PROVENANCE_SOURCE_CHARS} characters"
@@ -109,10 +108,10 @@ fn normalize_provenance(provenance: InteractionProvenance) -> ContentResult<Inte
         }
         return Ok(match provenance {
             InteractionProvenance::PassiveObservation { .. } => {
-                InteractionProvenance::PassiveObservation { source: source.to_owned() }
+                InteractionProvenance::PassiveObservation { source }
             }
             InteractionProvenance::AuthorizedContext { .. } => {
-                InteractionProvenance::AuthorizedContext { source: source.to_owned() }
+                InteractionProvenance::AuthorizedContext { source }
             }
             _ => unreachable!("source is only present for source-based provenance"),
         });
@@ -195,6 +194,7 @@ mod tests {
             source: "x".repeat(MAX_PROVENANCE_SOURCE_CHARS + 1),
         }).is_err());
     }
+
     #[test]
     fn records_and_persists_a_valid_interaction() {
         run_async(async {
@@ -281,5 +281,4 @@ mod tests {
             assert!(repository.list_recent(10).await.unwrap().is_empty());
         });
     }
-
 }
