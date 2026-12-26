@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::{
-    domain::ContentSource,
+    domain::{ContentSource, SourceStatus},
     errors::{ContentError, ContentResult},
     ports::SourceRepository,
 };
@@ -50,7 +50,7 @@ impl SourceRepository for SqliteSourceRepository {
                     source.base_url,
                     source.feed_url,
                     source.provider,
-                    encode(&source.status)?,
+                    status_to_db(source.status),
                     source.trusted,
                     source.created_at.to_rfc3339(),
                     source.last_fetched_at.map(|value| value.to_rfc3339()),
@@ -118,25 +118,34 @@ fn decode_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContentSource> {
         base_url: row.get(2)?,
         feed_url: row.get(3)?,
         provider: row.get(4)?,
-        status: decode(&status)?,
+        status: status_from_db(&status)?,
         trusted: row.get(6)?,
         created_at: parse_datetime(&created_at)?,
         last_fetched_at: last_fetched_at.as_deref().map(parse_datetime).transpose()?,
     })
 }
 
-fn encode<T: serde::Serialize>(value: &T) -> ContentResult<String> {
-    serde_json::to_string(value).map_err(ContentError::from)
+fn status_to_db(status: SourceStatus) -> &'static str {
+    match status {
+        SourceStatus::Active => "active",
+        SourceStatus::Paused => "paused",
+        SourceStatus::Unreachable => "unreachable",
+        SourceStatus::Disabled => "disabled",
+    }
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: &str) -> rusqlite::Result<T> {
-    serde_json::from_str(value).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
+fn status_from_db(value: &str) -> rusqlite::Result<SourceStatus> {
+    match value {
+        "active" => Ok(SourceStatus::Active),
+        "paused" => Ok(SourceStatus::Paused),
+        "unreachable" => Ok(SourceStatus::Unreachable),
+        "disabled" => Ok(SourceStatus::Disabled),
+        _ => Err(rusqlite::Error::FromSqlConversionFailure(
             0,
             rusqlite::types::Type::Text,
-            Box::new(error),
-        )
-    })
+            format!("unknown content source status: {value}").into(),
+        )),
+    }
 }
 
 fn parse_uuid(value: &str) -> rusqlite::Result<Uuid> {
