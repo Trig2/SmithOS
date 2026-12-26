@@ -22,6 +22,8 @@ impl ContentSettings {
         if self.max_items_per_source == 0 { return Err("max_items_per_source must be greater than zero".into()); }
         if self.discovery.interval_secs == 0 { return Err("discovery interval must be greater than zero".into()); }
         if self.cache.ttl_secs == 0 { return Err("cache TTL must be greater than zero".into()); }
+        if self.cache.max_entries == 0 { return Err("cache max_entries must be greater than zero".into()); }
+        if self.storage.busy_timeout_ms == 0 { return Err("database busy timeout must be greater than zero".into()); }
         if self.network.request_timeout_secs == 0 { return Err("network request timeout must be greater than zero".into()); }
         if self.network.max_response_bytes == 0 { return Err("maximum response size must be greater than zero".into()); }
         if !self.personalization.minimum_confidence.is_finite() || !(0.0..=1.0).contains(&self.personalization.minimum_confidence) { return Err("minimum confidence must be between 0.0 and 1.0".into()); }
@@ -30,9 +32,11 @@ impl ContentSettings {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+/// Database path is resolved by the storage adapter; relative paths are interpreted
+/// against the subsystem data directory (not the process working directory).
 pub struct StorageSettings { pub database_path: PathBuf, pub busy_timeout_ms: u64 }
 impl Default for StorageSettings {
-    fn default() -> Self { Self { database_path: PathBuf::from("~/.local/share/smith/content.db"), busy_timeout_ms: 5_000 } }
+    fn default() -> Self { Self { database_path: PathBuf::from("content.db"), busy_timeout_ms: 5_000 } }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
