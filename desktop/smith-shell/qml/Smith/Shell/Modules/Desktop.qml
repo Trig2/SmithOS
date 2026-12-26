@@ -21,25 +21,17 @@ Window {
         anchors.fill: parent
     }
 
-    BottomBar {
-        visibilityMode: root.bottomBarVisibilityMode
-        onSmithClicked: root.smithPanelOpen = !root.smithPanelOpen
-    }
-
     SmithPanel {
         opened: root.smithPanelOpen
         backgroundSource: desktopSurface.wallpaperItem
+        z: 200
     }
 
-    // Keep the SMITH control reachable above the full-screen panel.
-    // The regular bottom-bar control remains responsible when the panel is closed.
-    SmithButton {
-        visible: root.smithPanelOpen
-        anchors.left: parent.left
-        anchors.leftMargin: 16
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 10
+    // Keep the original bottom bar above the panel's dismiss layer.
+    // This preserves one SMITH button and lets it toggle the panel reliably.
+    BottomBar {
+        visibilityMode: root.bottomBarVisibilityMode
         z: 300
-        onClicked: root.smithPanelOpen = false
+        onSmithClicked: root.smithPanelOpen = !root.smithPanelOpen
     }
 }
