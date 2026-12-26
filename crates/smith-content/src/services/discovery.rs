@@ -2,6 +2,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use chrono::Utc;
+
 use crate::{
     domain::{ContentItem, ContentSource, SourceStatus},
     errors::{ContentError, ContentResult},
@@ -151,6 +153,15 @@ impl ContentDiscoveryService {
 
         report.sources_succeeded += 1;
         report.items_fetched += incoming.len();
+
+        let mut updated_source = source.clone();
+        updated_source.last_fetched_at = Some(Utc::now());
+        if let Err(error) = self.sources.save(&updated_source).await {
+            report.failures.push(DiscoveryFailure {
+                source_id: source.id.to_string(),
+                message: format!("failed to update source fetch timestamp: {error}"),
+            });
+        }
 
         if incoming.iter().any(|item| item.source_id != source.id) {
             report.failures.push(DiscoveryFailure {
