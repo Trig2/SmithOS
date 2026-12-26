@@ -80,6 +80,34 @@ impl ContentRepository for SqliteContentRepository {
         .map_err(task_error)?
     }
 
+    async fn find_by_source_external_id(
+        &self,
+        source_id: Uuid,
+        external_id: &str,
+    ) -> ContentResult<Option<ContentItem>> {
+        let database = self.database.clone();
+        let external_id = external_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let connection = database.lock()?;
+            let id = connection.query_row(
+                "SELECT content_id FROM content_source_links
+                 WHERE source_id = ?1 AND external_id = ?2",
+                params![source_id.to_string(), external_id],
+                |row| row.get::<_, String>(0),
+            ).optional().map_err(repository_error)?;
+
+            match id {
+                Some(id) => {
+                    let id = parse_uuid(&id).map_err(repository_error)?;
+                    load_item(&connection, "id", &id.to_string())
+                }
+                None => Ok(None),
+            }
+        })
+        .await
+        .map_err(task_error)?
+    }
+
     async fn list_recent(&self, limit: usize) -> ContentResult<Vec<ContentItem>> {
         let database = self.database.clone();
         tokio::task::spawn_blocking(move || {
