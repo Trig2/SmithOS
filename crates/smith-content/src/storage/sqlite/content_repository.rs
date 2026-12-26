@@ -56,7 +56,7 @@ impl ContentRepository for SqliteContentRepository {
             transaction.commit().map_err(repository_error)
         })
         .await
-        .map_err(|error| task_error(error))?
+        .map_err(task_error)?
     }
 
     async fn get(&self, id: Uuid) -> ContentResult<Option<ContentItem>> {
@@ -425,6 +425,7 @@ mod tests {
             let mut second = sample_item(source_id);
             second.id = Uuid::new_v4();
             second.canonical_url = "https://example.test/second".into();
+            second.external_id = Some("external-2".into());
             second.discovered_at = first.discovered_at + chrono::Duration::seconds(1);
             repository.insert(&first).await.unwrap();
             repository.insert(&second).await.unwrap();
