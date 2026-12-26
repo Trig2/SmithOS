@@ -194,7 +194,7 @@ impl ProfileRepository for SqliteProfileRepository {
 
             let mut interests = load_interests(&transaction, profile_id)?;
             for interest in &mut interests {
-                if matches!(interest.origin, InterestOrigin::ExplicitUser) {
+                if matches!(&interest.origin, InterestOrigin::ExplicitUser) {
                     outcome.explicit_interests_protected += 1;
                     continue;
                 }
