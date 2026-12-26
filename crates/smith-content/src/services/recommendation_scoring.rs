@@ -62,17 +62,9 @@ impl RecommendationScoringWeights {
 }
 
 /// Deterministic scorer for already-normalized recommendation features.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct RecommendationScorer {
     weights: RecommendationScoringWeights,
-}
-
-impl Default for RecommendationScorer {
-    fn default() -> Self {
-        Self {
-            weights: RecommendationScoringWeights::default(),
-        }
-    }
 }
 
 impl RecommendationScorer {
