@@ -43,7 +43,13 @@ impl UnixIpcServer {
     ) -> io::Result<Self> {
         let socket_path = path.as_ref().to_path_buf();
         let listener = UnixListener::bind(&socket_path)?;
-        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
+        if let Err(error) =
+            std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))
+        {
+            drop(listener);
+            let _ = std::fs::remove_file(&socket_path);
+            return Err(error);
+        }
 
         Ok(Self {
             listener,
@@ -53,7 +59,7 @@ impl UnixIpcServer {
     }
 
     /// Run until the shutdown channel changes or all senders are dropped.
-    pub async fn run(mut self, mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
+    pub async fn run(self, mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
         let mut connections = JoinSet::new();
 
         loop {
@@ -106,7 +112,7 @@ async fn handle_connection(
             Ok(request) => match request.validate() {
                 Ok(()) => handler.handle(request).await,
                 Err(error) => IpcResponse::failure(
-                    None,
+                    Some(request.id),
                     IpcError::invalid_request(error.to_string()),
                 ),
             },
