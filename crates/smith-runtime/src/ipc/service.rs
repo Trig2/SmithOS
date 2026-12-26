@@ -129,6 +129,7 @@ mod tests {
     use super::*;
     use crate::ipc::{IpcRequest, IpcResponse};
     use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixStream;
     use uuid::Uuid;
 
