@@ -4,17 +4,21 @@ The SmithOS desktop shell is a standalone Quickshell application. It is intentio
 
 ## Current status
 
-The shell currently provides a per-monitor desktop background surface. It loads the bundled nature wallpaper from `assets/wallpapers/nature/nature.jpg` and scales it with aspect-ratio preservation.
+The shell currently provides a per-monitor fullscreen wallpaper preview. It loads the bundled nature wallpaper from `assets/wallpapers/nature/nature.jpg` and scales it with aspect-ratio preservation.
+
+The wallpaper is implemented as a reusable `DesktopSurface`. The current `Desktop` window uses a regular Qt Quick fullscreen window so the UI can be previewed inside GNOME/Mutter without requiring the wlr-layer-shell protocol.
+
+This GNOME-compatible preview is an ordinary fullscreen application window, not a true desktop background. The compositor may manage it like any other application window. A compositor-specific layer-shell host can be added separately for Hyprland while reusing the same wallpaper surface.
 
 The desktop surface is deliberately limited to the wallpaper foundation. Panels, dock, launcher, notifications, settings, interactions, and the visual design system will be developed separately.
 
 ## Requirements
 
-- A Wayland session.
+- A graphical session (Wayland is the current development target).
 - Quickshell installed and available as `quickshell`.
 - Qt/QML runtime dependencies required by the installed Quickshell package.
 
-Hyprland is the current compositor direction under consideration. The shell keeps compositor-specific behavior isolated so that it can be adapted to other supported Wayland compositors.
+Hyprland remains the intended compositor direction for the native SMITH OS desktop. The current fullscreen preview also supports UI development from GNOME without logging out or changing the active compositor.
 
 ## Run
 
@@ -41,6 +45,7 @@ desktop/smith-shell/
         └── Shell/
             ├── Modules/
             │   ├── Desktop.qml
+            │   ├── DesktopSurface.qml
             │   ├── Dock.qml
             │   ├── Launcher.qml
             │   ├── LockScreen.qml
@@ -55,7 +60,7 @@ desktop/smith-shell/
 ## Architecture constraints
 
 1. Keep the shell independent from the Rust Cargo workspace.
-2. Keep compositor-specific APIs isolated in the shell layer.
+2. Keep compositor-specific window integration separate from reusable UI surfaces.
 3. Keep privileged operations out of QML; route them through authorized Rust services.
 4. Keep UI state and system state separate.
 5. Keep visual styling and design tokens deferred until the Figma design system is approved.
