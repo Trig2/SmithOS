@@ -146,6 +146,7 @@ mod tests {
         assert!(database.has_table("content_items").unwrap());
         assert!(database.has_table("content_sources").unwrap());
         assert_eq!(database.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 2);
 
         let foreign_keys: i64 = database.lock().unwrap()
             .pragma_query_value(None, "foreign_keys", |row| row.get(0))
