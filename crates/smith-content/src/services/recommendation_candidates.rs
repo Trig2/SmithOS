@@ -81,6 +81,7 @@ pub struct CandidateGenerationReport {
     pub rejected_too_old: usize,
     pub rejected_content_type: usize,
     pub rejected_language: usize,
+    pub omitted_result_limit: usize,
     pub candidates: Vec<ContentItem>,
 }
 
@@ -175,9 +176,10 @@ impl RecommendationCandidateService {
                 continue;
             }
 
-            report.candidates.push(item);
             if report.candidates.len() >= self.policy.max_candidates {
-                break;
+                report.omitted_result_limit += 1;
+            } else {
+                report.candidates.push(item);
             }
         }
 
@@ -261,7 +263,12 @@ mod tests {
                 now - chrono::Duration::days(10),
             ).await;
             let wrong_type = insert_item(&repository, source_id, "project", ContentType::Project, now).await;
-            let wrong_language = insert_item(&repository, source_id, "french", ContentType::Article, now).await;
+            let mut wrong_language = insert_item(&repository, source_id, "french", ContentType::Article, now).await;
+            wrong_language.language = Some("fr".into());
+            repository.update(&wrong_language).await.unwrap();
+            let mut excluded = insert_item(&repository, source_id, "excluded", ContentType::Article, now).await;
+            excluded.language = Some("en".into());
+            repository.update(&excluded).await.unwrap();
             let mut unavailable = insert_item(&repository, source_id, "archived", ContentType::Article, now).await;
             unavailable.status = ContentStatus::Archived;
             repository.update(&unavailable).await.unwrap();
@@ -283,21 +290,22 @@ mod tests {
 
             let report = service.generate_at(
                 &CandidateGenerationRequest {
-                    excluded_content_ids: vec![wrong_language.id],
+                    excluded_content_ids: vec![excluded.id],
                 },
                 now,
             ).await.unwrap();
 
-            assert_eq!(report.scanned, 5);
+            assert_eq!(report.scanned, 6);
             assert_eq!(report.eligible_count(), 1);
             assert_eq!(report.candidates[0].id, eligible.id);
             assert_eq!(report.rejected_unavailable, 1);
             assert_eq!(report.rejected_excluded, 1);
             assert_eq!(report.rejected_too_old, 1);
             assert_eq!(report.rejected_content_type, 1);
-            assert_eq!(report.rejected_language, 0);
+            assert_eq!(report.rejected_language, 1);
             assert_ne!(old.id, eligible.id);
             assert_ne!(wrong_type.id, eligible.id);
+            assert_ne!(wrong_language.id, eligible.id);
         });
     }
 
@@ -328,6 +336,7 @@ mod tests {
             assert_eq!(report.eligible_count(), 1);
             assert_eq!(report.candidates[0].id, second.id);
             assert_ne!(report.candidates[0].id, first.id);
+            assert_eq!(report.omitted_result_limit, 1);
         });
     }
 
