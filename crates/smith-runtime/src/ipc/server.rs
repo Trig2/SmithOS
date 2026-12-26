@@ -257,7 +257,7 @@ mod tests {
     #[tokio::test]
     async fn reads_multiple_frames_and_skips_blank_lines() {
         let (mut writer, reader) = tokio::io::duplex(128);
-        writer.write_all(b"\\nfirst\\r\\nsecond\\n").await.unwrap();
+        writer.write_all(b"\nfirst\r\nsecond\n").await.unwrap();
         drop(writer);
 
         let mut reader = BufReader::new(reader);
