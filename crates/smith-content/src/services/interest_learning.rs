@@ -466,7 +466,7 @@ mod tests {
     ) {
         let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
         let profiles = SqliteProfileRepository::new(database.clone());
-        let signals = SqliteInterestSignalRepository::new(database);
+        let signals = SqliteInterestSignalRepository::new(database.clone());
         let profile_id = Uuid::new_v4();
         let learning = SqliteInterestLearningRepository::new(database);
         let service = InterestLearningService::new(
