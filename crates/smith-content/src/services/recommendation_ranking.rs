@@ -66,18 +66,10 @@ pub struct RecommendationRankingReport {
 /// Diversity is applied greedily: each next selection is scored against the
 /// categories already represented in the result. Ties are broken by content
 /// UUID, making output stable for identical inputs and timestamps.
+#[derive(Default)]
 pub struct RecommendationRankingService {
     scorer: RecommendationScorer,
     policy: RecommendationRankingPolicy,
-}
-
-impl Default for RecommendationRankingService {
-    fn default() -> Self {
-        Self {
-            scorer: RecommendationScorer::default(),
-            policy: RecommendationRankingPolicy::default(),
-        }
-    }
 }
 
 impl RecommendationRankingService {
