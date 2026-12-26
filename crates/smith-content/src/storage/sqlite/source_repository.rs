@@ -262,6 +262,26 @@ mod tests {
     }
 
     #[test]
+    fn persists_retry_state_and_excludes_sources_until_retry_time() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let repository = SqliteSourceRepository::new(database);
+            let mut source = ContentSource::new("Temporarily failing", "https://retry.example", "rss");
+            source.failure_count = 3;
+            source.last_error = Some("temporary network failure".into());
+            source.next_retry_at = Some(Utc::now() + chrono::Duration::hours(1));
+
+            repository.save(&source).await.unwrap();
+
+            let stored = repository.get(source.id).await.unwrap().unwrap();
+            assert_eq!(stored.failure_count, 3);
+            assert_eq!(stored.last_error.as_deref(), Some("temporary network failure"));
+            assert_eq!(stored.next_retry_at, source.next_retry_at);
+            assert!(repository.list_active_for_discovery(10).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn updates_existing_sources_without_changing_creation_time() {
         run_async(async {
             let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
