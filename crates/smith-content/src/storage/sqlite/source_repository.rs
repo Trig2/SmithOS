@@ -229,7 +229,7 @@ mod tests {
             let repository = SqliteSourceRepository::new(database);
             let mut recently_fetched = ContentSource::new("Recent", "https://recent.example", "rss");
             recently_fetched.last_fetched_at = Some(Utc::now());
-            let mut never_fetched = ContentSource::new("Never", "https://never.example", "rss");
+            let never_fetched = ContentSource::new("Never", "https://never.example", "rss");
             let mut older_fetch = ContentSource::new("Older", "https://older.example", "rss");
             older_fetch.last_fetched_at = Some(Utc::now() - chrono::Duration::hours(2));
             let mut paused = ContentSource::new("Paused", "https://paused.example", "rss");
