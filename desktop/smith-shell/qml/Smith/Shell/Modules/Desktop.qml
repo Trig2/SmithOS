@@ -14,4 +14,6 @@ Window {
     DesktopSurface {
         anchors.fill: parent
     }
+
+    BottomBar {}
 }
