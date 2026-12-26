@@ -63,7 +63,15 @@ impl ContentIpcHandler {
             .await
             .map_err(map_content_error)?;
 
-        serde_json::to_value(feed).map_err(|_| IpcError::internal_error())
+        Ok(json!({
+            "generated_at": feed.generated_at,
+            "entries": feed.entries.into_iter().map(|entry| json!({
+                "item": entry.item,
+                "recommendation": entry.recommendation
+            })).collect::<Vec<_>>(),
+            "candidates_scanned": feed.candidates_scanned,
+            "eligible_candidates": feed.eligible_candidates
+        }))
     }
 
     async fn content_get(&self, params: Value) -> Result<Value, IpcError> {
