@@ -87,6 +87,12 @@ impl FeedSourceProvider {
                 .map_err(|error| provider_error(format!("feed request failed: {error}")))?;
 
             if response.status().is_redirection() {
+                if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                    return Err(provider_error(format!(
+                        "feed server returned unsupported redirect status {}",
+                        response.status()
+                    )));
+                }
                 if redirect_count == MAX_REDIRECTS {
                     return Err(provider_error("feed exceeded the maximum redirect count"));
                 }
@@ -233,9 +239,15 @@ fn is_public_address(address: IpAddr) -> bool {
             }
             let segments = ip.segments();
             let global_unicast = segments[0] & 0xe000 == 0x2000; // 2000::/3
-            let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+            let protocol_assignment = segments[0] == 0x2001 && segments[1] <= 0x01ff;
+            let documentation =
+                (segments[0] == 0x2001 && segments[1] == 0x0db8)
+                    || (segments[0] == 0x3fff && segments[1] <= 0x0fff);
+            let deprecated_6to4 = segments[0] == 0x2002;
             global_unicast
+                && !protocol_assignment
                 && !documentation
+                && !deprecated_6to4
                 && !ip.is_loopback()
                 && !ip.is_unspecified()
                 && !ip.is_multicast()
@@ -580,6 +592,9 @@ mod tests {
             "[fe80::1]",
             "[ff02::1]",
             "[2001:db8::1]",
+            "[2001:2::1]",
+            "[2002::1]",
+            "[3fff::1]",
             "[::ffff:127.0.0.1]",
             "[::ffff:169.254.169.254]",
         ] {
