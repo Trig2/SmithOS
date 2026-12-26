@@ -176,12 +176,21 @@ impl ProfileRepository for SqliteProfileRepository {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(repository_error)?;
-            let mut outcome = InterestDecayOutcome {
-                interests_processed: 0,
-                interests_decayed: 0,
-                interests_deactivated: 0,
-                explicit_interests_protected: 0,
-            };
+            let personalization_enabled = transaction
+                .query_row(
+                    "SELECT personalization_enabled FROM content_profiles WHERE id = ?1",
+                    [profile_id.to_string()],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map_err(repository_error)?;
+
+            let mut outcome = InterestDecayOutcome::default();
+            if personalization_enabled != Some(1) {
+                outcome.skipped_personalization_disabled = personalization_enabled == Some(0);
+                transaction.commit().map_err(repository_error)?;
+                return Ok(outcome);
+            }
 
             let mut interests = load_interests(&transaction, profile_id)?;
             for interest in &mut interests {
@@ -212,7 +221,7 @@ impl ProfileRepository for SqliteProfileRepository {
                     .signed_duration_since(interest.last_observed_at)
                     .num_seconds();
                 if interest.active
-                    && inactive_for >= inactivity_seconds as i64
+                    && inactive_for as i128 >= inactivity_seconds as i128
                     && interest.confidence <= inactive_confidence_threshold
                 {
                     interest.active = false;
