@@ -55,7 +55,10 @@ impl FeedSourceProvider {
             return Err(provider_error("feed response exceeds configured size limit"));
         }
 
-        let feed = parser::parse(bytes)
+        let feed = parser::Builder::new()
+            .sanitize_content(true)
+            .build()
+            .parse(bytes)
             .map_err(|error| provider_error(format!("feed parsing failed: {error}")))?;
 
         let mut items = Vec::with_capacity(feed.entries.len().min(limit));
