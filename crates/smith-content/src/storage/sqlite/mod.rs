@@ -22,7 +22,8 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::errors::{ContentError, ContentResult};
 
 const INITIAL_SCHEMA: &str = include_str!("../../../migrations/V1__initial_schema.sql");
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const SOURCE_RETRY_SCHEMA: &str = include_str!("../../../migrations/V2__source_retry_state.sql");
+const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 /// A cloneable handle to the content subsystem's local SQLite database.
 ///
@@ -89,6 +90,17 @@ impl SqliteDatabase {
                 .map_err(|error| ContentError::Repository(format!("failed to record SQLite schema version: {error}")))?;
             transaction.commit()
                 .map_err(|error| ContentError::Repository(format!("failed to commit SQLite migration: {error}")))?;
+        }
+
+        if current_version < 2 {
+            let transaction = connection.unchecked_transaction()
+                .map_err(|error| ContentError::Repository(format!("failed to begin source retry migration: {error}")))?;
+            transaction.execute_batch(SOURCE_RETRY_SCHEMA)
+                .map_err(|error| ContentError::Repository(format!("failed to apply source retry migration: {error}")))?;
+            transaction.pragma_update(None, "user_version", 2)
+                .map_err(|error| ContentError::Repository(format!("failed to record source retry schema version: {error}")))?;
+            transaction.commit()
+                .map_err(|error| ContentError::Repository(format!("failed to commit source retry migration: {error}")))?;
         }
         Ok(())
     }
