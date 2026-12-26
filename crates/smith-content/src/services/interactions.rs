@@ -123,6 +123,45 @@ fn normalize_provenance(provenance: InteractionProvenance) -> ContentResult<Inte
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        domain::{ContentItem, ContentSource, ContentType},
+        ports::{ContentRepository, InteractionRepository, SourceRepository},
+        storage::sqlite::{
+            SqliteContentRepository, SqliteDatabase, SqliteInteractionRepository,
+            SqliteSourceRepository,
+        },
+    };
+    use std::time::Duration;
+
+    fn run_async(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(test);
+    }
+
+    async fn setup() -> (InteractionTrackingService, SqliteInteractionRepository, Uuid) {
+        let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+        let sources = SqliteSourceRepository::new(database.clone());
+        let source = ContentSource::new("Test source", "https://example.test", "feed");
+        sources.save(&source).await.unwrap();
+
+        let contents = Arc::new(SqliteContentRepository::new(database.clone()));
+        let item = ContentItem::new(
+            source.id,
+            "https://example.test/article",
+            "A test article",
+            ContentType::Article,
+        );
+        contents.insert(&item).await.unwrap();
+
+        let interactions = SqliteInteractionRepository::new(database);
+        let service = InteractionTrackingService::new(
+            contents,
+            Arc::new(interactions.clone()),
+        );
+        (service, interactions, item.id)
+    }
 
     #[test]
     fn rejects_excessive_durations() {
@@ -156,4 +195,91 @@ mod tests {
             source: "x".repeat(MAX_PROVENANCE_SOURCE_CHARS + 1),
         }).is_err());
     }
+    #[test]
+    fn records_and_persists_a_valid_interaction() {
+        run_async(async {
+            let (service, repository, content_id) = setup().await;
+            let recorded = service
+                .record(
+                    content_id,
+                    InteractionKind::Read,
+                    InteractionProvenance::PassiveObservation {
+                        source: "  desktop reader  ".into(),
+                    },
+                    Some(180),
+                    Some("  opened from the discovery feed  ".into()),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(recorded.content_id, content_id);
+            assert_eq!(recorded.kind, InteractionKind::Read);
+            assert_eq!(
+                recorded.provenance,
+                InteractionProvenance::PassiveObservation {
+                    source: "desktop reader".into(),
+                }
+            );
+            assert_eq!(recorded.duration_secs, Some(180));
+            assert_eq!(
+                recorded.context.as_deref(),
+                Some("opened from the discovery feed")
+            );
+            assert_eq!(repository.list_for_content(content_id, 10).await.unwrap(), vec![recorded]);
+        });
+    }
+
+    #[test]
+    fn does_not_persist_interactions_for_unknown_content() {
+        run_async(async {
+            let (service, repository, _) = setup().await;
+            let missing_id = Uuid::new_v4();
+            let result = service
+                .record(
+                    missing_id,
+                    InteractionKind::Opened,
+                    InteractionProvenance::ExplicitUserAction,
+                    None,
+                    None,
+                )
+                .await;
+
+            assert!(matches!(result, Err(ContentError::NotFound { entity: "content", .. })));
+            assert!(repository.list_recent(10).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn rejects_invalid_input_before_persisting_any_interaction() {
+        run_async(async {
+            let (service, repository, content_id) = setup().await;
+
+            let excessive_duration = service
+                .record(
+                    content_id,
+                    InteractionKind::Read,
+                    InteractionProvenance::ExplicitUserAction,
+                    Some(MAX_DURATION_SECS + 1),
+                    None,
+                )
+                .await;
+            assert!(excessive_duration.is_err());
+
+            let invalid_source = service
+                .record(
+                    content_id,
+                    InteractionKind::Opened,
+                    InteractionProvenance::AuthorizedContext {
+                        source: "  ".into(),
+                    },
+                    None,
+                    None,
+                )
+                .await;
+            assert!(invalid_source.is_err());
+
+            assert!(repository.list_recent(10).await.unwrap().is_empty());
+        });
+    }
+
 }
