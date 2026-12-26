@@ -240,3 +240,128 @@ impl ContentDiscoveryService {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{ContentType, ContentSource},
+        ports::SourceRepository,
+        storage::sqlite::{SqliteContentRepository, SqliteDatabase, SqliteSourceRepository},
+    };
+    use async_trait::async_trait;
+    use std::time::Duration;
+
+    struct StaticProvider {
+        items: Vec<ContentItem>,
+    }
+
+    #[async_trait]
+    impl ContentSourceProvider for StaticProvider {
+        fn provider_id(&self) -> &'static str {
+            "mock"
+        }
+
+        async fn fetch(&self, source: &ContentSource, limit: usize) -> ContentResult<Vec<ContentItem>> {
+            Ok(self.items.iter()
+                .filter(|item| item.source_id == source.id)
+                .take(limit)
+                .cloned()
+                .collect())
+        }
+    }
+
+    fn run_async(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(test);
+    }
+
+    async fn setup() -> (
+        ContentDiscoveryService,
+        uuid::Uuid,
+        Arc<SqliteContentRepository>,
+    ) {
+        let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+        let source_repository = Arc::new(SqliteSourceRepository::new(database.clone()));
+        let content_repository = Arc::new(SqliteContentRepository::new(database));
+        let source = ContentSource::new("Test source", "https://example.test", "mock");
+        source_repository.save(&source).await.unwrap();
+
+        let item = ContentItem::new(
+            source.id,
+            "https://example.test/article?utm_source=feed",
+            "A useful article",
+            ContentType::Article,
+        );
+        let mut service = ContentDiscoveryService::new(
+            source_repository,
+            content_repository.clone(),
+            ContentProcessor::default(),
+            20,
+            25,
+        ).unwrap();
+        service.register_provider(Arc::new(StaticProvider { items: vec![item] }), &[]).unwrap();
+
+        (service, source.id, content_repository)
+    }
+
+    #[test]
+    fn discovers_persists_and_deduplicates_content_on_subsequent_runs() {
+        run_async(async {
+            let (service, source_id, content) = setup().await;
+
+            let first = service.discover_source(source_id).await.unwrap();
+            assert_eq!(first.sources_succeeded, 1);
+            assert_eq!(first.items_fetched, 1);
+            assert_eq!(first.items_persisted, 1);
+            assert!(first.duplicates.is_empty());
+            assert!(first.failures.is_empty());
+
+            let second = service.discover_source(source_id).await.unwrap();
+            assert_eq!(second.items_persisted, 0);
+            assert_eq!(second.duplicates.len(), 1);
+            assert_eq!(content.list_recent(10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn reports_missing_provider_without_failing_the_discovery_cycle() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let sources = Arc::new(SqliteSourceRepository::new(database.clone()));
+            let content = Arc::new(SqliteContentRepository::new(database));
+            let source = ContentSource::new("Unconfigured source", "https://example.test", "unknown");
+            sources.save(&source).await.unwrap();
+
+            let service = ContentDiscoveryService::new(
+                sources,
+                content,
+                ContentProcessor::default(),
+                10,
+                10,
+            ).unwrap();
+
+            let report = service.discover_all().await.unwrap();
+            assert_eq!(report.sources_considered, 1);
+            assert_eq!(report.sources_succeeded, 0);
+            assert_eq!(report.failures.len(), 1);
+            assert!(report.failures[0].message.contains("no provider registered"));
+        });
+    }
+
+    #[test]
+    fn rejects_zero_discovery_limits() {
+        run_async(async {
+            let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+            let sources = Arc::new(SqliteSourceRepository::new(database.clone()));
+            let content = Arc::new(SqliteContentRepository::new(database));
+
+            assert!(ContentDiscoveryService::new(
+                sources,
+                content,
+                ContentProcessor::default(),
+                0,
+                10,
+            ).is_err());
+        });
+    }
+}
