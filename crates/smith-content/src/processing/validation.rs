@@ -70,7 +70,7 @@ pub(super) fn normalize_and_validate(
         }
     }
 
-    item.validate().map_err(|error| invalid(error))
+    item.validate().map_err(invalid)
 }
 
 fn normalize_inline(value: &str) -> String {
