@@ -629,20 +629,23 @@ mod tests {
                 id: profile_id,
                 ..ContentProfile::default()
             };
-            profile.interests.push(Interest::new(
-                "Rust",
-                InterestOrigin::ExplicitUser,
-            ));
+            let mut explicit = Interest::new("Rust", InterestOrigin::ExplicitUser);
+            explicit.confidence = 1.0;
+            profile.interests.push(explicit);
             profiles.save(&profile).await.unwrap();
 
             let content = content_with_categories(&["rust"]);
-            let event = interaction_for(&content, InteractionKind::Saved);
-            service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+            for kind in [InteractionKind::Saved, InteractionKind::NotInterested] {
+                let event = interaction_for(&content, kind);
+                service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+            }
 
             let updated = profiles.get(profile_id).await.unwrap().unwrap();
             assert_eq!(updated.interests.len(), 1);
             assert_eq!(updated.interests[0].origin, InterestOrigin::ExplicitUser);
+            assert_eq!(updated.interests[0].confidence, 1.0);
             assert_eq!(updated.interests[0].positive_evidence_count, 1);
+            assert_eq!(updated.interests[0].negative_evidence_count, 1);
         });
     }
 
