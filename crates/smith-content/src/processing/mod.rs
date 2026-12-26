@@ -8,7 +8,7 @@ pub use deduplication::{DuplicateMatch, DuplicateReason};
 pub use quality::{QualityAssessment, QualitySignal};
 pub use validation::ValidationPolicy;
 
-use crate::{domain::ContentItem, errors::{ContentError, ContentResult}};
+use crate::{domain::ContentItem, errors::ContentResult};
 use std::collections::HashSet;
 
 /// A normalized content item together with its explainable quality assessment.
