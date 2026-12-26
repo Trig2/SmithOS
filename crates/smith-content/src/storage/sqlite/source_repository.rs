@@ -88,11 +88,10 @@ impl SourceRepository for SqliteSourceRepository {
         tokio::task::spawn_blocking(move || {
             let connection = database.lock()?;
             let mut statement = connection.prepare(
-                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at, failure_count, last_error, next_retry_at
                  FROM content_sources ORDER BY created_at DESC LIMIT ?1"
             ).map_err(repository_error)?;
-            let now = Utc::now().to_rfc3339();
-            let rows = statement.query_map(params![now, limit.min(i64::MAX as usize) as i64], decode_source)
+            let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
                 .map_err(repository_error)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
         })
@@ -105,13 +104,14 @@ impl SourceRepository for SqliteSourceRepository {
         tokio::task::spawn_blocking(move || {
             let connection = database.lock()?;
             let mut statement = connection.prepare(
-                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at
+                "SELECT id, name, base_url, feed_url, provider, status, trusted, created_at, last_fetched_at, failure_count, last_error, next_retry_at
                  FROM content_sources
                  WHERE status = 'active' AND (next_retry_at IS NULL OR next_retry_at <= ?1)
                  ORDER BY last_fetched_at ASC, created_at ASC
                  LIMIT ?2"
             ).map_err(repository_error)?;
-            let rows = statement.query_map([limit.min(i64::MAX as usize) as i64], decode_source)
+            let now = Utc::now().to_rfc3339();
+            let rows = statement.query_map(params![now, limit.min(i64::MAX as usize) as i64], decode_source)
                 .map_err(repository_error)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(repository_error)
         })
