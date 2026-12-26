@@ -1,3 +1,5 @@
+//@ pragma IconTheme Yaru-dark
+
 import Quickshell
 import QtQuick
 import "qml/Smith/Shell/Modules"
