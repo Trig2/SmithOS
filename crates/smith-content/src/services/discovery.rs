@@ -363,6 +363,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_provider_aliases_case_insensitively() {
+        run_async(async {
+            let (mut service, _, _) = setup().await;
+            let provider = Arc::new(StaticProvider { items: Vec::new() });
+            assert!(service.register_provider(provider, &["rss", "RSS"]).is_err());
+        });
+    }
+
+    #[test]
     fn rejects_zero_discovery_limits() {
         run_async(async {
             let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
