@@ -1,6 +1,8 @@
 //! SQLite persistence foundation shared by the content repositories.
+mod content_repository;
 mod source_repository;
 
+pub use content_repository::SqliteContentRepository;
 pub use source_repository::SqliteSourceRepository;
 
 use std::{
