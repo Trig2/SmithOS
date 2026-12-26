@@ -257,7 +257,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::{ContentType, ContentSource},
-        ports::SourceRepository,
+        ports::{ContentRepository, SourceRepository},
         storage::sqlite::{SqliteContentRepository, SqliteDatabase, SqliteSourceRepository},
     };
     use async_trait::async_trait;
