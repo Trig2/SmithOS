@@ -1,5 +1,4 @@
 import QtQuick
-import "DesktopSurface.qml"
 
 Window {
     id: root
