@@ -51,13 +51,13 @@ impl RecommendationScoringWeights {
         Ok(())
     }
 
-    fn total(self) -> f32 {
-        self.relevance
-            + self.freshness
-            + self.quality
-            + self.novelty
-            + self.diversity
-            + self.exploration
+    fn total(self) -> f64 {
+        self.relevance as f64
+            + self.freshness as f64
+            + self.quality as f64
+            + self.novelty as f64
+            + self.diversity as f64
+            + self.exploration as f64
     }
 }
 
@@ -94,16 +94,24 @@ impl RecommendationScorer {
         })?;
 
         let total_weight = self.weights.total();
-        let relevance_contribution =
-            features.relevance * self.weights.relevance / total_weight;
-        let freshness_contribution =
-            features.freshness * self.weights.freshness / total_weight;
-        let quality_contribution = features.quality * self.weights.quality / total_weight;
-        let novelty_contribution = features.novelty * self.weights.novelty / total_weight;
-        let diversity_contribution =
-            features.diversity * self.weights.diversity / total_weight;
-        let exploration_contribution =
-            features.exploration * self.weights.exploration / total_weight;
+        let relevance_contribution = (features.relevance as f64
+            * self.weights.relevance as f64
+            / total_weight) as f32;
+        let freshness_contribution = (features.freshness as f64
+            * self.weights.freshness as f64
+            / total_weight) as f32;
+        let quality_contribution = (features.quality as f64
+            * self.weights.quality as f64
+            / total_weight) as f32;
+        let novelty_contribution = (features.novelty as f64
+            * self.weights.novelty as f64
+            / total_weight) as f32;
+        let diversity_contribution = (features.diversity as f64
+            * self.weights.diversity as f64
+            / total_weight) as f32;
+        let exploration_contribution = (features.exploration as f64
+            * self.weights.exploration as f64
+            / total_weight) as f32;
         let total = relevance_contribution
             + freshness_contribution
             + quality_contribution
