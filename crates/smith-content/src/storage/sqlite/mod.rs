@@ -187,6 +187,41 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_existing_v3_interests_with_decay_timestamps() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(INITIAL_SCHEMA).unwrap();
+        connection.execute_batch(SOURCE_RETRY_SCHEMA).unwrap();
+        connection.execute_batch(INTEREST_LEARNING_SCHEMA).unwrap();
+        connection.execute(
+            "INSERT INTO content_profiles
+                (id, personalization_enabled, exploration_enabled, updated_at)
+             VALUES ('profile', 1, 1, '2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO content_interests
+                (id, profile_id, description, confidence, origin_json,
+                 positive_evidence_count, negative_evidence_count,
+                 first_observed_at, last_observed_at, active)
+             VALUES ('interest', 'profile', 'systems', 0.5, '\"explicit_user\"',
+                     1, 0, '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 1)",
+            [],
+        ).unwrap();
+        connection.pragma_update(None, "user_version", 3).unwrap();
+
+        SqliteDatabase::apply_migrations(&connection).unwrap();
+
+        let decay_at: String = connection.query_row(
+            "SELECT last_decay_at FROM content_interests WHERE id = 'interest'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(decay_at, "2026-01-02T00:00:00Z");
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 4);
+    }
+
+    #[test]
     fn rejects_zero_busy_timeout() {
         let error = SqliteDatabase::open(":memory:", Duration::ZERO)
             .expect_err("zero timeout must be rejected");
