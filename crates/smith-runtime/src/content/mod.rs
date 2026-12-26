@@ -28,21 +28,11 @@ use smith_content::{
 };
 
 /// Runtime configuration for the content application boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContentApplicationConfig {
     pub candidates: CandidateGenerationPolicy,
     pub ranking: RecommendationRankingPolicy,
     pub generation: RecommendationGenerationPolicy,
-}
-
-impl Default for ContentApplicationConfig {
-    fn default() -> Self {
-        Self {
-            candidates: CandidateGenerationPolicy::default(),
-            ranking: RecommendationRankingPolicy::default(),
-            generation: RecommendationGenerationPolicy::default(),
-        }
-    }
 }
 
 /// A content item paired with the recommendation that placed it in the feed.
