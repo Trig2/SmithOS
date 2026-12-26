@@ -83,8 +83,20 @@ impl InteractionTrackingService {
             });
         }
 
-        self.interaction_repository.record(&interaction).await?;
-        Ok(interaction)
+        match self.interaction_repository.record(&interaction).await {
+            Ok(()) => Ok(interaction),
+            Err(record_error) => {
+                // Another request may have inserted this identifier after our
+                // initial lookup. Re-read to resolve that race deterministically.
+                match self.interaction_repository.get(interaction.id).await {
+                    Ok(Some(existing)) if existing == interaction => Ok(existing),
+                    Ok(Some(_)) => Err(ContentError::InvalidContent(
+                        "interaction identifier is already associated with a different event".into(),
+                    )),
+                    Ok(None) | Err(_) => Err(record_error),
+                }
+            }
+        }
     }
 }
 
@@ -284,6 +296,27 @@ mod tests {
             let replay = service.record_event(event).await.unwrap();
 
             assert_eq!(first, replay);
+            assert_eq!(repository.list_for_content(content_id, 10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn concurrent_replays_persist_only_one_identical_event() {
+        run_async(async {
+            let (service, repository, content_id) = setup().await;
+            let service = Arc::new(service);
+            let event = ContentInteraction::new(
+                content_id,
+                InteractionKind::Opened,
+                InteractionProvenance::ExplicitUserAction,
+            );
+
+            let (first, second) = tokio::join!(
+                service.record_event(event.clone()),
+                service.record_event(event),
+            );
+
+            assert_eq!(first.unwrap(), second.unwrap());
             assert_eq!(repository.list_for_content(content_id, 10).await.unwrap().len(), 1);
         });
     }
