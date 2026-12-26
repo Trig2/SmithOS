@@ -319,7 +319,7 @@ fn recommendation_reasons(
             if item.categories.iter().any(|category| {
                 text_similarity(&category.label, &interest.description) >= 0.8
             }) {
-                if matches!(interest.origin, crate::domain::InterestOrigin::ExplicitUser) {
+                if matches!(&interest.origin, crate::domain::InterestOrigin::ExplicitUser) {
                     reasons.push(RecommendationReason::ExplicitPreference);
                 } else {
                     reasons.push(RecommendationReason::InterestMatch {
