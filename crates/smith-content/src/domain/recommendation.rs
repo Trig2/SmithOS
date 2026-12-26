@@ -22,6 +22,53 @@ impl ContentRecommendation {
     }
 }
 
+/// Normalized, independently computed signals used to score one candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RecommendationFeatures {
+    pub relevance: f32,
+    pub freshness: f32,
+    pub quality: f32,
+    pub novelty: f32,
+    pub diversity: f32,
+    pub exploration: f32,
+}
+
+impl RecommendationFeatures {
+    /// Ensures every feature is a finite normalized value in the inclusive 0..=1 range.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let values = [
+            self.relevance,
+            self.freshness,
+            self.quality,
+            self.novelty,
+            self.diversity,
+            self.exploration,
+        ];
+        if values.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
+            return Err("recommendation features must be finite values between 0.0 and 1.0");
+        }
+        Ok(())
+    }
+}
+
+/// Auditable result of applying normalized scoring weights to candidate features.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RecommendationScoreBreakdown {
+    pub relevance: f32,
+    pub freshness: f32,
+    pub quality: f32,
+    pub novelty: f32,
+    pub diversity: f32,
+    pub exploration: f32,
+    pub relevance_contribution: f32,
+    pub freshness_contribution: f32,
+    pub quality_contribution: f32,
+    pub novelty_contribution: f32,
+    pub diversity_contribution: f32,
+    pub exploration_contribution: f32,
+    pub total: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
 pub enum RecommendationReason {
