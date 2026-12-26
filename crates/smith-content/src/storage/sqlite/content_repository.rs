@@ -219,7 +219,7 @@ fn persist_children(transaction: &rusqlite::Transaction<'_>, item: &ContentItem)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 category.id.to_string(), item.id.to_string(), category.label,
-                category.confidence, category_origin_to_db(category.origin), position as i64,
+                category.confidence.map(f64::from), category_origin_to_db(category.origin), position as i64,
             ],
         ).map_err(repository_error)?;
     }
@@ -255,7 +255,7 @@ fn load_categories(connection: &rusqlite::Connection, content_id: Uuid) -> Conte
         let id: String = row.get(0)?;
         let origin: String = row.get(3)?;
         Ok(ContentCategory {
-            id: parse_uuid(&id)?, label: row.get(1)?, confidence: row.get(2)?,
+            id: parse_uuid(&id)?, label: row.get(1)?, confidence: row.get::<_, Option<f64>>(2)?.map(|value| value as f32),
             origin: category_origin_from_db(&origin)?,
         })
     }).map_err(repository_error)?;
