@@ -199,7 +199,7 @@ fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Optio
     let link = entry
         .links
         .iter()
-        .find(|link| link.rel.as_deref().map_or(true, |rel| rel == "alternate"))
+        .find(|link| matches!(link.rel.as_deref(), None | Some("alternate")))
         .or_else(|| entry.links.first())
         .map(|link| link.href.as_str());
 
@@ -229,9 +229,16 @@ fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Optio
     item.authors = entry
         .authors
         .iter()
-        .map(|person| person.name.trim())
-        .filter(|name| !name.is_empty())
-        .map(ContentAuthor::new)
+        .filter_map(|person| {
+            let name = person.name.as_deref()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+
+            let mut author = ContentAuthor::new(name);
+            author.profile_url = person.uri.clone();
+            Some(author)
+        })
         .collect();
     item.categories = entry
         .categories
