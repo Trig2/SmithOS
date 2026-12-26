@@ -270,6 +270,45 @@ mod tests {
     }
 
     #[test]
+    fn replaying_the_same_event_is_idempotent() {
+        run_async(async {
+            let (service, repository, content_id) = setup().await;
+            let mut event = ContentInteraction::new(
+                content_id,
+                InteractionKind::Opened,
+                InteractionProvenance::ExplicitUserAction,
+            );
+            event.id = Uuid::new_v4();
+
+            let first = service.record_event(event.clone()).await.unwrap();
+            let replay = service.record_event(event).await.unwrap();
+
+            assert_eq!(first, replay);
+            assert_eq!(repository.list_for_content(content_id, 10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn rejects_reusing_an_event_id_for_different_data() {
+        run_async(async {
+            let (service, repository, content_id) = setup().await;
+            let event = ContentInteraction::new(
+                content_id,
+                InteractionKind::Opened,
+                InteractionProvenance::ExplicitUserAction,
+            );
+            service.record_event(event.clone()).await.unwrap();
+
+            let mut conflicting = event;
+            conflicting.kind = InteractionKind::Saved;
+            let result = service.record_event(conflicting).await;
+
+            assert!(matches!(result, Err(ContentError::InvalidContent(_))));
+            assert_eq!(repository.list_for_content(content_id, 10).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
     fn rejects_invalid_input_before_persisting_any_interaction() {
         run_async(async {
             let (service, repository, content_id) = setup().await;
