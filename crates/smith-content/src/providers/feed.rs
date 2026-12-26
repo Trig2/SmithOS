@@ -248,8 +248,8 @@ fn normalize_entry(source: &ContentSource, entry: &Entry) -> ContentResult<Optio
         .map(|term| ContentCategory::new(term, CategoryOrigin::Provider))
         .collect();
     item.language = entry.language.clone();
-    item.published_at = entry.published;
-    item.updated_at = entry.updated.unwrap_or(item.discovered_at);
+    item.published_at = entry.published.clone();
+    item.updated_at = entry.updated.clone().unwrap_or(item.discovered_at);
 
     item.validate()
         .map_err(|error| ContentError::InvalidContent(error.into()))?;
