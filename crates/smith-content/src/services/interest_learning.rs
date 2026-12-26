@@ -365,7 +365,14 @@ fn interaction_kind_name(kind: InteractionKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{CategoryOrigin, ContentCategory, ContentType};
+    use crate::{
+        domain::{
+            CategoryOrigin, ContentCategory, ContentProfile, ContentType, Interest,
+            InterestOrigin,
+        },
+        storage::{SqliteDatabase, SqliteInterestSignalRepository, SqliteProfileRepository},
+    };
+    use std::{sync::Arc, time::Duration};
     use uuid::Uuid;
 
     fn content_with_categories(labels: &[&str]) -> ContentItem {
@@ -527,5 +534,129 @@ mod tests {
             .map_interaction(&interaction(InteractionKind::Saved), &content);
 
         assert!(signals.is_empty());
+    }
+
+    async fn learning_service() -> (
+        InterestLearningService,
+        SqliteProfileRepository,
+        SqliteInterestSignalRepository,
+        Uuid,
+    ) {
+        let database = SqliteDatabase::open(":memory:", Duration::from_secs(1)).unwrap();
+        let profiles = SqliteProfileRepository::new(database.clone());
+        let signals = SqliteInterestSignalRepository::new(database);
+        let profile_id = Uuid::new_v4();
+        let service = InterestLearningService::new(
+            Arc::new(profiles.clone()),
+            Arc::new(signals.clone()),
+            InteractionSignalPolicy::default(),
+        );
+        (service, profiles, signals, profile_id)
+    }
+
+    fn interaction_for(content: &ContentItem, kind: InteractionKind) -> ContentInteraction {
+        ContentInteraction::new(
+            content.id,
+            kind,
+            InteractionProvenance::ExplicitUserAction,
+        )
+    }
+
+    #[test]
+    fn creates_and_updates_dynamic_interests_and_persists_evidence() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let content = content_with_categories(&["Rust"]);
+            let opened = interaction_for(&content, InteractionKind::Opened);
+            let first = service.learn_from_interaction(profile_id, &opened, &content).await.unwrap();
+
+            assert_eq!(first.interests_created, 1);
+            assert_eq!(first.interests_updated, 0);
+            assert_eq!(first.signals_created, 1);
+
+            let mut equivalent_content = content.clone();
+            equivalent_content.categories = vec![ContentCategory::new(
+                " rust ",
+                CategoryOrigin::Provider,
+            )];
+            let saved = interaction_for(&equivalent_content, InteractionKind::Saved);
+            let second = service
+                .learn_from_interaction(profile_id, &saved, &equivalent_content)
+                .await
+                .unwrap();
+
+            assert_eq!(second.interests_created, 0);
+            assert_eq!(second.interests_updated, 1);
+            assert_eq!(second.signals_created, 1);
+
+            let profile = profiles.get(profile_id).await.unwrap().unwrap();
+            assert_eq!(profile.interests.len(), 1);
+            assert_eq!(profile.interests[0].positive_evidence_count, 2);
+            assert!((profile.interests[0].confidence - 0.955).abs() < 0.0001);
+            assert_eq!(signals.list_for_interest(profile.interests[0].id, 10).await.unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    fn learning_does_not_replace_an_explicit_interest_origin() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, _, profile_id) = learning_service().await;
+            let mut profile = ContentProfile {
+                id: profile_id,
+                ..ContentProfile::default()
+            };
+            profile.interests.push(Interest::new(
+                "Rust",
+                InterestOrigin::ExplicitUser,
+            ));
+            profiles.save(&profile).await.unwrap();
+
+            let content = content_with_categories(&["rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+            service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+
+            let updated = profiles.get(profile_id).await.unwrap().unwrap();
+            assert_eq!(updated.interests.len(), 1);
+            assert_eq!(updated.interests[0].origin, InterestOrigin::ExplicitUser);
+            assert_eq!(updated.interests[0].positive_evidence_count, 1);
+        });
+    }
+
+    #[test]
+    fn disabled_personalization_does_not_change_profile_or_write_signals() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let profile = ContentProfile {
+                id: profile_id,
+                personalization_enabled: false,
+                ..ContentProfile::default()
+            };
+            profiles.save(&profile).await.unwrap();
+
+            let content = content_with_categories(&["Rust"]);
+            let event = interaction_for(&content, InteractionKind::Saved);
+            let report = service.learn_from_interaction(profile_id, &event, &content).await.unwrap();
+
+            assert!(report.skipped_personalization_disabled);
+            assert_eq!(profiles.get(profile_id).await.unwrap(), Some(profile));
+            assert!(signals.list_recent(10).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn rejects_interactions_for_a_different_content_item() {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let (service, profiles, signals, profile_id) = learning_service().await;
+            let content = content_with_categories(&["Rust"]);
+            let other_content = content_with_categories(&["Python"]);
+            let event = interaction_for(&other_content, InteractionKind::Saved);
+
+            assert!(service
+                .learn_from_interaction(profile_id, &event, &content)
+                .await
+                .is_err());
+            assert_eq!(profiles.get(profile_id).await.unwrap(), None);
+            assert!(signals.list_recent(10).await.unwrap().is_empty());
+        });
     }
 }
