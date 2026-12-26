@@ -161,8 +161,8 @@ impl InterestLearningRepository for SqliteInterestLearningRepository {
                 interest.active = true;
 
                 // Explicit and authorized interests retain their declared origin.
-                if matches!(interest.origin, InterestOrigin::InferredFromInteraction { .. })
-                    && !matches!(item.origin, InterestOrigin::InferredFromInteraction { .. })
+                if matches!(&interest.origin, InterestOrigin::InferredFromInteraction { .. })
+                    && !matches!(&item.origin, InterestOrigin::InferredFromInteraction { .. })
                 {
                     interest.origin = item.origin.clone();
                 }
@@ -292,7 +292,7 @@ fn persist_interest(
             negative,
             interest.first_observed_at.to_rfc3339(),
             interest.last_observed_at.to_rfc3339(),
-            i64::from(interest.active),
+            if interest.active { 1_i64 } else { 0_i64 },
         ],
     ).map_err(repository_error)?;
     Ok(())
