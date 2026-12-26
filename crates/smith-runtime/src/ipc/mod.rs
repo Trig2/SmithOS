@@ -5,6 +5,8 @@
 
 pub mod protocol;
 #[cfg(unix)]
+pub mod service;
+#[cfg(unix)]
 pub mod content_handler;
 #[cfg(unix)]
 pub mod server;
@@ -16,3 +18,5 @@ pub use protocol::{
 pub use content_handler::ContentIpcHandler;
 #[cfg(unix)]
 pub use server::{IpcRequestHandler, MAX_IPC_FRAME_BYTES, UnixIpcServer};
+#[cfg(unix)]
+pub use service::IpcServerService;
