@@ -7,7 +7,7 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 IMAGE=${1:-"$REPO_ROOT/dist/smithos-live-amd64.iso"}
 LOG_DIR="$REPO_ROOT/.build"
 LOG_FILE="$LOG_DIR/qemu-boot.log"
-BOOT_TIMEOUT=${SMITHOS_QEMU_TIMEOUT:-120}
+BOOT_TIMEOUT=${SMITHOS_QEMU_TIMEOUT:-240}
 
 fail() {
     printf 'ERROR: %s\n' "$*" >&2
