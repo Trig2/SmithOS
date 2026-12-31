@@ -62,13 +62,14 @@ jobs:
               SMITHOS_QEMU_TIMEOUT=360 sh scripts/test-image-qemu.sh
             '
 
-      - name: Upload bootstrap image artifacts
+      - name: Upload bootstrap image and diagnostic artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smithos-live-amd64
           path: |
-            dist/smithos-live-amd64.iso
-            dist/smithos-live-amd64.iso.sha256
-            dist/smithos-live-amd64.manifest
-          if-no-files-found: error
+            dist/
+            .build/live-amd64/build.log
+            .build/qemu-boot.log
+          if-no-files-found: warn
           retention-days: 14
