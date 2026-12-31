@@ -41,12 +41,23 @@ cd "$BUILD_DIR"
 # Invoke auto/config explicitly; do not depend on its executable bit surviving checkout.
 sh ./auto/config
 
-# Fail closed if the requested suite and architecture were not persisted.
-[ -f config/bootstrap ] || fail "live-build did not create config/bootstrap"
-grep -Eq '^LB_DISTRIBUTION="trixie"$' config/bootstrap ||
-    fail "live-build configuration is not pinned to Debian Trixie"
-grep -Eq '^LB_ARCHITECTURES="amd64"$' config/bootstrap ||
-    fail "live-build configuration is not pinned to amd64"
+# Preserve the effective live-build settings for CI diagnostics.
+{
+    printf 'Expected distribution: trixie\n'
+    printf 'Expected architecture: amd64\n'
+    printf '\nGenerated live-build settings:\n'
+    grep -R -n -E '^LB_(DISTRIBUTION|ARCHITECTURES)=' config || true
+    printf '\nGenerated config files:\n'
+    find config -type f -print | sort
+} > "$BUILD_DIR/config-diagnostics.txt"
+cat "$BUILD_DIR/config-diagnostics.txt"
+
+# live-build stores settings in different generated config files. Validate the
+# effective tree rather than assuming both values live in config/bootstrap.
+grep -R -Eq '^LB_DISTRIBUTION="trixie"$' config ||
+    fail "live-build configuration is not pinned to Debian Trixie; see $BUILD_DIR/config-diagnostics.txt"
+grep -R -Eq '^LB_ARCHITECTURES="amd64"$' config ||
+    fail "live-build configuration is not pinned to amd64; see $BUILD_DIR/config-diagnostics.txt"
 
 printf '%s\n' "==> Building image; this can take a while"
 if ! lb build > "$BUILD_DIR/build.log" 2>&1; then
