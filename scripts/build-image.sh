@@ -5,7 +5,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 CONFIG_DIR="$REPO_ROOT/build/live"
-BUILD_DIR=${SMITHOS_BUILD_DIR:-"$REPO_ROOT/.build/live-amd64"}
+BUILD_DIR="$REPO_ROOT/.build/live-amd64"
 DIST_DIR="$REPO_ROOT/dist"
 
 fail() {
@@ -15,7 +15,7 @@ fail() {
 
 if [ "$(id -u)" -ne 0 ]; then
     if command -v sudo >/dev/null 2>&1; then
-        exec sudo -- "$0" "$@"
+        exec sudo -- sh "$0" "$@"
     fi
     fail "live-build requires root; install sudo or run this script as root"
 fi
@@ -23,14 +23,9 @@ fi
 [ -d "$CONFIG_DIR/auto" ] || fail "missing build configuration: $CONFIG_DIR/auto"
 command -v lb >/dev/null 2>&1 || fail "live-build is not installed (install the Debian live-build package)"
 command -v git >/dev/null 2>&1 || fail "git is required to record build provenance"
+command -v dpkg >/dev/null 2>&1 || fail "dpkg is required to verify the build architecture"
 
-# Constrain destructive cleanup to a dedicated directory under the repository.
-case "$BUILD_DIR" in
-    "$REPO_ROOT"/.build/*) ;;
-    *) fail "SMITHOS_BUILD_DIR must be a child of $REPO_ROOT/.build" ;;
-esac
-
-case "$(dpkg --print-architecture 2>/dev/null || true)" in
+case "$(dpkg --print-architecture)" in
     amd64) ;;
     *) fail "the first SmithOS image must be built on an amd64 Debian host" ;;
 esac
@@ -45,7 +40,11 @@ cd "$BUILD_DIR"
 lb config
 
 printf '%s\n' "==> Building image; this can take a while"
-lb build 2>&1 | tee "$BUILD_DIR/build.log"
+if ! lb build > "$BUILD_DIR/build.log" 2>&1; then
+    cat "$BUILD_DIR/build.log" >&2
+    fail "live-build failed; see $BUILD_DIR/build.log"
+fi
+cat "$BUILD_DIR/build.log"
 
 IMAGE=$(find "$BUILD_DIR" -maxdepth 2 -type f -name '*.iso' -print -quit)
 [ -n "$IMAGE" ] || fail "live-build completed but no ISO artifact was found"
@@ -73,4 +72,4 @@ printf '\n%s\n' "Build complete:"
 printf '  Image:    %s\n' "$OUTPUT"
 printf '  Checksum: %s\n' "$DIST_DIR/smithos-live-amd64.iso.sha256"
 printf '  Manifest: %s\n' "$DIST_DIR/smithos-live-amd64.manifest"
-printf '%s\n' "Next: run scripts/verify-image.sh and scripts/test-image-qemu.sh."
+printf '%s\n' "Next: run sh scripts/verify-image.sh and sh scripts/test-image-qemu.sh."
