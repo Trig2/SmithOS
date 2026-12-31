@@ -69,6 +69,7 @@ jobs:
           name: smithos-live-amd64
           path: |
             dist/
+            .build/live-amd64/config-diagnostics.txt
             .build/live-amd64/build.log
             .build/qemu-boot.log
           if-no-files-found: warn
