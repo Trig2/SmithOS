@@ -39,7 +39,7 @@ jobs:
   build-image:
     name: Build and boot-test Debian live image
     # This job runs only on pushes to repository branches, not on fork PR code.
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
