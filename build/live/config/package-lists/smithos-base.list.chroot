@@ -1,0 +1,15 @@
+# SmithOS bootstrap package selection.
+# Keep this list intentionally small; no desktop or AI runtime is included.
+linux-image-amd64
+live-boot
+live-config
+live-config-systemd
+systemd-sysv
+ca-certificates
+iproute2
+iputils-ping
+less
+nano
+openssh-client
+pciutils
+usbutils

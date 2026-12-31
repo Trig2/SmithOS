@@ -1,0 +1,77 @@
+name: Validate and build
+
+on:
+  push:
+    branches:
+      - main
+      - "bootstrap/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: POSIX shell syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n build/live/auto/config
+          sh -n scripts/build-image.sh
+          sh -n scripts/verify-image.sh
+          sh -n scripts/test-image-qemu.sh
+
+      - name: Validate package list
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s build/live/config/package-lists/smithos-base.list.chroot
+          ! grep -Eq '^[[:space:]]*$' build/live/config/package-lists/smithos-base.list.chroot
+          ! grep -Eq '^[[:space:]]*-' build/live/config/package-lists/smithos-base.list.chroot
+
+  build-image:
+    name: Build and boot-test Debian live image
+    # This job runs only on pushes to repository branches, not on fork PR code.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build and test inside Debian Trixie
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            debian:trixie \
+            bash -euxo pipefail -c '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                live-build qemu-system-x86 file coreutils git ca-certificates
+              sh scripts/build-image.sh
+              sh scripts/verify-image.sh
+              SMITHOS_QEMU_TIMEOUT=360 sh scripts/test-image-qemu.sh
+            '
+
+      - name: Upload bootstrap image and diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smithos-live-amd64
+          path: |
+            dist/
+            .build/live-amd64/config-diagnostics.txt
+            .build/live-amd64/configure.log
+            .build/live-amd64/build.log
+            .build/qemu-boot.log
+          if-no-files-found: warn
+          retention-days: 14

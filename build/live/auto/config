@@ -1,0 +1,26 @@
+#!/bin/sh
+# SmithOS bootstrap image configuration.
+# See: man lb_config and docs/adr/0002-live-image-build-system.md
+
+set -eu
+
+lb config noauto \
+    --mode debian \
+    --system live \
+    --distribution trixie \
+    --architectures amd64 \
+    --archive-areas main \
+    --binary-image iso-hybrid \
+    --debian-installer none \
+    --apt-recommends false \
+    --apt-secure true \
+    --security true \
+    --updates true \
+    --checksums sha256 \
+    --firmware-binary false \
+    --firmware-chroot false \
+    --iso-application "SmithOS Bootstrap" \
+    --iso-publisher "SmithOS Project" \
+    --iso-volume "SMITHOS_BOOTSTRAP" \
+    --bootappend-live "boot=live components hostname=smithos console=tty0 console=ttyS0,115200n8" \
+    "${@}"
