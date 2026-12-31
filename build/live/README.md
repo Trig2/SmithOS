@@ -14,6 +14,8 @@ This directory contains the initial Debian Live configuration for the SmithOS bo
 
 The explicit `lb config` arguments live in `auto/config`. The minimal package selection is in `config/package-lists/smithos-base.list.chroot`.
 
+The BIOS ISOLINUX menu is overlaid at `config/bootloaders/isolinux/isolinux.cfg`. Its five-second timeout is intentional: the upstream live-build default is zero (wait indefinitely), which makes unattended QEMU boot smoke tests stall at the boot menu.
+
 ## Build
 
 From the repository root on an amd64 Debian Trixie build host:
