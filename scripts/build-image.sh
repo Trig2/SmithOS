@@ -38,86 +38,14 @@ cp -a "$CONFIG_DIR/." "$BUILD_DIR/"
 printf '%s\n' "==> Configuring SmithOS (Debian trixie / amd64)"
 cd "$BUILD_DIR"
 
-# live-build only auto-discovers auto/config when the file is executable.
-# Invoke it explicitly so the repository configuration is applied even when
-# the checkout or archive has lost the executable bit.
+# Invoke auto/config explicitly; do not depend on its executable bit surviving checkout.
 sh ./auto/config
 
-# Refuse to build if live-build did not persist the requested release/arch.
+# Fail closed if the requested suite and architecture were not persisted.
 [ -f config/bootstrap ] || fail "live-build did not create config/bootstrap"
-grep -Eq '^LB_DISTRIBUTION="trixie"
-printf '%s\n' "==> Building image; this can take a while"
-if ! lb build > "$BUILD_DIR/build.log" 2>&1; then
-    cat "$BUILD_DIR/build.log" >&2
-    fail "live-build failed; see $BUILD_DIR/build.log"
-fi
-cat "$BUILD_DIR/build.log"
-
-IMAGE=$(find "$BUILD_DIR" -maxdepth 2 -type f -name '*.iso' -print -quit)
-[ -n "$IMAGE" ] || fail "live-build completed but no ISO artifact was found"
-
-OUTPUT="$DIST_DIR/smithos-live-amd64.iso"
-cp -- "$IMAGE" "$OUTPUT"
-(
-    cd "$DIST_DIR"
-    sha256sum smithos-live-amd64.iso > smithos-live-amd64.iso.sha256
-)
-
-GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || printf 'unknown')
-LB_VERSION=$(lb --version 2>&1 | head -n 1 || true)
-{
-    printf 'product=SmithOS bootstrap live image\n'
-    printf 'suite=trixie\n'
-    printf 'architecture=amd64\n'
-    printf 'image_builder=%s\n' "$LB_VERSION"
-    printf 'git_commit=%s\n' "$GIT_COMMIT"
-    printf 'built_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf 'artifact=%s\n' "$(basename "$OUTPUT")"
-} > "$DIST_DIR/smithos-live-amd64.manifest"
-
-printf '\n%s\n' "Build complete:"
-printf '  Image:    %s\n' "$OUTPUT"
-printf '  Checksum: %s\n' "$DIST_DIR/smithos-live-amd64.iso.sha256"
-printf '  Manifest: %s\n' "$DIST_DIR/smithos-live-amd64.manifest"
-printf '%s\n' "Next: run sh scripts/verify-image.sh and sh scripts/test-image-qemu.sh."
- config/bootstrap ||
+grep -Eq '^LB_DISTRIBUTION="trixie"$' config/bootstrap ||
     fail "live-build configuration is not pinned to Debian Trixie"
-grep -Eq '^LB_ARCHITECTURES="amd64"
-printf '%s\n' "==> Building image; this can take a while"
-if ! lb build > "$BUILD_DIR/build.log" 2>&1; then
-    cat "$BUILD_DIR/build.log" >&2
-    fail "live-build failed; see $BUILD_DIR/build.log"
-fi
-cat "$BUILD_DIR/build.log"
-
-IMAGE=$(find "$BUILD_DIR" -maxdepth 2 -type f -name '*.iso' -print -quit)
-[ -n "$IMAGE" ] || fail "live-build completed but no ISO artifact was found"
-
-OUTPUT="$DIST_DIR/smithos-live-amd64.iso"
-cp -- "$IMAGE" "$OUTPUT"
-(
-    cd "$DIST_DIR"
-    sha256sum smithos-live-amd64.iso > smithos-live-amd64.iso.sha256
-)
-
-GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || printf 'unknown')
-LB_VERSION=$(lb --version 2>&1 | head -n 1 || true)
-{
-    printf 'product=SmithOS bootstrap live image\n'
-    printf 'suite=trixie\n'
-    printf 'architecture=amd64\n'
-    printf 'image_builder=%s\n' "$LB_VERSION"
-    printf 'git_commit=%s\n' "$GIT_COMMIT"
-    printf 'built_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf 'artifact=%s\n' "$(basename "$OUTPUT")"
-} > "$DIST_DIR/smithos-live-amd64.manifest"
-
-printf '\n%s\n' "Build complete:"
-printf '  Image:    %s\n' "$OUTPUT"
-printf '  Checksum: %s\n' "$DIST_DIR/smithos-live-amd64.iso.sha256"
-printf '  Manifest: %s\n' "$DIST_DIR/smithos-live-amd64.manifest"
-printf '%s\n' "Next: run sh scripts/verify-image.sh and sh scripts/test-image-qemu.sh."
- config/bootstrap ||
+grep -Eq '^LB_ARCHITECTURES="amd64"$' config/bootstrap ||
     fail "live-build configuration is not pinned to amd64"
 
 printf '%s\n' "==> Building image; this can take a while"
