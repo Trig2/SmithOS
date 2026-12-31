@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "audit-event.schema.json",
+  "title": "Agent OS v1 security audit event",
+  "description": "Structured event emitted by a trusted Agent OS service. Schema validity alone does not establish event authenticity.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "timestamp": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "device_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "tenant_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "actor": {
+      "type": "object",
+      "properties": {
+        "principal_id": {
+          "$ref": "common.schema.json#/$defs/identifier"
+        },
+        "workload_id": {
+          "$ref": "common.schema.json#/$defs/identifier"
+        },
+        "service": {
+          "$ref": "common.schema.json#/$defs/identifier"
+        }
+      },
+      "required": ["principal_id", "workload_id", "service"],
+      "additionalProperties": false
+    },
+    "request_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "action.received",
+        "action.authorized",
+        "action.denied",
+        "action.approval_required",
+        "action.approved",
+        "action.execution_started",
+        "action.execution_succeeded",
+        "action.execution_failed",
+        "grant.issued",
+        "grant.revoked",
+        "identity.authenticated",
+        "identity.authentication_failed"
+      ]
+    },
+    "target": {
+      "$ref": "common.schema.json#/$defs/resourceTarget"
+    },
+    "policy_version": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["allow", "deny", "approval_required", "not_applicable"]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["success", "failure", "pending", "not_executed"]
+    },
+    "approval_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "trace_context": {
+      "$ref": "common.schema.json#/$defs/traceContext"
+    },
+    "reason_code": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    }
+  },
+  "required": [
+    "event_id",
+    "timestamp",
+    "device_id",
+    "actor",
+    "request_id",
+    "event_type",
+    "decision",
+    "outcome",
+    "trace_context"
+  ],
+  "additionalProperties": false,
+  "maxProperties": 16
+}
