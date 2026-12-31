@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "action-envelope.schema.json",
+  "title": "Agent OS v1 action envelope",
+  "description": "Transport-neutral request envelope. Identity and authorization are established outside this client-controlled payload.",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "target": {
+      "$ref": "common.schema.json#/$defs/resourceTarget"
+    },
+    "operation": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "operation_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "arguments": {
+      "type": "object",
+      "description": "Operation-specific payload; validate against the registered operation schema.",
+      "maxProperties": 128
+    },
+    "deadline": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "idempotency_key": {
+      "$ref": "common.schema.json#/$defs/identifier"
+    },
+    "trace_context": {
+      "$ref": "common.schema.json#/$defs/traceContext"
+    }
+  },
+  "required": [
+    "request_id",
+    "task_id",
+    "target",
+    "operation",
+    "operation_version",
+    "arguments",
+    "deadline",
+    "trace_context"
+  ],
+  "additionalProperties": false,
+  "maxProperties": 9
+}
