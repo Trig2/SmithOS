@@ -39,25 +39,31 @@ printf '%s\n' "==> Configuring SmithOS (Debian trixie / amd64)"
 cd "$BUILD_DIR"
 
 # Invoke auto/config explicitly; do not depend on its executable bit surviving checkout.
-sh ./auto/config
+if ! sh ./auto/config > "$BUILD_DIR/configure.log" 2>&1; then
+    cat "$BUILD_DIR/configure.log" >&2
+    fail "live-build configuration failed; see $BUILD_DIR/configure.log"
+fi
+cat "$BUILD_DIR/configure.log"
 
-# Preserve the effective live-build settings for CI diagnostics.
+# live-build records the suite in config/bootstrap. It reports the effective
+# architecture in its config-tree message but does not persist LB_ARCHITECTURES
+# in the generated conffiles in Debian Trixie.
 {
     printf 'Expected distribution: trixie\n'
     printf 'Expected architecture: amd64\n'
+    printf '\nEffective live-build configuration message:\n'
+    grep -E '(Creating|Updating) config tree for a debian/trixie/amd64 system' "$BUILD_DIR/configure.log" || true
     printf '\nGenerated live-build settings:\n'
-    grep -R -n -E '^LB_(DISTRIBUTION|ARCHITECTURES)=' config || true
+    grep -R -n -E '^LB_DISTRIBUTION=' config || true
     printf '\nGenerated config files:\n'
     find config -type f -print | sort
 } > "$BUILD_DIR/config-diagnostics.txt"
 cat "$BUILD_DIR/config-diagnostics.txt"
 
-# live-build stores settings in different generated config files. Validate the
-# effective tree rather than assuming both values live in config/bootstrap.
-grep -R -Eq '^LB_DISTRIBUTION="trixie"$' config ||
+grep -Eq '^LB_DISTRIBUTION="trixie"$' config/bootstrap ||
     fail "live-build configuration is not pinned to Debian Trixie; see $BUILD_DIR/config-diagnostics.txt"
-grep -R -Eq '^LB_ARCHITECTURES="amd64"$' config ||
-    fail "live-build configuration is not pinned to amd64; see $BUILD_DIR/config-diagnostics.txt"
+grep -Eq '(Creating|Updating) config tree for a debian/trixie/amd64 system' "$BUILD_DIR/configure.log" ||
+    fail "live-build did not confirm the expected Debian Trixie/amd64 target; see $BUILD_DIR/configure.log"
 
 printf '%s\n' "==> Building image; this can take a while"
 if ! lb build > "$BUILD_DIR/build.log" 2>&1; then
