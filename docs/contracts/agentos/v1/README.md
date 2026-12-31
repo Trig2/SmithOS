@@ -24,4 +24,13 @@ Transport, IPC framing, authentication handshake, policy language, operation cat
 
 ## Validation
 
-The files are standard JSON Schema Draft 2020-12 documents. Validate them with a Draft 2020-12-capable validator and add positive and negative fixtures before runtime adoption.
+From the repository root, install the test-only dependency and run:
+
+```sh
+python3 -m pip install -r requirements-test.txt
+python3 scripts/test-agentos-contracts.py
+```
+
+The test runner checks each schema against Draft 2020-12 and evaluates positive and negative fixtures with format checking enabled. The fixtures cover valid action and audit envelopes, unknown fields, missing required fields, malformed trace context, malformed resource targets, invalid timestamps, unknown event types, and incomplete audit actors.
+
+Schema validation is only a structural gate. It does not test IPC authentication, authorization policy, deadline enforcement at runtime, audit authenticity, or operation-specific argument schemas.
