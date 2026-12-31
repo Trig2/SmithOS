@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Positive and negative fixtures for Agent OS v1 request and audit envelopes.",
+  "cases": [
+    {
+      "name": "valid action request",
+      "schema": "action-envelope",
+      "valid": true,
+      "document": {
+        "request_id": "req-001",
+        "task_id": "task-001",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {
+          "path": "docs/README.md"
+        },
+        "deadline": "2026-12-31T23:59:59Z",
+        "idempotency_key": "idem-001",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject unknown action field",
+      "schema": "action-envelope",
+      "valid": false,
+      "document": {
+        "request_id": "req-002",
+        "task_id": "task-002",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {
+          "path": "docs/README.md"
+        },
+        "deadline": "2026-12-31T23:59:59Z",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        },
+        "caller_is_admin": true
+      }
+    },
+    {
+      "name": "reject missing task identifier",
+      "schema": "action-envelope",
+      "valid": false,
+      "document": {
+        "request_id": "req-003",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {},
+        "deadline": "2026-12-31T23:59:59Z",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject malformed trace context",
+      "schema": "action-envelope",
+      "valid": false,
+      "document": {
+        "request_id": "req-004",
+        "task_id": "task-004",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {},
+        "deadline": "2026-12-31T23:59:59Z",
+        "trace_context": {
+          "traceparent": "not-a-trace"
+        }
+      }
+    },
+    {
+      "name": "reject malformed resource target",
+      "schema": "action-envelope",
+      "valid": false,
+      "document": {
+        "request_id": "req-005",
+        "task_id": "task-005",
+        "target": {
+          "kind": "workspace"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {},
+        "deadline": "2026-12-31T23:59:59Z",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject invalid deadline format",
+      "schema": "action-envelope",
+      "valid": false,
+      "document": {
+        "request_id": "req-006",
+        "task_id": "task-006",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "operation": "file.read",
+        "operation_version": 1,
+        "arguments": {},
+        "deadline": "not-a-timestamp",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "valid authorization audit event",
+      "schema": "audit-event",
+      "valid": true,
+      "document": {
+        "event_id": "evt-001",
+        "timestamp": "2026-12-31T23:59:59Z",
+        "device_id": "device-001",
+        "tenant_id": "tenant-001",
+        "actor": {
+          "principal_id": "user-001",
+          "workload_id": "agent-001",
+          "service": "governance"
+        },
+        "request_id": "req-001",
+        "task_id": "task-001",
+        "event_type": "action.authorized",
+        "target": {
+          "kind": "workspace",
+          "id": "workspace-001"
+        },
+        "policy_version": "policy-v1",
+        "decision": "allow",
+        "outcome": "pending",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject unknown audit event type",
+      "schema": "audit-event",
+      "valid": false,
+      "document": {
+        "event_id": "evt-002",
+        "timestamp": "2026-12-31T23:59:59Z",
+        "device_id": "device-001",
+        "actor": {
+          "principal_id": "user-001",
+          "workload_id": "agent-001",
+          "service": "governance"
+        },
+        "request_id": "req-002",
+        "event_type": "action.superuser_override",
+        "decision": "allow",
+        "outcome": "success",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject incomplete audit actor",
+      "schema": "audit-event",
+      "valid": false,
+      "document": {
+        "event_id": "evt-003",
+        "timestamp": "2026-12-31T23:59:59Z",
+        "device_id": "device-001",
+        "actor": {
+          "principal_id": "user-001",
+          "workload_id": "agent-001"
+        },
+        "request_id": "req-003",
+        "event_type": "action.denied",
+        "decision": "deny",
+        "outcome": "not_executed",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      }
+    },
+    {
+      "name": "reject client-injected audit field",
+      "schema": "audit-event",
+      "valid": false,
+      "document": {
+        "event_id": "evt-004",
+        "timestamp": "2026-12-31T23:59:59Z",
+        "device_id": "device-001",
+        "actor": {
+          "principal_id": "user-001",
+          "workload_id": "agent-001",
+          "service": "governance"
+        },
+        "request_id": "req-004",
+        "event_type": "action.denied",
+        "decision": "deny",
+        "outcome": "not_executed",
+        "trace_context": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        },
+        "signature_verified": true
+      }
+    }
+  ]
+}
