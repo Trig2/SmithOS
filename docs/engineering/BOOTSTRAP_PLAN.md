@@ -2,7 +2,7 @@
 
 **Milestone:** SMITHOS-BOOTSTRAP-002  
 **Phase:** Foundation  
-**Status:** Planned; no image has been built yet
+**Status:** Initial build configuration and scripts implemented; image build and boot validation pending
 
 ## Objective
 
@@ -19,65 +19,81 @@ Create the first bootable SmithOS base image from Debian Stable using a repeatab
 | Runtime desktop | Not selected | Keep first image minimal |
 | Installer | Not selected | First prove bootable live image |
 | Package repository | Not selected | Do not invent a production update channel |
+| Firmware | Excluded from prototype | Revisit licensing and hardware-coverage trade-offs |
 | AI runtime | Excluded | Base OS must operate without AI |
 
-The current Debian Stable release and build-tool availability were checked against Debian's release and package information on 2026-12-31. The supporting build-system decision is recorded in [ADR-0002](../adr/0002-live-image-build-system.md).
+Debian 13.8 "Trixie" is the current stable point release as of 2026-12-31. Debian's published lifecycle currently lists full support through 2028-08-09 and LTS through 2030-06-30; SmithOS must not represent that as its own independent LTS commitment. See the [Debian release information](https://www.debian.org/releases/trixie/). The supporting build-system decision is recorded in [ADR-0002](../adr/0002-live-image-build-system.md).
 
-## Proposed repository layout
+## Repository implementation
 
 ```text
-build/
-  live/
-    README.md
-    auto/
-      config
-    config/
-      package-lists/
-      hooks/
-      includes.chroot/
+build/live/
+  README.md
+  auto/config
+  config/package-lists/smithos-base.list.chroot
 scripts/
   build-image.sh
   verify-image.sh
-docs/
-  adr/
-  architecture/
-  engineering/
-tests/
-  image/
+  test-image-qemu.sh
+.gitignore
 ```
 
-This is a target layout, not a claim that all directories or scripts already exist. Add only files required by the next tested increment.
+Generated files are kept out of Git:
+
+- `.build/live-amd64/`: live-build work directory and logs
+- `dist/`: ISO, checksum, and build manifest
+
+## Implemented build configuration
+
+- `auto/config` explicitly selects Trixie, amd64, hybrid ISO, no installer, and the main archive component.
+- Firmware is excluded until the project makes a documented redistribution decision.
+- Package recommendations are disabled to keep the initial image lean.
+- The package list includes the kernel, Debian Live runtime, systemd integration, and basic diagnostic/network utilities.
+- No desktop, Agent OS, Agent Smith, or cloud-management components are included.
+
+## Build and validation commands
+
+On an amd64 Debian Trixie host:
+
+```sh
+sudo apt update
+sudo apt install live-build qemu-system-x86 coreutils file git sudo
+sh scripts/build-image.sh
+sh scripts/verify-image.sh
+sh scripts/test-image-qemu.sh
+```
+
+The build script records the source commit, build-tool version, suite, architecture, timestamp, and artifact name. It creates a SHA-256 checksum. The QEMU test boots with a serial console and checks for the systemd multi-user target or a login prompt.
 
 ## Work sequence
 
-### 1. Build host and toolchain
+### 1. Build host and toolchain — implemented, not yet exercised
 - Document supported build-host environment.
 - Install and record the Debian `live-build` version.
-- Require clean working tree and explicit build parameters.
-- Keep privileged build steps visible; do not run arbitrary build scripts as root without review.
+- Keep privileged build steps visible.
+- Fail the build if live-build returns a non-zero status.
 
-### 2. Minimal image configuration
+### 2. Minimal image configuration — implemented, pending live-build validation
 - Pin suite to `trixie`.
 - Set architecture to `amd64`.
 - Use a minimal package selection.
-- Keep firmware selection explicit and documented.
-- Avoid desktop, proprietary drivers, agent services, and custom kernel changes in the first image.
+- Keep firmware selection explicit.
+- Avoid desktop, proprietary drivers, agent services, and custom kernel changes.
 
-### 3. Build orchestration
+### 3. Build orchestration — implemented, pending execution
 - Provide one documented entry point.
-- Fail fast on missing dependencies or invalid configuration.
-- Store output outside source-controlled configuration where practical.
-- Emit build metadata: Git commit, suite, architecture, package list, build-tool version, and build timestamp.
+- Store output outside source-controlled configuration.
+- Emit build metadata and SHA-256 checksum.
 - Never embed secrets or credentials in image configuration.
 
-### 4. Image validation
-- Verify artifact type, size, and checksum.
+### 4. Image validation — scripts implemented, tests pending
+- Verify artifact presence, type, size, and checksum.
 - Boot the image in QEMU using a documented machine profile.
-- Confirm kernel reaches userspace and systemd reaches its expected target.
-- Capture serial/console output and test logs.
+- Confirm systemd reaches its multi-user target.
+- Capture serial output and build logs.
 - Treat a successful build as distinct from a successful boot test.
 
-### 5. Release foundations
+### 5. Release foundations — not started
 Only after the image boots reliably:
 - decide installer strategy and partitioning;
 - decide firmware and Secure Boot signing policy;
@@ -88,14 +104,15 @@ Only after the image boots reliably:
 
 ## Definition of done for this milestone
 
-- [ ] Build configuration is committed and documented.
+- [x] Build configuration is committed.
+- [x] Build and verification entry points are documented.
 - [ ] A clean build completes on the documented host.
-- [ ] The output is a bootable amd64 image.
+- [ ] The output boots as an amd64 image.
 - [ ] QEMU boot smoke test passes.
-- [ ] Build manifest and SHA-256 checksum are produced.
+- [x] Build manifest and SHA-256 generation are implemented.
 - [ ] No AI service is required for boot or core OS operation.
 - [ ] Known limitations are documented.
-- [ ] No production, security-certification, or reproducibility claim is made without evidence.
+- [x] No production, security-certification, or reproducibility claim is made.
 
 ## Explicit non-goals
 
@@ -108,8 +125,8 @@ Only after the image boots reliably:
 
 ## Risks to resolve
 
-1. **Firmware:** choose a defensible default and document redistribution/licensing implications.
-2. **Reproducibility:** control package repository snapshots, timestamps, and build dependencies before making claims.
+1. **Firmware:** the prototype excludes firmware; physical hardware coverage will be limited.
+2. **Reproducibility:** package repository state and build timestamps are not yet pinned to an immutable snapshot.
 3. **Support lifecycle:** Debian's support window is not automatically equivalent to a SmithOS enterprise LTS promise.
 4. **Architecture:** amd64-first is a delivery sequence; arm64 remains a planned target requiring real hardware and virtualisation tests.
 5. **Installer:** a live image is not by itself a complete installed-system delivery path.
