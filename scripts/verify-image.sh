@@ -18,8 +18,11 @@ fail() {
 command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"
 command -v file >/dev/null 2>&1 || fail "file is required"
 
-printf 'Artifact: '
-file "$IMAGE"
+IMAGE_TYPE=$(file -b "$IMAGE")
+printf 'Artifact type: %s\n' "$IMAGE_TYPE"
+printf '%s\n' "$IMAGE_TYPE" | grep -Eiq 'ISO 9660|DOS/MBR boot sector' ||
+    fail "artifact does not look like a hybrid ISO image"
+
 (
     cd "$(dirname -- "$IMAGE")"
     sha256sum --check "$(basename -- "$CHECKSUM_FILE")"
