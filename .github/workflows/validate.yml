@@ -70,6 +70,7 @@ jobs:
           path: |
             dist/
             .build/live-amd64/config-diagnostics.txt
+            .build/live-amd64/configure.log
             .build/live-amd64/build.log
             .build/qemu-boot.log
           if-no-files-found: warn
