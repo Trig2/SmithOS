@@ -1,0 +1,36 @@
+name: Validate
+
+on:
+  push:
+    branches:
+      - main
+      - "bootstrap/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: POSIX shell syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n build/live/auto/config
+          sh -n scripts/build-image.sh
+          sh -n scripts/verify-image.sh
+          sh -n scripts/test-image-qemu.sh
+
+      - name: Validate package list
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s build/live/config/package-lists/smithos-base.list.chroot
+          ! grep -Eq '^[[:space:]]*$' build/live/config/package-lists/smithos-base.list.chroot
+          ! grep -Eq '^[[:space:]]*-' build/live/config/package-lists/smithos-base.list.chroot
