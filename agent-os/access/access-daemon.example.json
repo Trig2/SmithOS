@@ -1,0 +1,22 @@
+{
+  "peers": [
+    {
+      "uid": 1001,
+      "gid": 1001,
+      "subject": "workload:example-tool-runner",
+      "tenant_id": "tenant-example",
+      "workload_type": "tool_runner",
+      "runtime_instance_id": "runtime-example"
+    }
+  ],
+  "policy": [
+    {
+      "principal_id": "user:example",
+      "workload_subject": "workload:example-tool-runner",
+      "tenant_id": "tenant-example",
+      "action": "files.read",
+      "resource_type": "file",
+      "resource_id": "example-file"
+    }
+  ]
+}
