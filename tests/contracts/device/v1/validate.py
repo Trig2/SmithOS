@@ -16,6 +16,7 @@ CASES = [
     ("device-enrollment-proof.schema.json", "valid-enrollment-proof.json", True),
     ("device-enrollment-proof.schema.json", "invalid-enrollment-proof-replay-fields.json", False),
     ("device-record.schema.json", "valid-device-record.json", True),
+    ("device-record.schema.json", "invalid-device-record-client-authority.json", False),
     ("device-inventory-snapshot.schema.json", "valid-inventory-snapshot.json", True),
     ("device-inventory-snapshot.schema.json", "invalid-inventory-snapshot-private-data.json", False),
 ]
