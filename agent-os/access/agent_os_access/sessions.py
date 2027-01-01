@@ -164,6 +164,26 @@ class SessionService:
                 (now, _digest(token)),
             )
 
+    def revoke_principal(self, *, tenant_id: str, principal_id: str) -> int:
+        """Revoke every active session for one tenant-qualified principal.
+
+        This is a trusted server-side administrative operation. It accepts no
+        browser token and must only be called after an administrator-authorized
+        identity lifecycle decision.
+        """
+        if (not isinstance(tenant_id, str) or not tenant_id
+                or not isinstance(principal_id, str) or not principal_id):
+            raise SessionError("invalid_principal_scope")
+        now = int(self.clock())
+        with self._connect() as db:
+            changed = db.execute(
+                """UPDATE human_sessions SET revoked_at = ?
+                WHERE tenant_id = ? AND principal_id = ? AND revoked_at IS NULL
+                  AND expires_at > ?""",
+                (now, tenant_id, principal_id, now),
+            ).rowcount
+        return changed
+
     def rotate(self, token: str, *, csrf_token: str) -> SessionCredentials:
         session = self.verify_csrf(token, csrf_token)
         now = int(self.clock())
