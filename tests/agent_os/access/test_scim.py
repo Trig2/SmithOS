@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_os_access.identity import IdentityAuthorizationService
 from agent_os_access.lifecycle import IdentityLifecycleService
 from agent_os_access.sessions import SessionError, SessionService
-from agent_os_access.scim import SCIMCredentialStore, SCIMUserAPI
+from agent_os_access.scim import SCIMCredentialStore, SCIMGroupAPI, SCIMUserAPI
 
 
 class SCIMUserAPITests(unittest.TestCase):
@@ -132,3 +132,100 @@ class SCIMUserAPITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SCIMGroupAPITests(SCIMUserAPITests):
+    def setUp(self):
+        super().setUp()
+        self.identity.create_role(
+            self._admin_context(), "engineering", "Engineering"
+        )
+        self.groups = SCIMGroupAPI(
+            self.credentials, self.identity,
+            role_mappings={"engineering": "engineering"},
+        )
+
+    def _admin_context(self):
+        from agent_os_access.identity import AdminContext
+        return AdminContext("scim-provisioner", "tenant-a", int(self.clock()))
+
+    def group_request(self, method, path="/scim/v2/Groups", body=None, token=None):
+        raw = b"" if body is None else json.dumps(body).encode()
+        environ = {
+            "REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": "",
+            "CONTENT_LENGTH": str(len(raw)) if method in ("POST", "PUT") else "",
+            "wsgi.input": io.BytesIO(raw),
+            "HTTP_AUTHORIZATION": "Bearer " + (self.token if token is None else token),
+        }
+        result = {}
+        def start_response(status, headers):
+            result["status"] = int(status.split()[0])
+        payload = b"".join(self.groups(environ, start_response))
+        result["body"] = json.loads(payload) if payload else None
+        return result
+
+    def _create_user(self, external, username):
+        result = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": external, "userName": username,
+        })
+        self.assertEqual(result["status"], 201)
+        return result["body"]["id"]
+
+    def test_group_membership_applies_only_trusted_role_mapping(self):
+        user_id = self._create_user("ext-eng", "engineer-one")
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "entra-engineering", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(created["status"], 201)
+        decision = self.identity.authorize(
+            tenant_id="tenant-a", principal_id="engineer-one", permission="engineering.build"
+        )
+        self.assertEqual(decision.reason, "permission_not_granted")
+        self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
+        decision = self.identity.authorize(
+            tenant_id="tenant-a", principal_id="engineer-one", permission="engineering.build"
+        )
+        self.assertTrue(decision.allowed)
+
+    def test_unmapped_group_does_not_grant_any_role(self):
+        user_id = self._create_user("ext-ops", "ops-user")
+        result = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "entra-ops", "displayName": "operations",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(result["status"], 201)
+        self.assertEqual(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="ops-user", permission="engineering.build"
+        ).reason, "permission_not_granted")
+
+    def test_group_members_are_tenant_scoped(self):
+        user_id = self._create_user("ext-a", "tenant-a-user")
+        tenant_b = self.credentials.issue("tenant-b")
+        result = self.group_request("POST", token=tenant_b, body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "group-b", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(result["status"], 400)
+
+    def test_group_delete_revokes_mapped_role(self):
+        user_id = self._create_user("ext-delete", "delete-user")
+        self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "delete-group", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(created["status"], 201)
+        self.assertTrue(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="delete-user", permission="engineering.build"
+        ).allowed)
+        deleted = self.group_request("DELETE", path="/scim/v2/Groups/" + created["body"]["id"])
+        self.assertEqual(deleted["status"], 204)
+        self.assertEqual(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="delete-user", permission="engineering.build"
+        ).reason, "permission_not_granted")
