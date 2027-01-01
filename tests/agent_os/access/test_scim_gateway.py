@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_os_access.scim import SCIMCredentialStore
+from agent_os_access.scim import SCIMCredentialStore, SCIMError
 from agent_os_access.scim_gateway import SCIMMountedApplication
 
 
@@ -65,7 +65,7 @@ class SCIMCredentialProvisioningTests(unittest.TestCase):
             store.provision(first, "tenant-a")
             self.assertEqual(store.authenticate(first, "scim.read"), "tenant-a")
             store.provision(second, "tenant-a")
-            with self.assertRaises(Exception):
+            with self.assertRaises(SCIMError):
                 store.authenticate(first, "scim.read")
             self.assertEqual(store.authenticate(second, "scim.read"), "tenant-a")
 
