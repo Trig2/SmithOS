@@ -27,6 +27,6 @@ jobs:
       - name: Install OIDC verification dependency
         run: python3 -m pip install -r agent-os/access/requirements-oidc.txt
       - name: Run Access Service administration tests
-        run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+        run: PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
       - name: Check Python syntax
         run: python3 -m compileall -q agent-os/access/agent_os_access tests/agent_os/access
