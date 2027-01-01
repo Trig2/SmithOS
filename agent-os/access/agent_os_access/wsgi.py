@@ -73,7 +73,7 @@ def create_application():
             raise RuntimeError("validated OIDC subject is missing")
         return tenant_map.get(issuer + "|" + subject, "")
 
-    client_secret = _read_credential("oidc-client-secret", required=False)
+    client_secret = _read_credential("oidc-client-secret", required=True)
     fernet_key = _read_credential("transaction-fernet-key", required=True)
     oidc = OIDCClient(
         OIDCConfig(
