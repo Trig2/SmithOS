@@ -322,3 +322,29 @@ class DeviceCertificateAuthority:
                 "FROM device_certificates WHERE device_id=? ORDER BY issued_at DESC", (device_uuid,)
             ).fetchall()
         return [dict(row) for row in rows]
+
+
+class _VerificationOnlySigner:
+    def __init__(self, issuer_certificate: x509.Certificate):
+        self._issuer_certificate = issuer_certificate
+
+    @property
+    def issuer_certificate(self) -> x509.Certificate:
+        return self._issuer_certificate
+
+    def sign(self, builder):
+        raise CertificateDenied("certificate_issuance_not_configured")
+
+
+class DeviceCertificateVerifier:
+    """Read-only certificate verifier for mTLS ingress; has no signing capability."""
+
+    def __init__(self, database: str | Path, fleet: DeviceFleetService,
+                 issuer_certificate: x509.Certificate, *,
+                 clock=lambda: datetime.now(timezone.utc)):
+        self._authority = DeviceCertificateAuthority(
+            database, fleet, _VerificationOnlySigner(issuer_certificate), clock=clock
+        )
+
+    def authenticate(self, certificate_pem: str) -> DeviceAuthContext:
+        return self._authority.authenticate(certificate_pem)

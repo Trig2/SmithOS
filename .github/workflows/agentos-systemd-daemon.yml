@@ -61,3 +61,25 @@ jobs:
           }
           EOF
           sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
+
+      - name: Validate dedicated device mTLS virtual host
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/device-ca.key" -out "$tmp/device-ca.pem" -subj "/CN=SmithOS CI Device CA" -days 1 -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+          openssl req -newkey rsa:2048 -nodes -keyout "$tmp/server.key" -out "$tmp/server.csr" -subj "/CN=fleet-ingest.example.com"
+          openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/device-ca.pem" -CAkey "$tmp/device-ca.key" -CAcreateserial -out "$tmp/server.crt" -days 1 -sha256
+          sed \
+            -e "s|/etc/letsencrypt/live/fleet-ingest.example.com/fullchain.pem|$tmp/server.crt|g" \
+            -e "s|/etc/letsencrypt/live/fleet-ingest.example.com/privkey.pem|$tmp/server.key|g" \
+            -e "s|/etc/smithos-identity/device-ca.pem|$tmp/device-ca.pem|g" \
+            packaging/nginx/smithos-device-mtls-ingest.conf.example > "$tmp/device-mtls.conf"
+          cat > "$tmp/nginx.conf" <<EOF
+          pid $tmp/nginx.pid;
+          error_log stderr;
+          events {}
+          http {
+            include $tmp/device-mtls.conf;
+          }
+          EOF
+          sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"

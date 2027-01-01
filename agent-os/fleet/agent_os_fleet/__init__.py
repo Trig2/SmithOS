@@ -1,8 +1,9 @@
 """SmithOS Enterprise Device & Fleet Management services."""
 from .certificates import (
     CertificateDenied, CertificateInvalid, CertificateResult,
-    CertificateSigner, DeviceCertificateAuthority,
+    CertificateSigner, DeviceCertificateAuthority, DeviceCertificateVerifier,
 )
+from .inventory_api import FleetInventoryAPI
 from .service import (
     DeviceAuthContext, DeviceFleetService, FleetAdminContext, FleetDenied,
     FleetError, FleetInvalid,
@@ -10,7 +11,7 @@ from .service import (
 
 __all__ = [
     "CertificateDenied", "CertificateInvalid", "CertificateResult",
-    "CertificateSigner", "DeviceCertificateAuthority", "DeviceAuthContext",
-    "DeviceFleetService", "FleetAdminContext", "FleetDenied", "FleetError",
+    "CertificateSigner", "DeviceCertificateAuthority", "DeviceCertificateVerifier", "DeviceAuthContext",
+    "DeviceFleetService", "FleetInventoryAPI", "FleetAdminContext", "FleetDenied", "FleetError",
     "FleetInvalid",
 ]
