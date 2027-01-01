@@ -145,15 +145,16 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
         if len(os.fsencode(path)) >= 104:
             raise ValueError("Unix socket path is too long")
         parent = path.parent
-        parent_stat = parent.stat()
-        if not stat.S_ISDIR(parent_stat.st_mode) or parent.is_symlink():
-            raise ValueError("socket parent must be a real directory")
-        if parent_stat.st_uid != os.geteuid():
-            raise PermissionError("socket parent must be owned by the service user")
-        if parent_stat.st_mode & 0o022:
-            raise PermissionError("socket parent must not be group- or world-writable")
-        if path.exists() or path.is_symlink():
-            raise FileExistsError("refusing to replace an existing socket path")
+        if listening_socket is None:
+            parent_stat = parent.stat()
+            if not stat.S_ISDIR(parent_stat.st_mode) or parent.is_symlink():
+                raise ValueError("socket parent must be a real directory")
+            if parent_stat.st_uid != os.geteuid():
+                raise PermissionError("socket parent must be owned by the service user")
+            if parent_stat.st_mode & 0o022:
+                raise PermissionError("socket parent must not be group- or world-writable")
+            if path.exists() or path.is_symlink():
+                raise FileExistsError("refusing to replace an existing socket path")
         self.socket_path = path
         self.access_service = access_service
         self.peer_resolver = peer_resolver
