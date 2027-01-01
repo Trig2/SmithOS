@@ -19,7 +19,7 @@ the service on first connection and owns the listening socket across daemon rest
 
 Start from `access-daemon.example.json`. Copy it to `/etc/agent-os/access-daemon.json`,
 replace the example values, and ensure root ownership and mode 0640 or stricter.
-Every peer UID must be unique. The kernel supplies PID/UID/GID through SO_PEERCRED;
+Every peer UID must be unique; the configured GID must also match the kernel-reported peer GID. The kernel supplies PID/UID/GID through SO_PEERCRED;
 the request body cannot assert identity. The current resolver maps UID to a configured
 workload and deliberately denies unknown UIDs.
 
