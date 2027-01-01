@@ -97,6 +97,40 @@ class DeviceEnrollmentAgentTests(unittest.TestCase):
         with self.assertRaises(EnrollmentProtocolError):
             agent.enroll("sos_enroll_"+"A"*32,device_label="test-device")
 
+    def test_certificate_install_checks_trust_and_key_binding(self):
+        now=datetime.now(timezone.utc)
+        ca_key=ed25519.Ed25519PrivateKey.generate()
+        ca_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"SmithOS Test CA")])
+        issuer=(x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+            .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before((now-timedelta(days=1)).replace(tzinfo=None))
+            .not_valid_after((now+timedelta(days=365)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True,path_length=0),critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True,content_commitment=False,
+                key_encipherment=False,data_encipherment=False,key_agreement=False,
+                key_cert_sign=True,crl_sign=True,encipher_only=None,decipher_only=None),critical=True)
+            .sign(ca_key,algorithm=None))
+        device_id=str(uuid.uuid4())
+        leaf=(x509.CertificateBuilder().subject_name(x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME,"SmithOS Device")]))
+            .issuer_name(ca_name).public_key(self.provider.key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before((now-timedelta(minutes=1)).replace(tzinfo=None))
+            .not_valid_after((now+timedelta(days=7)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True,content_commitment=False,
+                key_encipherment=False,data_encipherment=False,key_agreement=False,
+                key_cert_sign=False,crl_sign=False,encipher_only=None,decipher_only=None),critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),critical=False)
+            .add_extension(x509.SubjectAlternativeName([
+                x509.UniformResourceIdentifier("urn:smithos:device:"+device_id)]),critical=False)
+            .sign(ca_key,algorithm=None))
+        pem=leaf.public_bytes(serialization.Encoding.PEM).decode()
+        agent=DeviceEnrollmentAgent(self.provider,self.transport,platform="smithos-linux",
+            agent_version="0.1.0",trusted_issuer=issuer)
+        agent.install_certificate(pem,device_id=device_id)
+        self.assertEqual(self.provider.certificate_pem(),pem)
+
     def test_certificate_install_requires_configured_trust_anchor(self):
         with self.assertRaises(EnrollmentProtocolError):
             self.agent.install_certificate("not a certificate",device_id=str(uuid.uuid4()))
