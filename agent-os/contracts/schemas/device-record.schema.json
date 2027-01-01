@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/device-record.schema.json",
+  "title": "SmithOS Device Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "device_id", "platform", "lifecycle_state", "created_at", "updated_at"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "device_id": {"type": "string", "format": "uuid"},
+    "platform": {"enum": ["smithos-linux", "windows", "macos", "android"]},
+    "lifecycle_state": {"enum": ["pending", "active", "suspended", "revoked"]},
+    "device_label": {"type": "string", "minLength": 1, "maxLength": 128},
+    "key_thumbprint": {"type": "string", "pattern": "^[A-Fa-f0-9]{64}$"},
+    "certificate_serial": {"type": "string", "maxLength": 128},
+    "assurance_level": {"enum": ["hardware-backed", "software-backed", "unknown"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "last_seen_at": {"type": "string", "format": "date-time"}
+  }
+}
