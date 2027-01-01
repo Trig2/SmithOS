@@ -7,7 +7,7 @@ configured issuer key; they must never receive or export issuer private bytes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 import uuid
 from typing import Protocol
 
@@ -31,6 +31,7 @@ def _is_single_der_value(value: bytes) -> bool:
 
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, padding, rsa
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ObjectIdentifier
 
@@ -45,7 +46,9 @@ class CertificateExtensionSpec:
 
     def __post_init__(self) -> None:
         try:
-            ObjectIdentifier(self.oid)
+            parsed_oid = ObjectIdentifier(self.oid)
+            if parsed_oid.dotted_string != self.oid:
+                raise ValueError("noncanonical_oid")
         except (TypeError, ValueError) as exc:
             raise ValueError("invalid_extension_oid") from exc
         if not isinstance(self.critical, bool):
@@ -82,7 +85,7 @@ class CertificateSigningRequest:
         try:
             issuer = x509.load_der_x509_certificate(self.issuer_certificate_der)
             serialization.load_der_public_key(self.device_public_key_spki_der)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
             raise ValueError("invalid_public_certificate_input") from exc
         if not isinstance(self.device_id, str):
             raise ValueError("invalid_device_id")
@@ -92,8 +95,9 @@ class CertificateSigningRequest:
             raise ValueError("invalid_device_id") from exc
         if canonical_id != self.device_id:
             raise ValueError("device_id_must_be_canonical_uuid")
-        if not isinstance(self.subject_rfc4514, str) or not 1 <= len(self.subject_rfc4514) <= 1024:
-            raise ValueError("invalid_certificate_subject")
+        expected_subject = f"CN=SmithOS Device {canonical_id}"
+        if self.subject_rfc4514 != expected_subject:
+            raise ValueError("certificate_subject_must_match_device_identity")
         if (not isinstance(self.serial_number, int) or isinstance(self.serial_number, bool)
                 or self.serial_number <= 0 or self.serial_number.bit_length() > 159):
             raise ValueError("certificate_serial_out_of_bounds")
@@ -113,6 +117,22 @@ class CertificateSigningRequest:
             raise ValueError("duplicate_certificate_extension_oid")
         if issuer.subject != issuer.issuer:
             raise ValueError("issuer_certificate_must_be_self_issued")
+        issuer_key = issuer.public_key()
+        try:
+            if isinstance(issuer_key, rsa.RSAPublicKey):
+                issuer_key.verify(issuer.signature, issuer.tbs_certificate_bytes,
+                                  padding.PKCS1v15(), issuer.signature_hash_algorithm)
+            elif isinstance(issuer_key, ec.EllipticCurvePublicKey):
+                issuer_key.verify(issuer.signature, issuer.tbs_certificate_bytes,
+                                  ec.ECDSA(issuer.signature_hash_algorithm))
+            elif isinstance(issuer_key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+                issuer_key.verify(issuer.signature, issuer.tbs_certificate_bytes)
+            else:
+                raise ValueError("unsupported_issuer_signature_key")
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("issuer_certificate_must_be_self_signed") from exc
 
 
 class CertificateSigningAdapter(Protocol):
