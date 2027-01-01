@@ -655,7 +655,7 @@ class SCIMUserAPI:
             correlation_id = str(uuid.uuid4())
             audit = {"credential_id": credential_id, "correlation_id": correlation_id}
             resource_type = "User"
-            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "deactivate"}.get(method, "patch")
+            audit_operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "deactivate"}.get(method, "patch")
             resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Users" else None
             original_start_response = start_response
             def correlated_start_response(status, headers, exc_info=None):
@@ -806,10 +806,10 @@ class SCIMUserAPI:
                 return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
             return self._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
-            if "tenant" in locals() and "audit" in locals() and operation in {"create", "replace", "patch", "delete"}:
+            if "tenant" in locals() and "audit" in locals() and audit_operation in {"create", "replace", "patch", "deactivate", "delete"}:
                 try:
                     self.credentials.record_failed_mutation(
-                        tenant, credential_id, resource_type, resource_id, operation,
+                        tenant, credential_id, resource_type, resource_id, audit_operation,
                         correlation_id, exc.status,
                     )
                 except Exception:
@@ -820,7 +820,7 @@ class SCIMUserAPI:
             error = SCIMError(400, "invalidValue", "Invalid SCIM request")
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 400)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 400)
                 except Exception:
                     _LOG.error("SCIM failure audit write failed")
                     error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
@@ -829,7 +829,7 @@ class SCIMUserAPI:
             error = SCIMError(403, "forbidden", "SCIM provisioning is not authorized")
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 403)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 403)
                 except Exception:
                     _LOG.error("SCIM failure audit write failed")
                     error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
@@ -837,7 +837,7 @@ class SCIMUserAPI:
         except Exception:
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 500)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 500)
                 except Exception:
                     _LOG.error("SCIM failure audit write failed")
             return self._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
@@ -967,7 +967,7 @@ class SCIMGroupAPI:
             correlation_id = str(uuid.uuid4())
             audit = {"credential_id": credential_id, "correlation_id": correlation_id}
             resource_type = "Group"
-            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
+            audit_operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
             resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Groups" else None
             original_start_response = start_response
             def correlated_start_response(status, headers, exc_info=None):
