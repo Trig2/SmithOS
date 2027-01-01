@@ -1,0 +1,34 @@
+# Agent OS Access Service v0.1
+
+This directory contains the first executable reference implementation of the Agent OS Access boundary.
+
+## Included
+
+- SQLite-backed workload registry.
+- Bounded delegation issuance.
+- Execution-time workload, tenant, audience, scope, expiry, operation-count, and policy checks.
+- Delegation revocation.
+- Tenant-filtered audit events.
+- Standard-library unit tests.
+
+## Run tests
+
+From the repository root:
+
+```sh
+PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+```
+
+Python 3.10+ is required. No third-party Python package is required.
+
+## Security boundary and limitations
+
+This is an in-process reference service, not a production-ready daemon or remote API.
+
+The caller must construct `ProvisioningContext`, `AuthenticatedUser`, and `WorkloadIdentity` only after authenticating the real principal through a trusted adapter. These dataclasses are not credentials and must never be accepted directly from an untrusted HTTP request or model output.
+
+The injected policy evaluator is mandatory and is called both when issuing a delegation and at execution time. Production integration must connect it to the Agent OS Access/Governance policy engine and fail closed if policy evaluation is unavailable.
+
+This version does not implement cryptographic workload credentials, OIDC verification, peer-credential IPC, network transport, approval UX, tamper-evident audit storage, or multi-process deployment hardening. Do not expose this module directly to an untrusted network. Those capabilities require separate reviewed work.
+
+The database contains security-sensitive identity and audit state. Production deployments must set restrictive filesystem permissions, protect backups, define retention, and evaluate encryption-at-rest requirements.
