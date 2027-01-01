@@ -183,36 +183,6 @@ class SCIMCredentialStore:
                 (digest, tenant_id, scope_value, int(self.clock())),
             )
 
-    def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
-        """Register a deployment-injected bearer secret without storing it."""
-        if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
-            raise ValueError("invalid_scim_token")
-        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
-            raise ValueError("invalid_tenant_id")
-        if not isinstance(scopes, (tuple, list)) or not scopes or any(
-            scope not in ("scim.read", "scim.write") for scope in scopes
-        ):
-            raise ValueError("invalid_scim_scopes")
-        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
-        scope_value = " ".join(sorted(set(scopes)))
-        with self._connect() as db:
-            row = db.execute(
-                "SELECT tenant_id,scopes,revoked_at FROM scim_credentials WHERE token_digest=?",
-                (digest,),
-            ).fetchone()
-            if row is not None:
-                if row["tenant_id"] != tenant_id or row["scopes"] != scope_value or row["revoked_at"] is not None:
-                    raise ValueError("scim_credential_conflict")
-                return
-            db.execute(
-                "UPDATE scim_credentials SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
-                (int(self.clock()), tenant_id),
-            )
-            db.execute(
-                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
-                (digest, tenant_id, scope_value, int(self.clock())),
-            )
-
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
@@ -699,6 +669,27 @@ class SCIMUserAPI:
                             else:
                                 updated_name = self._normalize_name(value)
                                 name = {**name, **updated_name} if op_name == "add" else updated_name
+                        elif re.fullmatch(r'emails\\[type eq "[^"\\r\\n]{1,64}"\\]\\.value', path_value, re.IGNORECASE):
+                            selector = re.fullmatch(r'emails\\[type eq "([^"\\r\\n]{1,64})"\\]\\.value', path_value, re.IGNORECASE)
+                            email_type = selector.group(1)
+                            matches = [index for index, item in enumerate(emails)
+                                       if item.get("type", "").casefold() == email_type.casefold()]
+                            if op_name == "remove":
+                                if not matches:
+                                    raise SCIMError(400, "noTarget", "No email matched the PATCH path")
+                                emails = [item for index, item in enumerate(emails) if index not in matches]
+                            else:
+                                if not isinstance(value, str) or not value.strip() or len(value) > 320 or any(
+                                    unicodedata.category(char) in {"Cc", "Cs"} for char in value
+                                ):
+                                    raise SCIMError(400, "invalidValue", "Email value must be a bounded string")
+                                if matches:
+                                    emails[matches[0]] = {**emails[matches[0]], "value": value.strip()}
+                                elif op_name == "add":
+                                    emails.append({"value": value.strip(), "type": email_type})
+                                else:
+                                    raise SCIMError(400, "noTarget", "No email matched the PATCH path")
+                                emails = self._normalize_emails(emails)
                         elif normalized_path == "emails":
                             if op_name == "remove":
                                 emails = []
