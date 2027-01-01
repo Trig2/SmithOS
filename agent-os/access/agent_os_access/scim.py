@@ -694,9 +694,20 @@ class SCIMUserAPI:
                             else:
                                 raise SCIMError(400, "invalidValue", "SCIM name attribute must be a bounded string")
                         elif normalized_path == "name":
-                            name = {} if op_name == "remove" else self._normalize_name(value)
+                            if op_name == "remove":
+                                name = {}
+                            else:
+                                updated_name = self._normalize_name(value)
+                                name = {**name, **updated_name} if op_name == "add" else updated_name
                         elif normalized_path == "emails":
-                            emails = [] if op_name == "remove" else self._normalize_emails(value)
+                            if op_name == "remove":
+                                emails = []
+                            else:
+                                if isinstance(value, dict):
+                                    incoming_emails = self._normalize_emails([value])
+                                else:
+                                    incoming_emails = self._normalize_emails(value)
+                                emails = self._normalize_emails(emails + incoming_emails) if op_name == "add" else incoming_emails
                         else:
                             raise SCIMError(400, "invalidPath", "Unsupported SCIM User PATCH path")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
