@@ -1,0 +1,17 @@
+{
+  "catalog_version": "2027.1",
+  "generated_at": "2027-01-01T00:00:00Z",
+  "expires_at": "2027-01-01T00:05:00Z",
+  "client_platform": "web",
+  "client_version": "0.1.0",
+  "capabilities": [
+    {
+      "id": "agent.tasks.create",
+      "version": "1.0",
+      "availability": "available",
+      "display_name": "Create task",
+      "requires_approval": false,
+      "offline_supported": false
+    }
+  ]
+}
