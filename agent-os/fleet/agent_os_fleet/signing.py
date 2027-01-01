@@ -52,6 +52,8 @@ class CertificateExtensionSpec:
             raise ValueError("extension_critical_flag_must_be_boolean")
         if not isinstance(self.value_der, bytes) or not 1 <= len(self.value_der) <= 16384:
             raise ValueError("extension_der_value_out_of_bounds")
+        if not _is_single_der_value(self.value_der):
+            raise ValueError("extension_value_must_be_canonical_der_value")
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,7 @@ class CertificateSigningRequest:
         if not isinstance(self.subject_rfc4514, str) or not 1 <= len(self.subject_rfc4514) <= 1024:
             raise ValueError("invalid_certificate_subject")
         if (not isinstance(self.serial_number, int) or isinstance(self.serial_number, bool)
-                or not 0 < self.serial_number.bit_length() <= 159):
+                or self.serial_number <= 0 or self.serial_number.bit_length() > 159):
             raise ValueError("certificate_serial_out_of_bounds")
         for value in (self.not_before, self.not_after):
             if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
