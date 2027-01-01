@@ -45,7 +45,7 @@ def encode_integer(value: int) -> bytes:
         raise DEREncodingError("invalid_der_integer")
     raw = value.to_bytes(max(1, (value.bit_length() + 7) // 8), "big")
     if raw[0] & 0x80:
-        raw = b"\\x00" + raw
+        raw = b"\x00" + raw
     return encode_tlv(0x02, raw)
 
 
@@ -132,7 +132,7 @@ def encode_extensions(extensions: Iterable[CertificateExtensionSpec]) -> bytes:
         seen.add(item.oid)
         fields = [encode_oid(item.oid)]
         if item.critical:
-            fields.append(encode_tlv(0x01, b"\\xff"))
+            fields.append(encode_tlv(0x01, b"\xff"))
         fields.append(encode_tlv(0x04, item.value_der))
         encoded.append(encode_sequence(*fields))
     return encode_sequence(*encoded)
