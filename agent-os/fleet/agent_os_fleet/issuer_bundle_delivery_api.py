@@ -31,7 +31,7 @@ class IssuerBundleDeliveryAPI:
         if directory.is_symlink():
             raise IssuerBundleRolloutError("bundle_directory_must_not_be_symlink")
         info = directory.stat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
                 or info.st_mode & 0o022):
             raise IssuerBundleRolloutError("bundle_directory_permissions_invalid")
 
@@ -73,7 +73,7 @@ class IssuerBundleDeliveryAPI:
             if bundle_path.is_symlink():
                 raise IssuerBundleRolloutError("bundle_file_must_not_be_symlink")
             info = bundle_path.stat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                     or info.st_mode & 0o022 or info.st_size < 1
                     or info.st_size > 1024 * 1024):
                 raise IssuerBundleRolloutError("bundle_file_permissions_invalid")
