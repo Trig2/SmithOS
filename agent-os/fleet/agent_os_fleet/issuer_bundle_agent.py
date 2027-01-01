@@ -50,13 +50,33 @@ class IssuerBundleDeliveryAgent:
                     or not re.fullmatch(r"[0-9a-f]{64}", assignment["bundle_sha256"])):
                 raise MTLSJSONTransportError("issuer_bundle_assignment_invalid")
             seen.add(rollout_id)
-            results.append(self.apply(rollout_id))
+            results.append(self.apply(rollout_id, expected_sha256=assignment["bundle_sha256"]))
         return results
 
-    def apply(self, rollout_id: str) -> dict:
+    def apply(self, rollout_id: str, *, expected_sha256: str | None = None) -> dict:
         rollout_id = self._rollout_id(rollout_id)
         prefix = "/fleet-mtls/v1/issuer-bundle-rollouts/" + rollout_id
         bundle = self.transport.get_bytes(prefix + "/bundle", maximum_bytes=1024 * 1024)
+        if expected_sha256 is not None:
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+                raise ValueError("invalid expected bundle digest")
+            try:
+                fetched_digest, _ = self.installer._validate_bundle(bundle)
+            except IssuerBundleInstallError as exc:
+                fetched_digest = None
+                validation_error = exc
+            else:
+                validation_error = None
+            if fetched_digest != expected_sha256:
+                code = "bundle_digest_mismatch" if validation_error is None else "issuer_bundle_certificate_invalid"
+                report = self.transport.post(prefix + "/report", {
+                    "observed_sha256": fetched_digest,
+                    "nginx_reloaded": False,
+                    "error_code": code,
+                })
+                if not isinstance(report, dict) or report.get("state") != "failed":
+                    raise MTLSJSONTransportError("issuer_bundle_failure_report_invalid")
+                return {"rollout_id": rollout_id, "state": "failed", "error_code": code}
         try:
             installed = self.installer.install(bundle)
         except IssuerBundleInstallError as exc:
