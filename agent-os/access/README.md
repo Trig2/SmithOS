@@ -765,3 +765,35 @@ versioned test tenants, end-to-end provisioning runs, documented attribute
 mapping, and verification of each provider's actual request sequences,
 retry behavior, and deprovisioning semantics. Do not advertise provider
 certification until those tests have been completed.
+
+
+## Enterprise Device & Fleet Gateway (experimental)
+
+The optional Fleet API is enabled with the root-owned Gateway configuration:
+
+```json
+"fleet": { "enabled": true }
+```
+
+Install the Fleet Python package under `/usr/lib/agent-os/fleet` and the Gateway
+package under `/usr/lib/agent-os/access`. The Gateway systemd unit sets both
+paths in `PYTHONPATH`. The example Nginx configuration forwards
+`/fleet/v1/` enrollment and `/api/admin/fleet/` administration requests over
+the private Unix socket.
+
+Fleet admin routes are protected by the existing Identity Authorization
+Middleware and exact RBAC permissions:
+- `fleet.devices.read`
+- `fleet.devices.enroll`
+- `fleet.devices.manage`
+
+Administrative write requests additionally require the exact configured
+HTTPS Origin and the session-bound CSRF token in `X-CSRF-Token`. Enrollment
+challenge/completion endpoints require possession of a one-time enrollment
+grant. The grant is returned only once by the administrative API.
+
+The Fleet service remains an in-process reference implementation. The current
+Gateway does not issue device certificates and does not expose inventory
+ingestion, because a production certificate verifier/mTLS adapter is not yet
+available. Do not treat a client-provided device ID or an enrollment grant as
+proof of device identity after enrollment.
