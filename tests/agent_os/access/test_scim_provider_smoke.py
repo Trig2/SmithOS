@@ -110,18 +110,20 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 self.user_name = None
+                self.created_user = None
             def expect(self, method, resource, expected, body=None):
                 self.calls.append((method, resource))
                 if method == "POST" and resource == "/Users":
                     self.user_name = body["userName"]
+                    self.created_user = body
                     return {"id": "12345678-1234-1234-1234-123456789abc"}
                 if method == "GET" and resource.startswith("/Users/"):
                     return {
                         "userName": self.user_name,
                         "name": {"givenName": "SmithOS", "familyName": "Interop Probe"},
                         "emails": [
-                            {"value": "smithos-probe@example.test", "type": "work", "primary": True},
-                            {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                            self.created_user["emails"][0],
+                            self.created_user["emails"][1],
                         ],
                     }
                 if method == "POST" and resource == "/Groups":
@@ -129,15 +131,16 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                 if method == "DELETE":
                     return None
                 if method == "PATCH" and resource.startswith("/Users/"):
-                    operation = body["Operations"][0]
+                    operations = body["Operations"]
+                    operation = operations[0]
                     if operation["path"] == "active":
                         return {"active": operation["value"]}
                     if operation["path"] == "name.givenName":
                         return {
-                            "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
+                            "name": {"givenName": operation["value"], "familyName": "Interop Probe"},
                             "emails": [
                                 {"value": operations[1]["value"], "type": "work", "primary": True},
-                                {"value": "smithos-home-" + self.user_name.rsplit("-", 1)[-1] + "@example.test", "type": "home", "primary": False},
+                                self.created_user["emails"][1],
                             ],
                         }
                     return {"displayName": operation["value"]}
