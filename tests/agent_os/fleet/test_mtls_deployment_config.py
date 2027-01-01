@@ -21,10 +21,11 @@ class DeviceMTLSDeploymentConfigTests(unittest.TestCase):
         self.assertIn("proxy_set_header X-SmithOS-Client-Verify $ssl_client_verify;", config)
         self.assertIn("proxy_set_header X-SmithOS-Client-Cert $ssl_client_escaped_cert;", config)
         self.assertIn("location = /fleet-mtls/v1/inventory", config)
+        self.assertIn("/fleet-mtls/v1/issuer-bundle-rollouts/", config)
 
     def test_normal_identity_host_denies_mtls_inventory_path(self):
         config = Path("packaging/nginx/smithos-identity-gateway.conf").read_text()
-        self.assertIn("location = /fleet-mtls/v1/inventory {\n    return 404;", config)
+        self.assertIn("location ^~ /fleet-mtls/ {\n    return 404;", config)
 
 
 if __name__ == "__main__":
