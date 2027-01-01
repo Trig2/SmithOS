@@ -181,7 +181,8 @@ class DeviceCertificateAuthority:
                 self.ca_certificate.public_key()
             ), critical=False)
         )
-        certificate = builder.sign(self.ca_private_key, hashes.SHA256())
+        signing_hash = None if isinstance(self.ca_private_key, (ed25519.Ed25519PrivateKey, ed448.Ed448PrivateKey)) else hashes.SHA256()
+        certificate = builder.sign(self.ca_private_key, signing_hash)
         pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
         serial_hex = format(serial, "x")
         with self._connect() as db:
