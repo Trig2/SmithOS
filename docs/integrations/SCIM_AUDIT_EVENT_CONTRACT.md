@@ -2,7 +2,7 @@
 
 **Status: partially implemented; production acceptance remains pending.**
 
-The SCIM SQLite store now writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Tests cover successful User create/PATCH, PII minimization, tenant isolation, and rollback when an audit insert fails. Failure/denial events, an HTTP audit retrieval API, response correlation headers, and durable cross-database reconciliation are not yet implemented.
+The SCIM SQLite store now writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Tests cover successful User create/PATCH, PII minimization, tenant isolation, and rollback when an audit insert fails. Authenticated provisioning failures now produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. An independently authorized HTTP audit retrieval API and durable cross-database reconciliation are not yet implemented.
 
 This document defines the audit requirements for the SmithOS SCIM 2.0 provisioning gateway. It is a design contract, not a claim that the current SCIM implementation already emits these events.
 
