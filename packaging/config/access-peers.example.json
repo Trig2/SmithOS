@@ -1,0 +1,10 @@
+{
+  "peers": {
+    "1201": {
+      "subject": "workload:example-tool-runner",
+      "tenant_id": "tenant-example",
+      "workload_type": "tool_runner",
+      "runtime_instance_id": "runtime-example"
+    }
+  }
+}

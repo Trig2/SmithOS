@@ -1,0 +1,12 @@
+{
+  "allow": [
+    {
+      "principal": "user:example",
+      "workload": "workload:example-tool-runner",
+      "tenant": "tenant-example",
+      "action": "files.read",
+      "resource_type": "file",
+      "resource_id": "example-document"
+    }
+  ]
+}

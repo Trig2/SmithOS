@@ -32,3 +32,52 @@ The injected policy evaluator is mandatory and is called both when issuing a del
 This version does not implement cryptographic workload credentials, OIDC verification, peer-credential IPC, network transport, approval UX, tamper-evident audit storage, or multi-process deployment hardening. Do not expose this module directly to an untrusted network. Those capabilities require separate reviewed work.
 
 The database contains security-sensitive identity and audit state. Production deployments must set restrictive filesystem permissions, protect backups, define retention, and evaluate encryption-at-rest requirements.
+
+
+## Linux systemd daemon integration (experimental)
+
+The systemd integration in `packaging/` runs the Access Service as the dedicated
+`agent-os` account and uses `agent-os-access.socket` for socket activation.
+The socket unit owns `/run/agent-os/access.sock`; the service receives the
+already-listening descriptor from systemd and does not bind, chmod, or unlink it.
+The service stores SQLite state under `/var/lib/agent-os/access`.
+
+Install the Python package under `/usr/lib/agent-os/access`, install the units
+from `packaging/systemd/` into `/usr/lib/systemd/system/`, install the sysusers
+and tmpfiles snippets, and install the example configurations as root-owned
+files under `/etc/agent-os/`. Then create the service identity and enable the
+socket:
+
+```sh
+systemd-sysusers packaging/sysusers.d/agent-os.conf
+systemd-tmpfiles --create packaging/tmpfiles.d/agent-os.conf
+systemctl daemon-reload
+systemctl enable --now agent-os-access.socket
+```
+
+Before enabling the socket, replace both example JSON files with deployment
+specific values. They must be root-owned regular files and must not be
+group/world writable. The peer map binds kernel-reported UIDs to registered
+workload identities; the policy file is an exact-match allowlist over principal,
+workload, tenant, action, resource type, and resource ID. Missing entries deny.
+Only root may edit these files. A workload mapping is not a provisioning
+credential and does not itself register a workload in the Access database;
+trusted provisioning remains a separate control-plane responsibility.
+
+The socket is accessible only to root and members of `agent-os-clients`.
+Membership is an authorization boundary: do not add interactive users or
+general-purpose application groups. UID mapping is deliberately fail-closed.
+Deployments must allocate a distinct, stable Unix UID per workload identity;
+sharing a UID between unrelated workloads collapses their peer identity.
+
+Validate units with:
+
+```sh
+systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access.service
+```
+
+This is an experimental Debian/systemd integration, not yet a production
+package. It does not yet provide a trusted provisioning CLI/API, workload UID
+lifecycle management, policy hot reload, tamper-evident audit sealing,
+database migration/backup tooling, or a production service-level integration
+test under a real systemd manager. The service must not be exposed over TCP.

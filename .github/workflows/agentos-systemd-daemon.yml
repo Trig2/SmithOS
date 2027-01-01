@@ -1,0 +1,39 @@
+name: Agent OS systemd daemon
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/access/**'
+      - 'packaging/systemd/**'
+      - 'packaging/sysusers.d/**'
+      - 'packaging/tmpfiles.d/**'
+      - 'packaging/config/**'
+      - 'tests/agent_os/access/**'
+      - '.github/workflows/agentos-systemd-daemon.yml'
+  push:
+    branches:
+      - 'runtime/**'
+    paths:
+      - 'agent-os/access/**'
+      - 'packaging/systemd/**'
+      - 'packaging/sysusers.d/**'
+      - 'packaging/tmpfiles.d/**'
+      - 'packaging/config/**'
+      - 'tests/agent_os/access/**'
+      - '.github/workflows/agentos-systemd-daemon.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  daemon-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Access Service and IPC tests
+        run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+      - name: Validate systemd units
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y systemd
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access.service

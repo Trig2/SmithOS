@@ -135,6 +135,7 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
         peer_resolver: PeerResolver,
         *,
         socket_mode: int = 0o660,
+        listening_socket: socket.socket | None = None,
     ) -> None:
         if not hasattr(socket, "SO_PEERCRED") or SO_PEERCRED is None:
             raise RuntimeError("Linux SO_PEERCRED is required")
@@ -144,30 +145,44 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
         if len(os.fsencode(path)) >= 104:
             raise ValueError("Unix socket path is too long")
         parent = path.parent
-        parent_stat = parent.stat()
-        if not stat.S_ISDIR(parent_stat.st_mode) or parent.is_symlink():
-            raise ValueError("socket parent must be a real directory")
-        if parent_stat.st_uid != os.geteuid():
-            raise PermissionError("socket parent must be owned by the service user")
-        if parent_stat.st_mode & 0o022:
-            raise PermissionError("socket parent must not be group- or world-writable")
-        if path.exists() or path.is_symlink():
-            raise FileExistsError("refusing to replace an existing socket path")
+        if listening_socket is None:
+            parent_stat = parent.stat()
+            if not stat.S_ISDIR(parent_stat.st_mode) or parent.is_symlink():
+                raise ValueError("socket parent must be a real directory")
+            if parent_stat.st_uid != os.geteuid():
+                raise PermissionError("socket parent must be owned by the service user")
+            if parent_stat.st_mode & 0o022:
+                raise PermissionError("socket parent must not be group- or world-writable")
+            if path.exists() or path.is_symlink():
+                raise FileExistsError("refusing to replace an existing socket path")
         self.socket_path = path
         self.access_service = access_service
         self.peer_resolver = peer_resolver
         self.socket_mode = socket_mode
         self._socket_identity = None
-        super().__init__(str(path), _RequestHandler, bind_and_activate=True)
-        os.chmod(path, socket_mode)
-        current = path.stat()
-        self._socket_identity = (current.st_dev, current.st_ino)
+        if listening_socket is None:
+            super().__init__(str(path), _RequestHandler, bind_and_activate=True)
+            os.chmod(path, socket_mode)
+            current = path.stat()
+            self._socket_identity = (current.st_dev, current.st_ino)
+        else:
+            # systemd owns and creates the listening socket; never bind, chmod,
+            # or unlink its pathname from the service process.
+            super().__init__(str(path), _RequestHandler, bind_and_activate=False)
+            self.socket.close()
+            if listening_socket.family != socket.AF_UNIX or listening_socket.type & socket.SOCK_STREAM != socket.SOCK_STREAM:
+                raise ValueError("systemd socket must be an AF_UNIX stream socket")
+            if listening_socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 1:
+                raise ValueError("systemd socket is not listening")
+            self.socket = listening_socket
+            self.server_address = listening_socket.getsockname()
+            self._socket_identity = None
 
     def server_close(self) -> None:
         super().server_close()
         try:
             current = self.socket_path.lstat()
-            if self._socket_identity == (current.st_dev, current.st_ino) and stat.S_ISSOCK(current.st_mode):
+            if self._socket_identity is not None and self._socket_identity == (current.st_dev, current.st_ino) and stat.S_ISSOCK(current.st_mode):
                 self.socket_path.unlink()
         except FileNotFoundError:
             pass
