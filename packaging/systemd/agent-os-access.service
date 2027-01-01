@@ -35,6 +35,3 @@ ReadWritePaths=/var/lib/agent-os/access
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=15s
-
-[Install]
-WantedBy=multi-user.target
