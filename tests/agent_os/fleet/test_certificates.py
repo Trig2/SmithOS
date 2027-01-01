@@ -154,6 +154,35 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
                 signature=bad_signature,
             )
 
+    def test_certificate_delivery_burns_challenge_after_three_invalid_proofs(self):
+        self.ca.issue(self.device["device_id"])
+        challenge = self.ca.begin_certificate_delivery(self.device["device_id"])
+        import base64
+        bad_signature = base64.urlsafe_b64encode(b"x" * 64).rstrip(b"=").decode()
+        for _ in range(3):
+            with self.assertRaises(CertificateDenied):
+                self.ca.complete_certificate_delivery(
+                    self.device["device_id"], challenge_id=challenge["challenge_id"],
+                    signature=bad_signature,
+                )
+        import hashlib
+        nonce = base64.urlsafe_b64decode(
+            challenge["challenge"] + "=" * (-len(challenge["challenge"]) % 4)
+        )
+        message = (
+            "SmithOS-Device-Cert-Delivery-v1:" + challenge["challenge_id"] + ":"
+            + hashlib.sha256(nonce).hexdigest() + ":" + self.device["device_id"] + ":"
+            + challenge["certificate_fingerprint"] + ":" + self.device["key_thumbprint"]
+        ).encode("ascii")
+        valid_signature = base64.urlsafe_b64encode(
+            self.key.sign(message)
+        ).rstrip(b"=").decode()
+        with self.assertRaises(CertificateDenied):
+            self.ca.complete_certificate_delivery(
+                self.device["device_id"], challenge_id=challenge["challenge_id"],
+                signature=valid_signature,
+            )
+
     def test_certificate_delivery_rejects_revoked_certificate(self):
         issued = self.ca.issue(self.device["device_id"])
         challenge = self.ca.begin_certificate_delivery(self.device["device_id"])
