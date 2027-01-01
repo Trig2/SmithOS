@@ -70,7 +70,19 @@ def run_once(*, config_path: str | Path | None = None, limit: int = 100) -> int:
     store = SCIMCredentialStore(state_dir / "scim.sqlite3")
     context = AdminContext(principal_id, tenant_id, int(time.time()))
     worker = SCIMRoleReconciliationWorker(store, identity)
-    return worker.run_once(context, limit=limit)
+    started_at = int(time.time())
+    processed = worker.run_once(context, limit=limit)
+    finished_at = int(time.time())
+    stats = worker.last_run_stats
+    store.record_reconciliation_worker_run(
+        tenant_id,
+        started_at=started_at,
+        finished_at=finished_at,
+        attempted_count=stats["attempted_count"],
+        succeeded_count=stats["succeeded_count"],
+        failed_count=stats["failed_count"],
+    )
+    return processed
 
 
 def main() -> int:
