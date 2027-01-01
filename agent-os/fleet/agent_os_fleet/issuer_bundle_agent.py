@@ -61,15 +61,14 @@ class IssuerBundleDeliveryAgent:
         if expected_sha256 is not None:
             if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
                 raise ValueError("invalid expected bundle digest")
-            try:
-                fetched_digest, _ = self.installer._validate_bundle(bundle)
-            except IssuerBundleInstallError as exc:
-                fetched_digest = None
-                validation_error = exc
-            else:
-                validation_error = None
+            # The unprivileged installer is an RPC client and deliberately
+            # does not parse certificates. The root helper validates the
+            # certificate chain and exact issuer set before touching Nginx.
+            # Here we only compare the transport payload with the server-pinned
+            # digest, which keeps this contract compatible with that RPC client.
+            fetched_digest = hashlib.sha256(bundle).hexdigest()
             if fetched_digest != expected_sha256:
-                code = "bundle_digest_mismatch" if validation_error is None else "issuer_bundle_certificate_invalid"
+                code = "bundle_digest_mismatch"
                 report = self.transport.post(prefix + "/report", {
                     "observed_sha256": fetched_digest,
                     "nginx_reloaded": False,
