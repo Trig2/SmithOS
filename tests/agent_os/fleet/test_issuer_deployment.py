@@ -1,7 +1,10 @@
 """Tests for signed issuer bundle deployment and gateway acknowledgements."""
 from datetime import datetime, timedelta, timezone
+import base64
 import hashlib
+import json
 from pathlib import Path
+from urllib.parse import quote
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
 
 from agent_os_fleet.issuer_deployment import IssuerDeploymentController
-from agent_os_fleet.issuer_bundle_agent import IssuerBundleAgent, DeploymentError
+from agent_os_fleet.issuer_bundle_agent import IssuerBundleAgent, IssuerBundleDeploymentAPI, DeploymentError
 
 
 class LocalAuthenticatedTransport:
@@ -105,6 +108,40 @@ class IssuerDeploymentTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), old)
         result = self.controller.status(rollout["rollout_id"])
         self.assertEqual(result["nodes"][0]["status"], "pending")
+
+    def test_mtls_gateway_api_requires_pinned_controller_certificate(self):
+        controller_certificate = self.root_certificate
+        api = IssuerBundleDeploymentAPI(
+            self.agent,
+            controller_certificate_sha256=controller_certificate.fingerprint(
+                __import__("cryptography").hazmat.primitives.hashes.SHA256()
+            ).hex(),
+        )
+        rollout = self.controller.create_rollout(self.bundle_path)
+        body = json.dumps({
+            "manifest": base64.b64encode(rollout["manifest"]).decode("ascii"),
+            "signature": base64.b64encode(rollout["signature"]).decode("ascii"),
+            "bundle": base64.b64encode(self.bundle).decode("ascii"),
+        }).encode("utf-8")
+        environ = {
+            "REQUEST_METHOD": "POST", "PATH_INFO": api.PATH,
+            "HTTP_X_SSL_CLIENT_VERIFY": "SUCCESS",
+            "HTTP_X_SSL_CLIENT_CERT": quote(
+                controller_certificate.public_bytes(serialization.Encoding.PEM).decode("ascii"),
+                safe="",
+            ),
+            "CONTENT_LENGTH": str(len(body)), "wsgi.input": __import__("io").BytesIO(body),
+            "smithos.gateway_node_id": "gateway-01",
+        }
+        response = {}
+        def start(status, headers):
+            response["status"] = status
+        with patch("agent_os_fleet.issuer_bundle_agent.subprocess.run"):
+            result = api(environ, start)
+        self.assertTrue(response["status"].startswith("200"))
+        payload = json.loads(b"".join(result))
+        self.assertEqual(payload["node_id"], "gateway-01")
+        self.assertEqual(payload["status"], "installed")
 
     def test_controller_rejects_non_https_or_unpinned_nodes(self):
         with self.assertRaisesRegex(DeploymentError, "must_be_https"):
