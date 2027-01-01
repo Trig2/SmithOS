@@ -150,7 +150,8 @@ class IdentityAuthorizationService:
             raise IdentityAuthorizationError("trusted_admin_context_required")
         self._valid_id(context.principal_id, "actor")
         self._valid_id(context.tenant_id, "tenant")
-        if context.authenticated_at <= 0 or context.authenticated_at > int(self.clock()) + 60:
+        if (type(context.authenticated_at) is not int or context.authenticated_at <= 0
+                or context.authenticated_at > int(self.clock()) + 60):
             raise IdentityAuthorizationError("invalid_admin_authentication_context")
         try:
             allowed = self.admin_authorizer(context, permission)
@@ -198,6 +199,12 @@ class IdentityAuthorizationService:
             if changed != 1:
                 self._audit(db, context, "principal.status", principal_id, "not_found", now)
                 raise IdentityAuthorizationError("principal_not_found")
+            if status == "disabled":
+                db.execute(
+                    """UPDATE identity_principal_roles SET revoked_at=?
+                    WHERE tenant_id=? AND principal_id=? AND revoked_at IS NULL""",
+                    (now, context.tenant_id, principal_id),
+                )
             self._audit(db, context, "principal.status", principal_id, status, now)
 
     def create_role(self, context: AdminContext, role_id: str, display_name: str, description: str = "") -> None:
@@ -236,6 +243,21 @@ class IdentityAuthorizationService:
                 (context.tenant_id, role_id, permission),
             )
             self._audit(db, context, "role.permission.grant", role_id + ":" + permission, "success", now)
+
+    def revoke_permission(self, context: AdminContext, role_id: str, permission: str) -> None:
+        self._admin(context, "identity.roles.manage")
+        self._valid_id(role_id, "role")
+        if not isinstance(permission, str) or not _PERMISSION.fullmatch(permission):
+            raise IdentityAuthorizationError("invalid_permission")
+        now = int(self.clock())
+        with self._connect() as db:
+            changed = db.execute(
+                """DELETE FROM identity_role_permissions
+                WHERE tenant_id=? AND role_id=? AND permission=?""",
+                (context.tenant_id, role_id, permission),
+            ).rowcount
+            self._audit(db, context, "role.permission.revoke",
+                        role_id + ":" + permission, "success" if changed else "not_found", now)
 
     def assign_role(
         self, context: AdminContext, principal_id: str, role_id: str, *, expires_at: int | None = None
