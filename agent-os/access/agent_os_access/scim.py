@@ -1176,8 +1176,7 @@ class SCIMDiscoveryAPI:
         if path == self.base_path + "/ServiceProviderConfig":
             body = {
                 "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
-                "documentationUri": "https://smithos.dev/docs/scim",
-                "patch": {"supported": False},
+                "patch": {"supported": True},
                 "bulk": {"supported": False, "maxOperations": 0, "maxPayloadSize": _MAX_BODY},
                 "filter": {"supported": True, "maxResults": 200},
                 "changePassword": {"supported": False},
