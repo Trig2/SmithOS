@@ -1,8 +1,12 @@
 # Dedicated device-ingest virtual host. Install this as a separate server
 # block; do not include it in the browser console server block.
 #
-# The same CA certificate is used by Nginx for TLS client verification and by
-# the Gateway's local certificate registry for status/revocation checks.
+# Install a PEM CA bundle containing the active and retiring issuer roots.
+# Keep it synchronized with the issuer trust registry and atomically reload
+# Nginx after planned rotations. The application verifier independently checks
+# the leaf's recorded issuer fingerprint and live issuer state; therefore a
+# compromised/retired issuer is denied even before the TLS bundle is refreshed.
+# The bundle contains public certificates only; never place CA private keys here.
 server {
     listen 443 ssl;
     server_name fleet-ingest.example.com;
@@ -10,7 +14,7 @@ server {
     ssl_certificate /etc/letsencrypt/live/fleet-ingest.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/fleet-ingest.example.com/privkey.pem;
 
-    ssl_client_certificate /etc/smithos-identity/device-ca.pem;
+    ssl_client_certificate /etc/smithos-identity/device-issuer-bundle.pem;
     ssl_verify_client on;
     ssl_verify_depth 1;
 
