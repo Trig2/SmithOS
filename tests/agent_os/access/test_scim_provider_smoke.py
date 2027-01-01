@@ -94,7 +94,10 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                 if method == "DELETE":
                     return None
                 if method == "PATCH" and resource.startswith("/Users/"):
-                    return {"displayName": "SmithOS Entra Interop Probe Updated"}
+                    operation = body["Operations"][0]
+                    if operation["path"] == "active":
+                        return {"active": operation["value"]}
+                    return {"displayName": operation["value"]}
                 return None
 
         fake = FailingProbe()
