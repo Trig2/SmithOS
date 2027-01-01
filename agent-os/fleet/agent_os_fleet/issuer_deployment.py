@@ -96,8 +96,11 @@ class IssuerDeploymentController:
 
     def register_node(self, node_id, endpoint, certificate_sha256):
         node_id = self._node_id(node_id)
-        if (not isinstance(endpoint, str) or not endpoint.startswith("https://")
-                or len(endpoint) > 2048 or any(c in endpoint for c in "\r\n")):
+        parsed = urlsplit(endpoint) if isinstance(endpoint, str) else None
+        if (parsed is None or parsed.scheme != "https" or not parsed.hostname
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/") or len(endpoint) > 2048
+                or any(c in endpoint for c in "\\r\\n")):
             raise DeploymentError("gateway_endpoint_must_be_https")
         if not isinstance(certificate_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", certificate_sha256):
             raise DeploymentError("gateway_certificate_fingerprint_invalid")
@@ -164,6 +167,14 @@ class IssuerDeploymentController:
         try:
             manifest = json.loads(rollout["manifest"])
             rollout_id = manifest["rollout_id"]
+            persisted = self.load_rollout(rollout_id)
+            if (rollout["manifest"] != persisted["manifest"]
+                    or rollout["signature"] != persisted["signature"]
+                    or rollout["bundle"] != persisted["bundle"]
+                    or hashlib.sha256(rollout["bundle"]).hexdigest() != manifest["bundle_sha256"]):
+                raise DeploymentError("rollout_payload_mismatch")
+        except DeploymentError:
+            raise
         except Exception as exc:
             raise DeploymentError("rollout_manifest_invalid") from exc
         with self._connect() as db:
