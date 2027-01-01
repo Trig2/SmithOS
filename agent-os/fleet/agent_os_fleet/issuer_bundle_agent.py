@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -127,7 +128,7 @@ class IssuerBundleAgent:
         for block in blocks:
             try:
                 certificate = x509.load_pem_x509_certificate(block + b"\\n")
-                DeviceCertificateAuthority._validate_root(certificate)
+                DeviceCertificateAuthority._validate_root(certificate, now=datetime.fromtimestamp(self.clock(), timezone.utc))
                 fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
                 if fingerprint in fingerprints:
                     raise ValueError("duplicate issuer")
