@@ -81,12 +81,14 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
         class FailingProbe:
             def __init__(self):
                 self.calls = []
+                self.user_name = None
             def expect(self, method, resource, expected, body=None):
                 self.calls.append((method, resource))
                 if method == "POST" and resource == "/Users":
+                    self.user_name = body["userName"]
                     return {"id": "12345678-1234-1234-1234-123456789abc"}
                 if method == "GET" and resource.startswith("/Users/"):
-                    return {"userName": body}
+                    return {"userName": self.user_name}
                 if method == "POST" and resource == "/Groups":
                     raise ProbeError("simulated group failure")
                 if method == "DELETE":
