@@ -32,14 +32,14 @@ Create /etc/smithos-device-agent/issuer-installer.json, root-owned and not group
 ```json
 {
   "allowed_user": "smithos-device-agent",
-  "trust_database": "/var/lib/smithos-identity/issuer-trust.sqlite3",
+  "trust_database": "/etc/smithos-device-agent/issuer-trust-snapshot.sqlite3",
   "destination": "/etc/smithos-identity/device-issuer-bundle.pem",
   "nginx": "/usr/sbin/nginx",
   "systemctl": "/usr/bin/systemctl"
 }
 ```
 
-The trust database path must point to the actual IssuerTrustStore database used by the gateway's issuer lifecycle. The helper refuses an empty registry and only permits a bundle whose complete fingerprint set equals the registry's active and retiring issuers. Do not create a second, manually maintained trust database for this helper. The destination must be the path referenced by the dedicated device mTLS Nginx configuration.
+The helper requires a root-owned, non-group/world-writable SQLite trust snapshot at the configured path. It reads the ca_issuers table and permits only a bundle whose complete fingerprint set equals the active and retiring issuers in that snapshot. The snapshot must be produced and refreshed from the authoritative IssuerTrustStore by a separately trusted administrative process. That snapshot publisher and its rotation lifecycle are not implemented in this change; do not enable the helper until this prerequisite exists and snapshot freshness is operationally enforced. Pointing the helper directly at an application-service-owned writable database would defeat the privilege boundary. The destination must be the path referenced by the dedicated device mTLS Nginx configuration.
 
 ## Enablement
 
@@ -57,7 +57,7 @@ The timer invokes the one-shot agent; it does not run a persistent polling daemo
 
 - The agent service has no Linux capabilities and does not run as root.
 - The helper accepts only the configured service account's UID over a local Unix socket and caps bundle size at 1 MiB.
-- The helper re-reads active/retiring issuer state on every installation.
+- The helper re-reads active/retiring issuer state from the root-owned trust snapshot on every installation.
 - The helper writes only the configured bundle destination and invokes only nginx -t and systemctl reload nginx with fixed argument vectors.
 - The gateway's report remains a signed-in device's assertion of local reload success. This mechanism is not remote attestation.
-- The example trust database path must be reconciled with the real CA trust service configuration before enabling the units. This document does not claim that an ISO or gateway image already ships these units or credentials.
+- The root-owned trust snapshot publisher and freshness enforcement are outstanding prerequisites. The example path is not populated automatically. This document does not claim that an ISO or gateway image already ships these units or credentials.
