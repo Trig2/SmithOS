@@ -49,7 +49,7 @@ jobs:
           systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service packaging/systemd/smithos-scim-reconcile.service packaging/systemd/smithos-scim-reconcile.timer packaging/systemd/smithos-device-agent-enroll.service
           python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
           python3 -m json.tool packaging/config/smithos-identity-tenant-map.example.json >/dev/null
-          python3 -m json.tool packaging/config/smithos-device-agent.example.json >/dev/null
+          python3 -m json.tool packaging/config/smithos-device-agent.example.json >/dev/null\n          python3 -m json.tool packaging/config/smithos-device-agent-pkcs11.example.json >/dev/null
       - name: Validate Nginx reverse-proxy snippet
         run: |
           sudo apt-get install -y nginx
