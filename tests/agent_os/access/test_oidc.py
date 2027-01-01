@@ -78,6 +78,18 @@ class OIDCTests(unittest.TestCase):
         with self.assertRaisesRegex(OIDCError, "issuer_metadata_mismatch"):
             self.client.begin_login()
 
+    def test_rejects_jwks_algorithm_mismatch(self):
+        transaction, _ = self.client.begin_login()
+        self.expected_nonce = transaction.nonce
+        self.jwks["keys"][0]["alg"] = "PS256"
+        with self.assertRaisesRegex(OIDCError, "signing_key_algorithm_mismatch"):
+            self.client.complete_login(code="auth-code", returned_state=transaction.state, transaction=transaction)
+
+    def test_rejects_non_string_state(self):
+        transaction, _ = self.client.begin_login()
+        with self.assertRaisesRegex(OIDCError, "state_mismatch"):
+            self.client.complete_login(code="auth-code", returned_state=None, transaction=transaction)
+
     def test_rejects_nonce_mismatch(self):
         transaction, _ = self.client.begin_login()
         self.expected_nonce = "different"
