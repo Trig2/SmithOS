@@ -101,10 +101,10 @@ class IssuerBundleAgent:
         if not 1 <= len(bundle) <= 1024 * 1024:
             raise DeploymentError("bundle_format_invalid")
         blocks = re.findall(
-            rb"-----BEGIN CERTIFICATE-----\\s+.*?-----END CERTIFICATE-----",
+            rb"-----BEGIN CERTIFICATE-----\s+.*?-----END CERTIFICATE-----",
             bundle, flags=re.DOTALL,
         )
-        if not blocks or b"".join(block + b"\\n" for block in blocks) != bundle:
+        if not blocks or b"".join(block + b"\n" for block in blocks) != bundle:
             raise DeploymentError("bundle_format_invalid")
         fingerprints = set()
         for block in blocks:
