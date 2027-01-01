@@ -201,11 +201,24 @@ class DeviceCertificateAuthority:
         except x509.ExtensionNotFound as exc:
             raise CertificateInvalid("ca_certificate_missing_constraints_or_key_usage") from exc
         moment = now.astimezone(timezone.utc).replace(tzinfo=None)
-        if (not constraints_ext.critical or not usage_ext.critical
-                or not constraints.ca or not usage.key_cert_sign
+        expected_extensions = {
+            x509.ExtensionOID.BASIC_CONSTRAINTS,
+            x509.ExtensionOID.KEY_USAGE,
+        }
+        try:
+            extension_oids = {item.oid for item in root.extensions}
+        except x509.DuplicateExtension as exc:
+            raise CertificateInvalid("configured_ca_has_duplicate_extensions") from exc
+        if (extension_oids != expected_extensions
+                or not constraints_ext.critical or not usage_ext.critical
+                or not constraints.ca or constraints.path_length != 0
+                or not usage.digital_signature or usage.content_commitment
+                or usage.key_encipherment or usage.data_encipherment
+                or usage.key_agreement or not usage.key_cert_sign
+                or not usage.crl_sign
                 or root.subject != root.issuer
                 or root.not_valid_before > moment or root.not_valid_after <= moment):
-            raise CertificateInvalid("configured_certificate_must_be_current_self_signed_ca")
+            raise CertificateInvalid("configured_certificate_must_match_strict_current_root_profile")
         _verify_signature(root, root.public_key())
 
     def _ensure_issuer_current(self) -> x509.Certificate:
