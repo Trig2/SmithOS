@@ -149,6 +149,18 @@ class OpenSSLMTLSJSONTransport:
         except (ValueError, UnicodeError) as exc:
             raise MTLSJSONTransportError("mtls_http_response_invalid") from exc
 
+    def get_json(self, path: str) -> dict:
+        """GET a bounded JSON object over the verified mTLS channel."""
+        raw = self.get_bytes(path, maximum_bytes=self.maximum_response_bytes,
+                             content_type="application/json")
+        try:
+            value = json.loads(raw.decode("utf-8"), object_pairs_hook=self._unique_object)
+            if not isinstance(value, dict):
+                raise ValueError("JSON object required")
+            return value
+        except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
+            raise MTLSJSONTransportError("mtls_http_response_invalid") from exc
+
     def post(self, path: str, payload: dict) -> dict:
         if not self._valid_path(path) or not isinstance(payload, dict):
             raise ValueError("invalid API request")
