@@ -169,6 +169,17 @@ class DeviceCertificateAuthority:
                     "CHECK(failed_attempts BETWEEN 0 AND 3)"
                 )
             db.execute("CREATE INDEX IF NOT EXISTS idx_certificate_delivery_device ON certificate_delivery_challenges(device_id,expires_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS certificate_delivery_events (
+                event_id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                challenge_id TEXT NOT NULL,
+                event_type TEXT NOT NULL CHECK(event_type IN (
+                    'challenge_created', 'proof_rejected', 'challenge_exhausted',
+                    'proof_denied', 'certificate_delivered'
+                )),
+                occurred_at TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_certificate_delivery_events_device ON certificate_delivery_events(device_id,occurred_at)")
         if not existed:
             os.chmod(self.database, 0o600)
 
@@ -358,6 +369,10 @@ class DeviceCertificateAuthority:
             challenge_id = str(uuid.uuid4())
             challenge = secrets.token_bytes(32)
             db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL,0)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
+            db.execute(
+                "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                (str(uuid.uuid4()), device_uuid, challenge_id, "challenge_created", _stamp(now)),
+            )
         import base64
         return {"schema_version": "1.0", "challenge_id": challenge_id, "challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"), "device_id": device_uuid, "certificate_fingerprint": certificate["fingerprint"], "key_thumbprint": device["key_thumbprint"], "expires_at": _stamp(now + challenge_ttl)}
 
@@ -417,6 +432,12 @@ class DeviceCertificateAuthority:
                             "WHERE challenge_id=? AND consumed_at IS NULL",
                             (attempts, attempts, _stamp(now), challenge_uuid),
                         )
+                        db.execute(
+                            "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                            (str(uuid.uuid4()), device_uuid, challenge_uuid,
+                             "challenge_exhausted" if attempts >= 3 else "proof_rejected",
+                             _stamp(now)),
+                        )
                         denied = True
                     else:
                         updated = db.execute(
@@ -431,6 +452,11 @@ class DeviceCertificateAuthority:
                                 device_uuid, certificate["certificate_pem"],
                                 certificate["fingerprint"], certificate["serial_number"],
                                 certificate["issued_at"], certificate["not_after"],
+                            )
+                            db.execute(
+                                "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                                (str(uuid.uuid4()), device_uuid, challenge_uuid,
+                                 "certificate_delivered", _stamp(now)),
                             )
         if denied or result is None:
             raise CertificateDenied("certificate_delivery_proof_denied")
