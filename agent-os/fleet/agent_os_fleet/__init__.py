@@ -1,5 +1,6 @@
-from .signing import CertificateExtensionSpec, CertificateSigningAdapter, CertificateSigningRequest
 """SmithOS Enterprise Device & Fleet Management services."""
+
+from .signing import CertificateExtensionSpec, CertificateSigningAdapter, CertificateSigningRequest
 from .certificates import (
     CertificateDenied, CertificateInvalid, CertificateResult,
     CertificateSigner, DeviceCertificateAuthority, DeviceCertificateVerifier,
