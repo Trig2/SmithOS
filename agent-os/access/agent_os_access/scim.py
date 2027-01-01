@@ -261,6 +261,82 @@ class SCIMCredentialStore:
         return tuple(dict(row) for row in rows), total
 
 
+    def create_group(self, tenant_id, external_id, display_name):
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+        return resource_id
+
+    def get_group(self, tenant_id, resource_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, resource_id),
+            ).fetchone()
+            if row is None:
+                return None
+            members = db.execute(
+                """SELECT u.resource_id,u.user_name FROM scim_group_members m
+                JOIN scim_users u ON u.resource_id=m.user_id AND u.tenant_id=m.tenant_id
+                WHERE m.tenant_id=? AND m.group_id=? ORDER BY u.user_name""",
+                (tenant_id, resource_id),
+            ).fetchall()
+        result = dict(row)
+        result["members"] = tuple(dict(member) for member in members)
+        return result
+
+    def list_groups(self, tenant_id, start, count, filter_spec=None):
+        columns = {"externalid": "external_id", "displayname": "display_name"}
+        clause, params = "tenant_id=?", [tenant_id]
+        if filter_spec:
+            attribute, value = filter_spec
+            clause += " AND " + columns[attribute] + "=?"
+            params.append(value)
+        with self._connect() as db:
+            ids = db.execute(
+                f"SELECT resource_id FROM scim_groups WHERE {clause} ORDER BY display_name LIMIT ? OFFSET ?",
+                (*params, count, start - 1),
+            ).fetchall()
+            total = db.execute(
+                f"SELECT COUNT(*) FROM scim_groups WHERE {clause}", tuple(params)
+            ).fetchone()[0]
+        return tuple(self.get_group(tenant_id, row["resource_id"]) for row in ids), total
+
+    def replace_group_members(self, tenant_id, group_id, user_ids):
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?",
+                (tenant_id, group_id),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+            db.execute(
+                "UPDATE scim_groups SET updated_at=? WHERE tenant_id=? AND resource_id=?",
+                (int(self.clock()), tenant_id, group_id),
+            )
+
+    def delete_group(self, tenant_id, group_id):
+        with self._connect() as db:
+            changed = db.execute(
+                "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).rowcount
+        return changed == 1
+
+
 class SCIMUserAPI:
     """SCIM 2.0 User endpoints mounted at /scim/v2/Users."""
 
