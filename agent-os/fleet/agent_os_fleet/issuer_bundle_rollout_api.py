@@ -67,6 +67,26 @@ class IssuerBundleRolloutAPI:
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
+        if path == self.PREFIX + "pending":
+            if environ.get("REQUEST_METHOD") != "GET":
+                return self._respond(start_response, 405, {"error": "method_not_allowed"})
+            if environ.get("HTTP_X_SMITHOS_CLIENT_VERIFY") != "SUCCESS":
+                return self._respond(start_response, 403, {"error": "gateway_authentication_required"})
+            encoded = environ.get("HTTP_X_SMITHOS_CLIENT_CERT")
+            if not isinstance(encoded, str) or not encoded:
+                return self._respond(start_response, 403, {"error": "gateway_authentication_required"})
+            try:
+                from urllib.parse import unquote
+                certificate_pem = unquote(encoded, errors="strict")
+                gateway = self.verifier.authenticate(certificate_pem)
+                assignments = self.store.list_pending_targets(gateway.device_id, limit=20)
+                return self._respond(start_response, 200, {"assignments": assignments})
+            except (ValueError, TypeError, UnicodeError):
+                return self._respond(start_response, 400, {"error": "invalid_gateway_request"})
+            except (CertificateDenied, CertificateInvalid, IssuerBundleRolloutError):
+                return self._respond(start_response, 403, {"error": "rollout_query_denied"})
+            except Exception:
+                return self._respond(start_response, 503, {"error": "rollout_service_unavailable"})
         match = re.fullmatch(
             re.escape(self.PREFIX) + r"([0-9a-fA-F-]{36})/report", path
         )
