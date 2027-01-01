@@ -125,6 +125,74 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         with self.assertRaises(CertificateDenied):
             self.ca.authenticate(pem)
 
+    def test_constructor_rejects_expired_ca_certificate(self):
+        expired_key = ed25519.Ed25519PrivateKey.generate()
+        expired_name = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, "Expired SmithOS Root")
+        ])
+        expired_root = (
+            x509.CertificateBuilder().subject_name(expired_name).issuer_name(expired_name)
+            .public_key(expired_key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before((self.now - timedelta(days=20)).replace(tzinfo=None))
+            .not_valid_after((self.now - timedelta(days=1)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False, key_encipherment=False,
+                data_encipherment=False, key_agreement=False, key_cert_sign=True,
+                crl_sign=True, encipher_only=None, decipher_only=None,
+            ), critical=True)
+            .sign(expired_key, algorithm=None)
+        )
+
+        class ExpiredSigner:
+            issuer_certificate = expired_root
+
+            def sign(self, _builder):
+                raise AssertionError("expired issuer must be rejected before signing")
+
+        with self.assertRaises(CertificateInvalid):
+            DeviceCertificateAuthority(
+                Path(self.temp.name) / "expired-ca.sqlite3", self.fleet,
+                ExpiredSigner(), clock=lambda: self.now,
+            )
+
+    def test_issue_rechecks_issuer_expiry_after_authority_construction(self):
+        self.ca.signer._certificate = self.ca.signer._certificate
+        expired_key = ed25519.Ed25519PrivateKey.generate()
+        expired_name = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, "Expired SmithOS Root")
+        ])
+        expired_root = (
+            x509.CertificateBuilder().subject_name(expired_name).issuer_name(expired_name)
+            .public_key(expired_key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before((self.now - timedelta(days=20)).replace(tzinfo=None))
+            .not_valid_after((self.now + timedelta(seconds=1)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False, key_encipherment=False,
+                data_encipherment=False, key_agreement=False, key_cert_sign=True,
+                crl_sign=True, encipher_only=None, decipher_only=None,
+            ), critical=True)
+            .sign(expired_key, algorithm=None)
+        )
+        class RotatingSigner:
+            def __init__(self):
+                self.current = self.ca_root
+            @property
+            def issuer_certificate(self):
+                return self.current
+            def sign(self, _builder):
+                raise AssertionError("expired issuer must be rejected before signing")
+        signer = RotatingSigner()
+        signer.ca_root = expired_root
+        rotating = DeviceCertificateAuthority(
+            Path(self.temp.name) / "rotating-ca.sqlite3", self.fleet,
+            signer, clock=lambda: self.now,
+        )
+        self.now += timedelta(seconds=2)
+        with self.assertRaises(CertificateInvalid):
+            rotating.issue(self.device["device_id"])
+
     def test_rejects_signer_returning_ca_certificate_before_persisting(self):
         root_signer = self.signer
         device_id = self.device["device_id"]
