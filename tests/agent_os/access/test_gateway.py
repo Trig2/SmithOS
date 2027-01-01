@@ -2,6 +2,7 @@ import tempfile
 import unittest
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 from cryptography.fernet import Fernet
@@ -16,6 +17,7 @@ from agent_os_access.sessions import SessionService
 
 class FakeOIDC:
     def __init__(self):
+        self.config = SimpleNamespace(issuer="https://id.example.test")
         self.transaction = LoginTransaction(
             state="s" * 43, nonce="n" * 43, code_verifier="v" * 64, created_at=int(time.time())
         )
