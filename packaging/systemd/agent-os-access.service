@@ -1,8 +1,8 @@
 [Unit]
 Description=Agent OS Access Service
 Documentation=https://github.com/Trig2/SmithOS
-Requires=agent-os-access.socket
-After=local-fs.target
+Requires=agent-os-access.socket agent-os-access-admin.socket
+After=local-fs.target agent-os-access.socket agent-os-access-admin.socket
 ConditionPathExists=/etc/agent-os/access-peers.json
 ConditionPathExists=/etc/agent-os/access-policy.json
 
