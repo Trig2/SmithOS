@@ -34,6 +34,7 @@ from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
 from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
 from agent_os_fleet.issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
 from agent_os_fleet.issuer_trust import IssuerTrustStore
+from .pkcs11_issuer_factory import create_pkcs11_issuer_signer
 
 
 def _read_root_config(path: Path) -> dict:
@@ -151,7 +152,7 @@ def create_application(*, certificate_signer=None):
 
     fleet_config = config.get("fleet", {"enabled": False})
     if (not isinstance(fleet_config, dict)
-            or set(fleet_config) - {"enabled", "certificate_authority_certificate", "issuer_bundle_directory"}
+            or set(fleet_config) - {"enabled", "certificate_authority_certificate", "issuer_bundle_directory", "pkcs11_issuer_config"}
             or "enabled" not in fleet_config or type(fleet_config["enabled"]) is not bool):
         raise RuntimeError("fleet configuration is invalid")
     fleet_enabled = fleet_config["enabled"]
@@ -230,6 +231,23 @@ def create_application(*, certificate_signer=None):
                 state_dir / "issuer-trust.sqlite3",
                 initial_issuer=ca_certificate,
             )
+            pkcs11_issuer_config = fleet_config.get("pkcs11_issuer_config")
+            if pkcs11_issuer_config is not None:
+                if (not isinstance(pkcs11_issuer_config, str)
+                        or not pkcs11_issuer_config.startswith("/etc/")):
+                    raise RuntimeError("fleet pkcs11_issuer_config path is invalid")
+                credentials_directory = os.environ.get("CREDENTIALS_DIRECTORY")
+                if not credentials_directory:
+                    raise RuntimeError("systemd issuer PIN credential is unavailable")
+                configured_signer = create_pkcs11_issuer_signer(
+                    config_path=Path(pkcs11_issuer_config),
+                    pin_path=Path(credentials_directory) / "pkcs11-issuer-pin",
+                    state_directory=state_dir / "pkcs11-issuer",
+                    issuer_certificate=ca_certificate,
+                )
+                if certificate_signer is not None:
+                    raise RuntimeError("certificate signer cannot be supplied alongside PKCS#11 issuer configuration")
+                certificate_signer = configured_signer
             if certificate_signer is not None:
                 signer_certificate = getattr(certificate_signer, "issuer_certificate", None)
                 if (not isinstance(signer_certificate, x509.Certificate)
