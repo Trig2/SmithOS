@@ -1,0 +1,12 @@
+{
+  "issuer": "smithos-agent-os://device/local",
+  "subject": "workload:agent-smith-session-01",
+  "audience": "agent-os-tools",
+  "tenant_id": "tenant-acme",
+  "workload_type": "agent",
+  "runtime_instance_id": "runtime-01",
+  "issued_at": "2027-01-01T12:00:00Z",
+  "expires_at": "2027-01-01T12:05:00Z",
+  "credential_id": "cred-01",
+  "key_id": "device-key-01"
+}

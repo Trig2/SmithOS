@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/agentos/v1/delegation-grant.schema.json",
+  "title": "Agent OS Delegation Grant",
+  "description": "Server-issued bounded authority linking a human principal to one authenticated workload for one task. This schema does not authenticate or authorize the grant.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["delegation_id", "issuer", "audience", "tenant_id", "human_subject", "workload_subject", "task_id", "allowed_operations", "policy_version", "issued_at", "expires_at", "status"],
+  "properties": {
+    "delegation_id": {"type": "string", "pattern": "^dlg_[A-Za-z0-9_-]{16,96}$"},
+    "issuer": {"type": "string", "minLength": 1, "maxLength": 256},
+    "audience": {"type": "string", "minLength": 1, "maxLength": 256},
+    "tenant_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "human_subject": {"type": "string", "minLength": 1, "maxLength": 256},
+    "workload_subject": {"type": "string", "pattern": "^workload:[A-Za-z0-9._:-]{1,180}$"},
+    "task_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "allowed_operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "resource"],
+        "properties": {
+          "action": {"type": "string", "pattern": "^[a-z][a-z0-9_.:-]{1,127}$"},
+          "resource": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "id"],
+            "properties": {
+              "type": {"type": "string", "minLength": 1, "maxLength": 64},
+              "id": {"type": "string", "minLength": 1, "maxLength": 256}
+            }
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_operations": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "data_classification_ceiling": {"enum": ["public", "internal", "confidential", "restricted"]}
+      }
+    },
+    "policy_version": {"type": "string", "minLength": 1, "maxLength": 128},
+    "approval_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "action_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "issued_at": {"type": "string", "format": "date-time"},
+    "expires_at": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["active", "revoked", "expired"]}
+  }
+}

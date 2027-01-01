@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/agentos/v1/workload-identity.schema.json",
+  "title": "Agent OS Workload Identity Assertion Claims",
+  "description": "Strict claims contract for a trusted, authenticated workload identity. Schema validation does not authenticate the issuer or validate a cryptographic signature.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issuer", "subject", "audience", "tenant_id", "workload_type", "runtime_instance_id", "issued_at", "expires_at", "credential_id"],
+  "properties": {
+    "issuer": {"type": "string", "minLength": 1, "maxLength": 256},
+    "subject": {"type": "string", "pattern": "^workload:[A-Za-z0-9._:-]{1,180}$"},
+    "audience": {"type": "string", "minLength": 1, "maxLength": 256},
+    "tenant_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "workload_type": {"enum": ["agent", "tool_runner", "agent_os_service", "connector"]},
+    "runtime_instance_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "issued_at": {"type": "string", "format": "date-time"},
+    "expires_at": {"type": "string", "format": "date-time"},
+    "credential_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "key_id": {"type": "string", "minLength": 1, "maxLength": 128}
+  }
+}

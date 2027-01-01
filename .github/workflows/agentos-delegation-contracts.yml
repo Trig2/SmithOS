@@ -1,0 +1,30 @@
+name: Agent OS Delegation Contracts
+
+on:
+  pull_request:
+    paths:
+      - 'docs/contracts/agentos/v1/**'
+      - 'tests/contracts/agentos/v1/**'
+      - '.github/workflows/agentos-delegation-contracts.yml'
+  push:
+    branches:
+      - 'architecture/**'
+    paths:
+      - 'docs/contracts/agentos/v1/**'
+      - 'tests/contracts/agentos/v1/**'
+      - '.github/workflows/agentos-delegation-contracts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install JSON Schema validator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes python3-jsonschema
+      - name: Validate workload identity and delegation contracts
+        run: python3 tests/contracts/agentos/v1/validate-delegation.py
