@@ -128,9 +128,13 @@ class PKCS11DeviceKeyProvider:
 
     def _run(self, command: list[str], *, data: bytes | None = None,
              maximum: int = MAX_OUTPUT) -> bytes:
+        # OpenSSL subcommands parse provider options after the command name.
+        # Placing them before "req" makes OpenSSL interpret -provider-path as
+        # an unknown command on supported distro builds.
         argv = [
-            str(self.openssl), "-provider-path", str(self.provider_path),
-            "-provider", "default", "-provider", "pkcs11", *command,
+            str(self.openssl), command[0],
+            "-provider-path", str(self.provider_path),
+            "-provider", "default", "-provider", "pkcs11", *command[1:],
         ]
         env = {
             "PATH": "/usr/bin:/bin",
