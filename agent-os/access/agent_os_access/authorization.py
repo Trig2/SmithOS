@@ -34,6 +34,7 @@ class IdentityAuthorizationMiddleware:
 
     SESSION_ENV = "smithos.identity.session"
     DECISION_ENV = "smithos.identity.authorization"
+    SESSION_TOKEN_ENV = "smithos.identity.session_token"
 
     def __init__(
         self,
@@ -122,5 +123,6 @@ class IdentityAuthorizationMiddleware:
         if not isinstance(decision, AuthorizationDecision) or decision.allowed is not True:
             return self._respond(start_response, HTTPStatus.FORBIDDEN, "authorization_denied")
         environ[self.SESSION_ENV] = session
+        environ[self.SESSION_TOKEN_ENV] = self._session_token(environ)
         environ[self.DECISION_ENV] = decision
         return self.app(environ, start_response)
