@@ -1,0 +1,4 @@
+#!/usr/bin/python3
+from agent_os_access.admin import main
+
+raise SystemExit(main())
