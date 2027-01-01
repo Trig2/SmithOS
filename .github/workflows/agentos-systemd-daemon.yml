@@ -79,11 +79,7 @@ jobs:
           error_log stderr;
           events {}
           http {
-            server {
-              listen 127.0.0.1:18443 ssl;
-              server_name fleet-ingest.example.com;
-              include $tmp/device-mtls.conf;
-            }
+            include $tmp/device-mtls.conf;
           }
           EOF
           sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
