@@ -1,0 +1,18 @@
+Source: smithos-issuer-rollout-agent
+Section: admin
+Priority: optional
+Maintainer: SmithOS Project <maintainers@smithos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: smithos-issuer-rollout-agent
+Architecture: all
+Depends: ${misc:Depends}, python3, python3-cryptography, openssl, systemd
+Suggests: nginx
+Description: SmithOS managed gateway issuer-bundle rollout agent
+ Installs the Linux fleet issuer-bundle delivery agent, its narrowly scoped
+ root-side installer helper, trust snapshot publisher, and associated systemd
+ units. Services are deliberately not enabled automatically; administrators
+ must provision gateway configuration, enrolled device credentials, PKCS#11
+ access, and Nginx configuration before enabling them.

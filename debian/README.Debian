@@ -1,0 +1,20 @@
+smithos-issuer-rollout-agent
+============================
+
+This package installs the SmithOS Linux issuer-rollout runtime and six
+systemd units. It does not install or enable the identity gateway, configure
+Nginx, enroll a device, create PKCS#11 keys, or provision credentials.
+
+After installing the package, reboot (or run systemd-sysusers and
+systemd-tmpfiles explicitly) so the smithos-device-agent account and
+/etc/smithos-device-agent directory are created. Provision the encrypted
+systemd credential, enrolled client certificate, PKCS#11 provider, trust
+snapshot configuration, and gateway/Nginx configuration using the security
+deployment guide before enabling any unit.
+
+No unit is enabled or started by package installation. This is intentional:
+the trust snapshot publisher requires a configured gateway IssuerTrustStore;
+the installer requires a trusted snapshot; and the agent requires a valid
+enrolled device identity and encrypted PKCS#11 PIN.
+
+See docs/security/managed-issuer-bundle-agent.md in the source repository.
