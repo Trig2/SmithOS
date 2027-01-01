@@ -61,18 +61,29 @@ The root-owned snapshot is a trusted policy bridge. Protect the gateway configur
 
 The Nginx configuration must contain the dedicated device mTLS locations and route the rollout endpoints to the identity gateway. The configured bundle destination must be the exact path referenced by that Nginx configuration. The helper's configured Nginx and systemctl paths must be trusted, root-owned executables.
 
-## Enablement
+## Debian package installation and enablement
 
-Install all six unit files under `/etc/systemd/system`:
+Build the runtime package from the repository root on Debian or Ubuntu with
+`debhelper` and `dpkg-dev` installed:
 
-- `smithos-issuer-trust-snapshot.service`
-- `smithos-issuer-trust-snapshot.timer`
-- `smithos-issuer-bundle-installer.socket`
-- `smithos-issuer-bundle-installer.service`
-- `smithos-issuer-bundle-agent.service`
-- `smithos-issuer-bundle-agent.timer`
+```sh
+dpkg-buildpackage --build=binary --no-sign
+sudo dpkg -i ../smithos-issuer-rollout-agent_0.1.0-1_all.deb
+sudo systemd-sysusers
+sudo systemd-tmpfiles --create
+```
 
-Provision the encrypted PKCS#11 PIN credential using the host's systemd credential workflow. Then run:
+The package installs the fleet Python modules, six unit files, the
+`smithos-device-agent` sysusers definition, the device-agent tmpfiles policy,
+and non-secret JSON examples under
+`/usr/share/doc/smithos-issuer-rollout-agent/examples`. It deliberately does
+not enable or start any unit. It also does not install the identity gateway,
+Nginx configuration, PKCS#11 provider, device certificate, or any credentials;
+those remain separate host-provisioning responsibilities.
+
+Provision and verify all required configuration, Nginx routes, enrolled device
+identity, and encrypted PKCS#11 PIN credential before enabling services. Then
+run:
 
 ```sh
 systemctl daemon-reload
