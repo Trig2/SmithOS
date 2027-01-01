@@ -5,13 +5,14 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 from agent_os_fleet.certificates import (
     CertificateDenied, CertificateInvalid, DeviceCertificateAuthority,
 )
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
+from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
 
 
 class TestSigner:
@@ -70,6 +71,77 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             root / "certificates.sqlite3", self.fleet, self.signer,
             clock=lambda: self.now,
         )
+
+    def test_immutable_pkcs11_signing_path_issues_full_profile_and_failed_renewal_is_atomic(self):
+        issuer_key = ec.generate_private_key(ec.SECP256R1())
+        issuer_name = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, "SmithOS P-256 Integration Root")
+        ])
+        issuer = (
+            x509.CertificateBuilder().subject_name(issuer_name).issuer_name(issuer_name)
+            .public_key(issuer_key.public_key()).serial_number(9001)
+            .not_valid_before((self.now - timedelta(days=1)).replace(tzinfo=None))
+            .not_valid_after((self.now + timedelta(days=365)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False,
+                key_encipherment=False, data_encipherment=False,
+                key_agreement=False, key_cert_sign=True, crl_sign=True,
+                encipher_only=None, decipher_only=None,
+            ), critical=True).sign(issuer_key, hashes.SHA256())
+        )
+
+        class OpaqueSigner:
+            def __init__(self):
+                self.fail = False
+
+            def public_key_thumbprint(self):
+                import hashlib
+                spki = issuer_key.public_key().public_bytes(
+                    serialization.Encoding.DER,
+                    serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                return hashlib.sha256(spki).hexdigest()
+
+            def sign(self, message):
+                if self.fail:
+                    raise RuntimeError("simulated_token_failure")
+                return issuer_key.sign(message, ec.ECDSA(hashes.SHA256()))
+
+        opaque = OpaqueSigner()
+        adapter = PKCS11CertificateSigningAdapter(issuer, opaque)
+
+        class ImmutableSigner:
+            issuer_certificate = issuer
+
+            def sign_request(self, request):
+                return adapter.sign_request(request)
+
+        signer = ImmutableSigner()
+        authority = DeviceCertificateAuthority(
+            Path(self.temp.name) / "immutable-ca.sqlite3", self.fleet,
+            signer, clock=lambda: self.now,
+        )
+        issued = authority.issue(self.device["device_id"])
+        certificate = x509.load_pem_x509_certificate(issued.certificate_pem.encode("ascii"))
+        self.assertEqual(len(certificate.extensions), 7)
+        self.fleet.certificate_database = authority.database
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        self.assertEqual(
+            authority.authenticate(issued.certificate_pem).device_id,
+            self.device["device_id"],
+        )
+
+        opaque.fail = True
+        with self.assertRaises(CertificateDenied):
+            authority.renew(self.device["device_id"], issued.fingerprint_sha256)
+        import sqlite3
+        with sqlite3.connect(authority.database) as db:
+            rows = db.execute(
+                "SELECT fingerprint,status FROM device_certificates WHERE device_id=?",
+                (self.device["device_id"],),
+            ).fetchall()
+        self.assertEqual(rows, [(issued.fingerprint_sha256, "active")])
 
     def tearDown(self):
         self.temp.cleanup()

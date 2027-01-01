@@ -25,6 +25,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, paddin
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 from .service import DeviceAuthContext, DeviceFleetService, FleetDenied, FleetInvalid, _verify
+from .signing import CertificateExtensionSpec, CertificateSigningRequest
+from .x509_der import encode_sequence, encode_tlv
 
 
 DEVICE_ID_OID = ObjectIdentifier("1.3.6.1.4.1.55555.1.1")
@@ -361,7 +363,7 @@ class DeviceCertificateAuthority:
                 or aki.critical or aki.value.key_identifier != expected_aki
                 or device_extension.critical
                 or not isinstance(device_extension.value, x509.UnrecognizedExtension)
-                or device_extension.value.value != device_id.encode("ascii")):
+                or device_extension.value.value != encode_tlv(0x16, device_id.encode("ascii"))):
             raise CertificateDenied("signer_returned_unexpected_certificate_profile")
 
     def issue(self, device_id: str, *, ttl: timedelta | None = None,
@@ -388,8 +390,11 @@ class DeviceCertificateAuthority:
         now = self.clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise CertificateInvalid("timezone_aware_clock_required")
-        not_before = now.astimezone(timezone.utc) - timedelta(seconds=30)
-        not_after = now.astimezone(timezone.utc) + ttl
+        # X.509 Time values are encoded to whole-second precision. Normalize
+        # before building either legacy or immutable-contract certificates so
+        # the authority validates exactly the validity interval that is signed.
+        not_before = (now.astimezone(timezone.utc) - timedelta(seconds=30)).replace(microsecond=0)
+        not_after = (now.astimezone(timezone.utc) + ttl).replace(microsecond=0)
         issuer = self._ensure_issuer_current()
         serial = x509.random_serial_number()
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
@@ -404,8 +409,59 @@ class DeviceCertificateAuthority:
             .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(DEVICE_URI_PREFIX + device_uuid)]), critical=False)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
-            .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, device_uuid.encode("ascii")), critical=False))
-        certificate = self.signer.sign(builder)
+            .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, encode_tlv(0x16, device_uuid.encode("ascii"))), critical=False))
+        sign_request = getattr(self.signer, "sign_request", None)
+        if callable(sign_request):
+            # The immutable contract is the preferred path for opaque signers.
+            # The authority, not the signer, validates every returned field.
+            spki = public_key.public_bytes(
+                serialization.Encoding.DER,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            aki_value = x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                issuer.public_key()
+            ).key_identifier
+            uri_der = encode_sequence(
+                encode_tlv(0x86, (DEVICE_URI_PREFIX + device_uuid).encode("ascii"))
+            )
+            extensions = (
+                CertificateExtensionSpec("2.5.29.19", True, bytes.fromhex("3000")),
+                CertificateExtensionSpec("2.5.29.15", True, bytes.fromhex("03020780")),
+                CertificateExtensionSpec("2.5.29.37", False,
+                                          bytes.fromhex("300a06082b06010505070302")),
+                CertificateExtensionSpec("2.5.29.17", False, uri_der),
+                CertificateExtensionSpec(
+                    "2.5.29.14", False,
+                    encode_tlv(0x04, x509.SubjectKeyIdentifier.from_public_key(public_key).digest),
+                ),
+                CertificateExtensionSpec(
+                    "2.5.29.35", False,
+                    encode_sequence(encode_tlv(0x80, aki_value)),
+                ),
+                CertificateExtensionSpec(
+                    DEVICE_ID_OID.dotted_string, False,
+                    encode_tlv(0x16, device_uuid.encode("ascii")),
+                ),
+            )
+            request = CertificateSigningRequest(
+                issuer_certificate_der=issuer.public_bytes(serialization.Encoding.DER),
+                device_public_key_spki_der=spki,
+                device_id=device_uuid,
+                subject_rfc4514=subject.rfc4514_string(),
+                serial_number=serial,
+                not_before=not_before.replace(microsecond=0),
+                not_after=not_after.replace(microsecond=0),
+                extensions=extensions,
+            )
+            try:
+                signed_der = sign_request(request)
+                certificate = x509.load_der_x509_certificate(signed_der)
+            except Exception as exc:
+                raise CertificateDenied("signer_returned_invalid_certificate") from exc
+        else:
+            # Compatibility for existing local/test signers using cryptography's
+            # CertificateBuilder API. Production opaque signers use sign_request.
+            certificate = self.signer.sign(builder)
         if not isinstance(certificate, x509.Certificate):
             raise CertificateDenied("signer_returned_invalid_certificate")
         self._validate_issued_certificate(
