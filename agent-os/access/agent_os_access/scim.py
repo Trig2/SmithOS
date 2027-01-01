@@ -9,6 +9,7 @@ from __future__ import annotations
 from http import HTTPStatus
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ from .lifecycle import IdentityLifecycleService
 
 _USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _MAX_BODY = 16 * 1024
+_LOG = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
 
 
@@ -34,6 +36,26 @@ class SCIMError(Exception):
         self.status = status
         self.scim_type = scim_type
         self.detail = detail
+
+
+_FILTER = re.compile(r'^(userName|externalId|displayName|active) eq (?:"([^"]*)"|(true|false))$', re.IGNORECASE)
+
+
+def _parse_filter(value, allowed):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 512:
+        raise SCIMError(400, "invalidFilter", "Unsupported SCIM filter")
+    match = _FILTER.fullmatch(value.strip())
+    if match is None or match.group(1).lower() not in allowed:
+        raise SCIMError(400, "invalidFilter", "Only exact attribute equality filters are supported")
+    attribute = match.group(1).lower()
+    raw = match.group(2) if match.group(2) is not None else match.group(3)
+    if attribute == "active":
+        parsed = 1 if raw.lower() == "true" else 0
+    else:
+        parsed = raw
+    return attribute, parsed
 
 
 def _unique_object(pairs):
@@ -113,6 +135,38 @@ class SCIMCredentialStore:
         db.row_factory = sqlite3.Row
         return db
 
+    def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
+        """Register a deployment-injected bearer secret without storing it."""
+        if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
+            raise ValueError("invalid_scim_token")
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(scopes, (tuple, list)) or not scopes or any(
+            scope not in ("scim.read", "scim.write") for scope in scopes
+        ):
+            raise ValueError("invalid_scim_scopes")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        scope_value = " ".join(sorted(set(scopes)))
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT tenant_id,scopes,revoked_at FROM scim_credentials WHERE token_digest=?",
+                (digest,),
+            ).fetchone()
+            if row is not None:
+                if row["tenant_id"] != tenant_id or row["scopes"] != scope_value or row["revoked_at"] is not None:
+                    raise ValueError("scim_credential_conflict")
+                return
+            # The packaged gateway currently accepts one deployment-managed
+            # credential per configured tenant. Replacing it revokes the old one.
+            db.execute(
+                "UPDATE scim_credentials SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
+                (int(self.clock()), tenant_id),
+            )
+            db.execute(
+                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
+                (digest, tenant_id, scope_value, int(self.clock())),
+            )
+
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
@@ -188,17 +242,123 @@ class SCIMCredentialStore:
             ).rowcount
         return changed == 1
 
-    def list_users(self, tenant_id, start, count):
+    def list_users(self, tenant_id, start, count, filter_spec=None):
+        columns = {"username": "user_name", "externalid": "external_id",
+                   "displayname": "display_name", "active": "active"}
+        clause, params = "tenant_id=?", [tenant_id]
+        if filter_spec:
+            attribute, value = filter_spec
+            clause += " AND " + columns[attribute] + "=?"
+            params.append(value)
         with self._connect() as db:
             rows = db.execute(
-                """SELECT * FROM scim_users WHERE tenant_id=?
-                ORDER BY user_name LIMIT ? OFFSET ?""",
-                (tenant_id, count, start - 1),
+                f"SELECT * FROM scim_users WHERE {clause} ORDER BY user_name LIMIT ? OFFSET ?",
+                (*params, count, start - 1),
             ).fetchall()
             total = db.execute(
-                "SELECT COUNT(*) FROM scim_users WHERE tenant_id=?", (tenant_id,)
+                f"SELECT COUNT(*) FROM scim_users WHERE {clause}", tuple(params)
             ).fetchone()[0]
         return tuple(dict(row) for row in rows), total
+
+
+    def create_group(self, tenant_id, external_id, display_name):
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+        return resource_id
+
+    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids):
+        """Atomically create a Group and validate/persist its tenant-local members."""
+        if len(set(user_ids)) != len(user_ids):
+            raise SCIMError(400, "uniqueness", "Duplicate group member")
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, resource_id, user_id) for user_id in user_ids],
+            )
+        return resource_id
+
+    def get_group(self, tenant_id, resource_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, resource_id),
+            ).fetchone()
+            if row is None:
+                return None
+            members = db.execute(
+                """SELECT u.resource_id,u.user_name FROM scim_group_members m
+                JOIN scim_users u ON u.resource_id=m.user_id AND u.tenant_id=m.tenant_id
+                WHERE m.tenant_id=? AND m.group_id=? ORDER BY u.user_name""",
+                (tenant_id, resource_id),
+            ).fetchall()
+        result = dict(row)
+        result["members"] = tuple(dict(member) for member in members)
+        return result
+
+    def list_groups(self, tenant_id, start, count, filter_spec=None):
+        columns = {"externalid": "external_id", "displayname": "display_name"}
+        clause, params = "tenant_id=?", [tenant_id]
+        if filter_spec:
+            attribute, value = filter_spec
+            clause += " AND " + columns[attribute] + "=?"
+            params.append(value)
+        with self._connect() as db:
+            ids = db.execute(
+                f"SELECT resource_id FROM scim_groups WHERE {clause} ORDER BY display_name LIMIT ? OFFSET ?",
+                (*params, count, start - 1),
+            ).fetchall()
+            total = db.execute(
+                f"SELECT COUNT(*) FROM scim_groups WHERE {clause}", tuple(params)
+            ).fetchone()[0]
+        return tuple(self.get_group(tenant_id, row["resource_id"]) for row in ids), total
+
+    def replace_group_members(self, tenant_id, group_id, user_ids):
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?",
+                (tenant_id, group_id),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+            db.execute(
+                "UPDATE scim_groups SET updated_at=? WHERE tenant_id=? AND resource_id=?",
+                (int(self.clock()), tenant_id, group_id),
+            )
+
+    def delete_group(self, tenant_id, group_id):
+        with self._connect() as db:
+            changed = db.execute(
+                "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).rowcount
+        return changed == 1
 
 
 class SCIMUserAPI:
@@ -323,7 +483,8 @@ class SCIMUserAPI:
                 count = int(query.get("count", ["100"])[0])
                 if not 1 <= start <= 1000000 or not 1 <= count <= 200:
                     raise SCIMError(400, "invalidValue", "Pagination values are out of range")
-                rows, total = self.credentials.list_users(tenant, start, count)
+                filter_spec = _parse_filter(query.get("filter", [None])[0], {"username", "externalid", "displayname", "active"})
+                rows, total = self.credentials.list_users(tenant, start, count, filter_spec)
                 return self._response(start_response, 200, {
                     "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
                     "totalResults": total, "startIndex": start, "itemsPerPage": len(rows),
@@ -418,14 +579,19 @@ class SCIMUserAPI:
         result["members"] = tuple(dict(member) for member in members)
         return result
 
-    def list_groups(self, tenant_id, start, count):
+    def list_groups(self, tenant_id, start, count, filter_spec=None):
+        columns = {"externalid": "external_id", "displayname": "display_name"}
+        clause, params = "tenant_id=?", [tenant_id]
+        if filter_spec:
+            attribute, value = filter_spec
+            clause += " AND " + columns[attribute] + "=?"
+            params.append(value)
         with self._connect() as db:
             ids = db.execute(
-                """SELECT resource_id FROM scim_groups WHERE tenant_id=?
-                ORDER BY display_name LIMIT ? OFFSET ?""",
-                (tenant_id, count, start - 1),
+                f"SELECT resource_id FROM scim_groups WHERE {clause} ORDER BY display_name LIMIT ? OFFSET ?",
+                (*params, count, start - 1),
             ).fetchall()
-            total = db.execute("SELECT COUNT(*) FROM scim_groups WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
+            total = db.execute(f"SELECT COUNT(*) FROM scim_groups WHERE {clause}", tuple(params)).fetchone()[0]
         return tuple(self.get_group(tenant_id, row["resource_id"]) for row in ids), total
 
     def replace_group_members(self, tenant_id, group_id, user_ids):
@@ -512,7 +678,8 @@ class SCIMGroupAPI:
                 start, count = int(query.get("startIndex", ["1"])[0]), int(query.get("count", ["100"])[0])
                 if not 1 <= start <= 1000000 or not 1 <= count <= 200:
                     raise SCIMError(400, "invalidValue", "Pagination values are out of range")
-                rows, total = self.credentials.list_groups(tenant, start, count)
+                filter_spec = _parse_filter(query.get("filter", [None])[0], {"externalid", "displayname"})
+                rows, total = self.credentials.list_groups(tenant, start, count, filter_spec)
                 return SCIMUserAPI._response(start_response, 200, {
                     "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
                     "totalResults": total, "startIndex": start, "itemsPerPage": len(rows),
@@ -528,15 +695,12 @@ class SCIMGroupAPI:
                     raise SCIMError(400, "invalidValue", "Group identifiers are invalid")
                 if not isinstance(members, list) or len(members) > 500:
                     raise SCIMError(400, "tooLarge", "Group membership is invalid")
-                group_id = self.credentials.create_group(tenant, external_id, name)
                 ids = []
                 for member in members:
                     if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
                         raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
                     ids.append(member["value"])
-                if len(set(ids)) != len(ids):
-                    raise SCIMError(400, "uniqueness", "Duplicate group member")
-                self.credentials.replace_group_members(tenant, group_id, ids)
+                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids)
                 row = self.credentials.get_group(tenant, group_id)
                 self._apply_mapping(context, name, (), row["members"])
                 return SCIMUserAPI._response(start_response, 201, self._resource(row),
@@ -577,4 +741,75 @@ class SCIMGroupAPI:
         except IdentityAuthorizationError:
             return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
         except Exception:
+            _LOG.exception("SCIM Group request failed")
             return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
+
+
+class SCIMDiscoveryAPI:
+    """Unauthenticated SCIM capability/schema discovery endpoints."""
+
+    _SCHEMA_BASE = "urn:ietf:params:scim:schemas:core:2.0:"
+
+    def __init__(self, *, base_path="/scim/v2"):
+        if base_path != "/scim/v2":
+            raise ValueError("Only the canonical SCIM base path is supported")
+        self.base_path = base_path
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        method = environ.get("REQUEST_METHOD", "")
+        if method != "GET":
+            return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
+        if path == self.base_path + "/ServiceProviderConfig":
+            body = {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
+                "patch": {"supported": True},
+                "bulk": {"supported": False, "maxOperations": 0, "maxPayloadSize": _MAX_BODY},
+                "filter": {"supported": True, "maxResults": 200},
+                "changePassword": {"supported": False},
+                "sort": {"supported": False},
+                "etag": {"supported": False},
+                "authenticationSchemes": [{
+                    "type": "oauthbearertoken", "name": "Bearer Token",
+                    "description": "Tenant-scoped SmithOS SCIM bearer credential",
+                    "specUri": "https://www.rfc-editor.org/rfc/rfc6750",
+                    "primary": True,
+                }],
+            }
+            return SCIMUserAPI._response(start_response, 200, body)
+        if path == self.base_path + "/ResourceTypes":
+            resources = [
+                {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
+                 "id": "User", "name": "User", "endpoint": "/Users",
+                 "schema": self._SCHEMA_BASE + "User"},
+                {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
+                 "id": "Group", "name": "Group", "endpoint": "/Groups",
+                 "schema": self._SCHEMA_BASE + "Group"},
+            ]
+            return SCIMUserAPI._response(start_response, 200, {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+                "totalResults": len(resources), "Resources": resources,
+            })
+        if path == self.base_path + "/Schemas":
+            schemas = [
+                {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
+                 "id": self._SCHEMA_BASE + "User", "name": "User",
+                 "attributes": [
+                     {"name": "externalId", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                     {"name": "userName", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                     {"name": "displayName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                     {"name": "active", "type": "boolean", "multiValued": False, "required": False, "mutability": "readWrite"},
+                 ]},
+                {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
+                 "id": self._SCHEMA_BASE + "Group", "name": "Group",
+                 "attributes": [
+                     {"name": "externalId", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                     {"name": "displayName", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                     {"name": "members", "type": "complex", "multiValued": True, "required": False, "mutability": "readWrite"},
+                 ]},
+            ]
+            return SCIMUserAPI._response(start_response, 200, {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+                "totalResults": len(schemas), "Resources": schemas,
+            })
+        return SCIMUserAPI._response(start_response, 404, {"detail": "Not found"})
