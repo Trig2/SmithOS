@@ -662,3 +662,25 @@ mapping change process are in place.
 This remains an experimental subset: SCIM Group PATCH, filtering, bulk
 operations, ETags, group displayName changes, and discovery endpoints are not
 implemented. Mapping changes are intentionally not accepted from IdP payloads.
+
+
+## SCIM discovery and filtering (experimental)
+
+The discovery adapter exposes unauthenticated read-only endpoints at
+`/scim/v2/ServiceProviderConfig`, `/scim/v2/Schemas`, and
+`/scim/v2/ResourceTypes`. These advertise the implemented User and Group
+resources, bearer-token authentication, bounded filtering, and unsupported
+features such as bulk operations, PATCH discovery, sorting, and ETags.
+
+User and Group collection listing now supports a deliberately small SCIM
+filter subset: exact `eq` comparisons for `userName`, `externalId`,
+`displayName`, and boolean `active` on Users; and `externalId` and
+`displayName` on Groups. Filters are parsed against a fixed allowlist and
+translated to parameterized SQL predicates. Unsupported operators, attributes,
+or malformed filters return SCIM `invalidFilter` errors. Pagination remains
+bounded to 200 results per page.
+
+This is not full SCIM filter grammar. Logical operators, presence, comparison
+operators, value paths, sorting, attribute projection, and filter escaping
+beyond the supported exact equality form are not implemented. Provider
+interoperability testing is still required before making compatibility claims.
