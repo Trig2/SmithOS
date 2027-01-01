@@ -167,6 +167,16 @@ class DeviceEnrollmentAgent:
             now = clock().astimezone(timezone.utc)
             if self.trusted_issuer is None:
                 raise ValueError("trusted issuer certificate is not configured")
+            issuer_constraints = self.trusted_issuer.extensions.get_extension_for_class(
+                x509.BasicConstraints
+            ).value
+            issuer_usage = self.trusted_issuer.extensions.get_extension_for_class(
+                x509.KeyUsage
+            ).value
+            if (not issuer_constraints.ca or not issuer_usage.key_cert_sign
+                    or self.trusted_issuer.not_valid_before.replace(tzinfo=timezone.utc) > now
+                    or self.trusted_issuer.not_valid_after.replace(tzinfo=timezone.utc) <= now):
+                raise ValueError("trusted issuer profile or validity invalid")
             if (certificate.issuer != self.trusted_issuer.subject
                     or constraints.ca or not usage.digital_signature or usage.key_cert_sign
                     or ExtendedKeyUsageOID.CLIENT_AUTH not in eku
