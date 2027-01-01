@@ -287,6 +287,7 @@ class DeviceCertificateAuthority:
             not_before=certificate.not_valid_before.replace(tzinfo=timezone.utc),
             not_after=certificate.not_valid_after.replace(tzinfo=timezone.utc),
             device_id=row["device_id"],
+            allow_legacy_device_id_encoding=True,
         )
         device_key_thumbprint = _spki_thumbprint(certificate.public_key())
         if device_key_thumbprint != row["key_thumbprint"]:
@@ -310,7 +311,8 @@ class DeviceCertificateAuthority:
                                      serial: int,
                                      not_before: datetime,
                                      not_after: datetime,
-                                     device_id: str) -> None:
+                                     device_id: str,
+                                     allow_legacy_device_id_encoding: bool = False) -> None:
         """Reject signer output that differs from the exact SmithOS leaf profile."""
         if (certificate.issuer != issuer.subject
                 or certificate.subject != subject
@@ -363,7 +365,13 @@ class DeviceCertificateAuthority:
                 or aki.critical or aki.value.key_identifier != expected_aki
                 or device_extension.critical
                 or not isinstance(device_extension.value, x509.UnrecognizedExtension)
-                or device_extension.value.value != encode_tlv(0x16, device_id.encode("ascii"))):
+                or not (
+                    device_extension.value.value == encode_tlv(0x16, device_id.encode("ascii"))
+                    or (
+                        allow_legacy_device_id_encoding
+                        and device_extension.value.value == device_id.encode("ascii")
+                    )
+                )):
             raise CertificateDenied("signer_returned_unexpected_certificate_profile")
 
     def issue(self, device_id: str, *, ttl: timedelta | None = None,
