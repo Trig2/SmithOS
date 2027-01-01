@@ -12,7 +12,11 @@ import subprocess
 import tempfile
 import time
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .certificates import DeviceCertificateAuthority
 
 from .issuer_deployment import canonical_json, DeploymentError
 
@@ -34,6 +38,10 @@ class IssuerBundleAgent:
         if self.database.is_symlink() or self.database.parent.stat().st_mode & 0o077:
             raise DeploymentError("agent_state_path_unsafe")
         existed = self.database.exists()
+        if existed:
+            info = self.database.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise DeploymentError("agent_state_database_unsafe")
         with sqlite3.connect(self.database) as db:
             db.execute("CREATE TABLE IF NOT EXISTS applied(generation INTEGER PRIMARY KEY, rollout_id TEXT UNIQUE, bundle_sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL)")
         if not existed:
@@ -45,6 +53,10 @@ class IssuerBundleAgent:
             raise DeploymentError("bundle_directory_unsafe")
         if self.bundle_path.is_symlink():
             raise DeploymentError("bundle_target_symlink")
+        if self.bundle_path.exists():
+            info = self.bundle_path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                raise DeploymentError("bundle_target_unsafe")
         fd, name = tempfile.mkstemp(prefix=".issuer-bundle-", dir=str(parent))
         try:
             os.fchmod(fd, 0o644)
@@ -86,8 +98,25 @@ class IssuerBundleAgent:
             raise DeploymentError("manifest_expired_or_invalid")
         if len(bundle) != manifest["bundle_size"] or hashlib.sha256(bundle).hexdigest() != manifest["bundle_sha256"]:
             raise DeploymentError("bundle_digest_mismatch")
-        if not 1 <= len(bundle) <= 1024 * 1024 or bundle.count(b"-----BEGIN CERTIFICATE-----") < 1:
+        if not 1 <= len(bundle) <= 1024 * 1024:
             raise DeploymentError("bundle_format_invalid")
+        blocks = re.findall(
+            rb"-----BEGIN CERTIFICATE-----\\s+.*?-----END CERTIFICATE-----",
+            bundle, flags=re.DOTALL,
+        )
+        if not blocks or b"".join(block + b"\\n" for block in blocks) != bundle:
+            raise DeploymentError("bundle_format_invalid")
+        fingerprints = set()
+        for block in blocks:
+            try:
+                certificate = x509.load_pem_x509_certificate(block + b"\\n")
+                DeviceCertificateAuthority._validate_root(certificate)
+                fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+                if fingerprint in fingerprints:
+                    raise ValueError("duplicate issuer")
+                fingerprints.add(fingerprint)
+            except Exception as exc:
+                raise DeploymentError("bundle_issuer_invalid") from exc
         with sqlite3.connect(self.database) as db:
             row = db.execute("SELECT MAX(generation) FROM applied").fetchone()
             current = row[0] or 0
