@@ -32,7 +32,6 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 AmbientCapabilities=
 ReadOnlyPaths=/etc/smithos-device-agent/issuer-bundle-agent.json
-ReadWritePaths=/var/lib/smithos-device-agent
 ProtectProc=invisible
 ProcSubset=pid
 TimeoutStartSec=180s
