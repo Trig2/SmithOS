@@ -380,12 +380,13 @@ class SCIMCredentialStore:
                 """SELECT COUNT(*) AS total,
                    SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
                    SUM(CASE WHEN status='processing' THEN 1 ELSE 0 END) AS processing,
+                   SUM(CASE WHEN status='processing' AND lease_until<=? THEN 1 ELSE 0 END) AS stale_processing,
                    SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
                    MAX(CASE WHEN status='pending' THEN created_at END) AS oldest_pending_at,
                    MAX(attempts) AS max_attempts,
                    SUM(CASE WHEN status='pending' AND attempts>0 THEN 1 ELSE 0 END) AS retrying
                    FROM scim_role_outbox WHERE tenant_id=?""",
-                (tenant_id,),
+                (now, tenant_id),
             ).fetchone()
             last_run = db.execute(
                 """SELECT started_at,finished_at,attempted_count,succeeded_count,
@@ -399,6 +400,7 @@ class SCIMCredentialStore:
             "backlog_total": backlog["total"] or 0,
             "pending": backlog["pending"] or 0,
             "processing": backlog["processing"] or 0,
+            "stale_processing": backlog["stale_processing"] or 0,
             "completed": backlog["completed"] or 0,
             "retrying": backlog["retrying"] or 0,
             "max_attempts": backlog["max_attempts"] or 0,
