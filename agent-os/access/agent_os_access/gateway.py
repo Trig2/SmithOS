@@ -198,11 +198,16 @@ class IdentityGateway:
         )
 
     def _callback(self, environ, start_response):
-        params = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True, strict_parsing=False)
-        if set(params) - {"code", "state", "error", "error_description"}:
+        raw_query = environ.get("QUERY_STRING", "")
+        if len(raw_query) > 8192:
+            raise GatewayError("authorization_callback_failed")
+        params = parse_qs(raw_query, keep_blank_values=True, strict_parsing=False)
+        if set(params) - {"code", "state", "error", "error_description", "iss"}:
             raise GatewayError("unexpected_callback_parameter")
         if "error" in params or len(params.get("code", [])) != 1 or len(params.get("state", [])) != 1:
             raise GatewayError("authorization_callback_failed")
+        if "iss" in params and (len(params["iss"]) != 1 or params["iss"][0].rstrip("/") != self.oidc.config.issuer.rstrip("/")):
+            raise GatewayError("authorization_response_issuer_mismatch")
         jar = self._cookies(environ)
         binding = jar.get(LOGIN_COOKIE)
         state = params["state"][0]
