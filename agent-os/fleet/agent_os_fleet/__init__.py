@@ -15,6 +15,7 @@ from .issuer_bundle_rollout import IssuerBundleRolloutError, IssuerBundleRollout
 from .issuer_bundle_rollout_api import IssuerBundleRolloutAPI
 from .issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
 from .issuer_bundle_agent import IssuerBundleDeliveryAgent
+from .issuer_bundle_privilege import IssuerBundlePrivilegeError, UnixSocketIssuerBundleInstaller
 from .issuer_bundle_installer import IssuerBundleInstallError, NginxIssuerBundleInstaller
 from .inventory_api import FleetInventoryAPI
 from .service import (
@@ -32,6 +33,7 @@ __all__ = [
     "MTLSJSONTransportError", "OpenSSLMTLSJSONTransport",
     "IssuerBundleRolloutError", "IssuerBundleRolloutStore", "IssuerBundleRolloutAPI", "IssuerBundleDeliveryAPI", "IssuerBundleDeliveryAgent",
     "IssuerBundleInstallError", "NginxIssuerBundleInstaller",
+    "IssuerBundlePrivilegeError", "UnixSocketIssuerBundleInstaller",
     "DeviceFleetService", "FleetInventoryAPI", "FleetAdminContext", "FleetDenied", "FleetError",
     "FleetInvalid",
 ]
