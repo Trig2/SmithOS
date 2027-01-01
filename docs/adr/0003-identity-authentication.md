@@ -1,6 +1,6 @@
 # ADR-0003: Identity and Authentication Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted (initial OIDC integration; production deployment gates remain open)
 - **Date:** 2027-01-01
 - **Decision owners:** SmithOS architecture and security
 - **Scope:** SmithOS Linux, Windows, macOS, Android, web, Agent OS services, and enterprise management
