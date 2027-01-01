@@ -132,3 +132,21 @@ of each extension type.
 
 These checks harden the contract boundary; they do not encode TBSCertificate,
 invoke an HSM, or change the active issuance path.
+
+
+## Implementation status: deterministic TBSCertificate DER
+
+A standalone DER construction module, `agent_os_fleet.x509_der`, now
+provides bounded length/TLV/SEQUENCE/INTEGER/OID/BIT STRING encoding,
+canonical UTC validity-time encoding, X.509 extension encoding, and v3
+TBSCertificate assembly from explicit public DER inputs. The tests exercise
+DER boundary vectors and parse a wrapped certificate with the cryptography
+library to confirm that the exact TBS byte sequence is preserved.
+
+This is not yet a signing implementation. The encoder does not select or
+execute a CA signature algorithm, call OpenSSL/PKCS#11, build the outer signed
+certificate from a hardware signature, or replace the active
+`DeviceCertificateAuthority` builder path. Caller-supplied issuer/subject
+Name, AlgorithmIdentifier and SPKI inputs are checked for bounded outer
+SEQUENCE framing here; their semantic/profile validation remains a separate
+trust-boundary requirement.
