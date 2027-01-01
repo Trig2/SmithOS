@@ -283,7 +283,7 @@ class DeviceFleetService:
         now = self.clock()
         with self._connect() as db:
             row = db.execute("""SELECT c.*,g.consumed_at AS grant_consumed,
-                g.expires_at AS grant_expires FROM enrollment_challenges c
+                g.expires_at AS grant_expires, g.require_approval AS require_approval FROM enrollment_challenges c
                 JOIN enrollment_grants g ON g.token_digest=c.token_digest
                 WHERE c.challenge_id=? AND c.token_digest=?""",
                 (challenge_uuid, digest)).fetchone()
