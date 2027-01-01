@@ -11,6 +11,7 @@ SocketMode=0600
 DirectoryMode=0750
 RemoveOnStop=true
 Accept=no
+Service=agent-os-access.service
 
 [Install]
 WantedBy=sockets.target
