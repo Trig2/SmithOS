@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import grp
+import pwd
 from pathlib import Path
 import re
 import secrets
@@ -73,6 +75,17 @@ def _policy(path: Path):
     ) in allowed
 
 
+def _require_maintenance_mode() -> None:
+    """Fail closed unless socket and service are both stopped."""
+    for unit in ("agent-os-access.socket", "agent-os-access.service"):
+        result = subprocess.run([
+            "/usr/bin/systemctl", "is-active", "--quiet", unit,
+        ], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode == 0:
+            raise RuntimeError(f"{unit} is active; stop socket and service before administration")
+        if result.returncode not in (3, 4):
+            raise RuntimeError(f"cannot establish inactive state for {unit}")
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-os-admin", description="Root-only Agent OS Access administration")
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
@@ -119,9 +132,15 @@ def main(argv: list[str] | None = None) -> int:
         return 77
     args = _parser().parse_args(argv)
     try:
+        _require_maintenance_mode()
         args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(args.state_dir, 0o700)
-        service = AccessService(args.state_dir / "access.db", _policy(args.policy))
+        database = args.state_dir / "access.db"
+        service = AccessService(database, _policy(args.policy))
+        service_user = pwd.getpwnam("agent-os")
+        service_group = grp.getgrnam("agent-os")
+        os.chown(database, service_user.pw_uid, service_group.gr_gid)
+        os.chmod(database, 0o600)
 
         if args.command == "provision-workload":
             if not 1 <= args.uid <= 2**31 - 1:
@@ -176,11 +195,12 @@ def main(argv: list[str] | None = None) -> int:
                 temporary.unlink(missing_ok=True)
             _atomic_root_json(args.policy, new_policy)
             subprocess.run(["/usr/bin/systemctl", "restart", "agent-os-access.service"], check=True)
-            print(json.dumps({"policy_updated": True, "service_restarted": True}))
+            subprocess.run(["/usr/bin/systemctl", "start", "agent-os-access.socket"], check=True)
+            print(json.dumps({"policy_updated": True, "service_restarted": True, "socket_started": True}))
         elif args.command == "list-audit":
             print(json.dumps(service.list_audit_events(tenant_id=args.tenant, limit=100), default=str))
         return 0
-    except (AccessDenied, OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+    except (AccessDenied, OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
         print(f"agent-os-admin: {exc}", file=sys.stderr)
         return 1
 
