@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/device-enrollment-request.schema.json",
+  "title": "SmithOS Device Enrollment Request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "enrollment_grant", "platform", "device_key_csr", "agent_version"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "enrollment_grant": {"type": "string", "pattern": "^sos_enroll_[A-Za-z0-9_-]{32,128}$"},
+    "platform": {"enum": ["smithos-linux", "windows", "macos", "android"]},
+    "device_key_csr": {"type": "string", "minLength": 64, "maxLength": 16384},
+    "agent_version": {"type": "string", "minLength": 1, "maxLength": 64},
+    "device_label": {"type": "string", "minLength": 1, "maxLength": 128},
+    "capabilities": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$"}
+    }
+  }
+}
