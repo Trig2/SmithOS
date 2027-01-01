@@ -7,6 +7,7 @@ active/retiring in the root-owned trust registry before touching Nginx.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -88,6 +89,16 @@ def _trusted_fingerprints(database: str) -> set[str]:
                 "SELECT fingerprint,certificate_pem FROM ca_issuers "
                 "WHERE state IN ('active','retiring') ORDER BY fingerprint"
             ).fetchall()
+            metadata = dict(db.execute(
+                "SELECT key,value FROM snapshot_metadata"
+            ).fetchall())
+        generated = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
+        now = datetime.now(timezone.utc)
+        if generated.tzinfo is None or generated.utcoffset() is None:
+            raise IssuerBundlePrivilegeError("issuer_snapshot_timestamp_invalid")
+        age = (now - generated.astimezone(timezone.utc)).total_seconds()
+        if age < -60 or age > 900:
+            raise IssuerBundlePrivilegeError("issuer_snapshot_stale")
         trusted = set()
         for fingerprint, pem in rows:
             cert = x509.load_pem_x509_certificate(pem.encode("ascii"))
@@ -98,7 +109,9 @@ def _trusted_fingerprints(database: str) -> set[str]:
         if not trusted:
             raise IssuerBundlePrivilegeError("issuer_registry_empty")
         return trusted
-    except (sqlite3.Error, ValueError, UnicodeError) as exc:
+    except IssuerBundlePrivilegeError:
+        raise
+    except (sqlite3.Error, ValueError, UnicodeError, KeyError) as exc:
         raise IssuerBundlePrivilegeError("issuer_registry_unavailable") from exc
 
 
