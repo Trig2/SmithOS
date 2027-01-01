@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import stat
 
+from cryptography import x509
+
 from .authorization import IdentityAuthorizationMiddleware
 from .gateway import IdentityGateway, OIDCTransactionStore
 from .identity import IdentityAuthorizationService
@@ -24,6 +26,8 @@ from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
 from .fleet_api import FleetAdminAPI
 from agent_os_fleet.service import DeviceFleetService
+from agent_os_fleet.certificates import DeviceCertificateVerifier
+from agent_os_fleet.inventory_api import FleetInventoryAPI
 
 
 def _read_root_config(path: Path) -> dict:
@@ -54,6 +58,20 @@ def _read_credential(name: str, *, required: bool = True) -> bytes | None:
     if required and not data:
         raise RuntimeError(f"systemd credential is empty: {name}")
     return data or None
+
+
+
+def _read_root_ca_certificate(path: Path) -> x509.Certificate:
+    if path.is_symlink():
+        raise RuntimeError("device CA certificate must not be a symlink")
+    info = path.stat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & 0o022 or info.st_size < 1 or info.st_size > 65536):
+        raise RuntimeError("device CA certificate must be a bounded root-owned regular file")
+    try:
+        return x509.load_pem_x509_certificate(path.read_bytes())
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("device CA certificate is invalid") from exc
 
 
 def create_application():
@@ -126,9 +144,14 @@ def create_application():
             raise RuntimeError("SCIM role mappings must be a string-to-string object")
 
     fleet_config = config.get("fleet", {"enabled": False})
-    if not isinstance(fleet_config, dict) or set(fleet_config) != {"enabled"} or type(fleet_config["enabled"]) is not bool:
-        raise RuntimeError("fleet configuration must contain exactly a boolean enabled field")
+    if (not isinstance(fleet_config, dict)
+            or set(fleet_config) - {"enabled", "certificate_authority_certificate"}
+            or "enabled" not in fleet_config or type(fleet_config["enabled"]) is not bool):
+        raise RuntimeError("fleet configuration is invalid")
     fleet_enabled = fleet_config["enabled"]
+    ca_certificate_path = fleet_config.get("certificate_authority_certificate")
+    if ca_certificate_path is not None and (not isinstance(ca_certificate_path, str) or not ca_certificate_path):
+        raise RuntimeError("fleet certificate_authority_certificate path is invalid")
     if not scim_enabled and not fleet_enabled:
         return gateway
 
@@ -186,16 +209,23 @@ def create_application():
         })
 
     fleet_api = None
+    inventory_api = None
     if fleet_enabled:
         fleet_service = DeviceFleetService(state_dir / "fleet.sqlite3")
         fleet_api = FleetAdminAPI(
             fleet_service, sessions=sessions, public_origin=config["public_origin"],
         )
+        if ca_certificate_path is not None:
+            ca_certificate = _read_root_ca_certificate(Path(ca_certificate_path))
+            verifier = DeviceCertificateVerifier(
+                state_dir / "device-certificates.sqlite3", fleet_service, ca_certificate,
+            )
+            inventory_api = FleetInventoryAPI(fleet_service, verifier)
         route_permissions.update(FleetAdminAPI.ADMIN_PERMISSIONS)
 
     mounted = SCIMMountedApplication(
         gateway, discovery, users, groups, audit_api,
-        reconciliation_api, metrics_api, operations_console, fleet_api,
+        reconciliation_api, metrics_api, operations_console, fleet_api, inventory_api,
     )
     return IdentityAuthorizationMiddleware(
         mounted, sessions, identity, route_permissions,
