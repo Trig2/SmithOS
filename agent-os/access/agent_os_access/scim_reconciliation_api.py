@@ -98,7 +98,7 @@ class SCIMReconciliationAPI:
             except (ValueError, TypeError, KeyError, UnicodeError, json.JSONDecodeError):
                 return self._respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_body"})
             try:
-                changed = self.store.requeue_role_reconciliation(tenant_id, event_id)
+                changed = self.store.requeue_role_reconciliation(tenant_id, event_id, session.principal_id)
             except Exception:
                 return self._respond(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "reconciliation_unavailable"})
             if not changed:
