@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import secrets
@@ -75,6 +76,19 @@ class IssuerBundleAgent:
             raise
 
     def apply(self, manifest_bytes, signature, bundle):
+        lock_path = self.database.with_suffix(self.database.suffix + ".lock")
+        if lock_path.is_symlink():
+            raise DeploymentError("agent_lock_path_unsafe")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return self._apply_locked(manifest_bytes, signature, bundle)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def _apply_locked(self, manifest_bytes, signature, bundle):
         if not isinstance(manifest_bytes, bytes) or len(manifest_bytes) > 4096:
             raise DeploymentError("manifest_invalid")
         try:
