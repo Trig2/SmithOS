@@ -130,7 +130,7 @@ class CertificateDeliveryAPITests(unittest.TestCase):
     def test_duplicate_json_keys_and_wrong_method_rejected(self):
         raw = b'{"device_id":"a","device_id":"b"}'
         environ = {"REQUEST_METHOD": "POST", "PATH_INFO": self.api.CHALLENGE_PATH,
-                   "CONTENT_LENGTH": str(len(raw)), "wsgi.input": io.BytesIO(raw)}
+                   "CONTENT_LENGTH": str(len(raw)), "CONTENT_TYPE": "application/json", "wsgi.input": io.BytesIO(raw)}
         response = {}
         def start_response(status, headers):
             response["status"] = int(status.split()[0])
