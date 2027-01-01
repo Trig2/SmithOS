@@ -655,7 +655,7 @@ class SCIMUserAPI:
             correlation_id = str(uuid.uuid4())
             audit = {"credential_id": credential_id, "correlation_id": correlation_id}
             resource_type = "User"
-            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
+            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "deactivate"}.get(method, "patch")
             resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Users" else None
             original_start_response = start_response
             def correlated_start_response(status, headers, exc_info=None):
