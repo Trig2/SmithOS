@@ -150,3 +150,24 @@ certificate from a hardware signature, or replace the active
 Name, AlgorithmIdentifier and SPKI inputs are checked for bounded outer
 SEQUENCE framing here; their semantic/profile validation remains a separate
 trust-boundary requirement.
+
+
+## Implementation status: opaque PKCS#11 issuer adapter
+
+A first OpenSSL-provider-compatible issuer adapter is implemented in
+`agent_os_fleet.pkcs11_ca_signer.PKCS11CertificateSigningAdapter`. It supports
+P-256 ECDSA issuers and consumes the immutable public signing request. It
+constructs the exact v3 TBSCertificate DER, delegates SHA-256 signing to an
+opaque signer interface, assembles the outer certificate, parses it again,
+checks the device SPKI and independently verifies the ECDSA signature with
+the issuer public key.
+
+The existing Linux PKCS#11 provider already exposes the required
+`public_key_thumbprint()` and `sign(message)` methods. This adapter can be
+composed with that provider without exporting the token key. Unit tests use a
+software-backed fake signer to exercise the adapter contract; they do not
+qualify hardware custody or prove the OpenSSL/SoftHSM issuer path.
+
+The adapter is not yet wired into `DeviceCertificateAuthority.issue`, and
+the existing SoftHSM integration currently exercises an endpoint/device key,
+not a CA issuer key. Production certificate delivery remains disabled.
