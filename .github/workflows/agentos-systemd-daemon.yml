@@ -42,6 +42,11 @@ jobs:
         run: PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
       - name: Run Device Fleet and Linux agent tests
         run: PYTHONPATH=agent-os/fleet python3 -m unittest discover -s tests/agent_os/fleet -v
+      - name: Exercise OpenSSL 3 PKCS#11 provider against SoftHSM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y softhsm2 opensc pkcs11-provider
+          sudo env PYTHONPATH="$PWD/agent-os/fleet" sh scripts/test-pkcs11-softhsm.sh
       - name: Validate systemd units
         run: |
           sudo apt-get update
