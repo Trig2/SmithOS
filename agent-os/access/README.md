@@ -441,3 +441,49 @@ invalidation. The current gateway does not yet invoke this service directly.
 Those are explicit integration and release gates. Keep the authorization
 database private to the identity service; do not expose SQLite or this Python
 object over the network.
+
+
+## Enforcing RBAC at WSGI resource boundaries
+
+The optional `agent_os_access.authorization.IdentityAuthorizationMiddleware`
+adapter connects the opaque human-session store to the SmithOS RBAC decision
+engine. It is intended to wrap a resource API WSGI application, not to replace
+resource-level authorization.
+
+Configure an exact method/path permission map at application construction:
+
+```python
+from agent_os_access.authorization import IdentityAuthorizationMiddleware
+
+protected_api = IdentityAuthorizationMiddleware(
+    resource_wsgi_app,
+    sessions=session_service,
+    identity=identity_authorization_service,
+    routes={
+        ("GET", "/api/documents"): "documents.read",
+        ("POST", "/api/documents"): "documents.create",
+        ("DELETE", "/api/documents"): "documents.delete",
+    },
+)
+```
+
+Every request under `/api/` is denied unless its exact method and path are
+present in the route map. A protected request must present a valid opaque
+SmithOS session cookie. The middleware derives the principal and tenant only
+from the server-side session record, evaluates the required SmithOS permission,
+and denies if authentication, authorization storage, or policy evaluation
+fails. It never trusts tenant or principal identifiers from request parameters.
+
+After a successful decision, the downstream WSGI application receives the
+validated session and decision in `environ` under
+`smithos.identity.session` and `smithos.identity.authorization`. These are
+in-process trusted objects, not values to serialize into client-controlled
+headers. The resource handler must still enforce object ownership, resource
+scoping, contextual policy, Agent OS Governance rules, workload delegation,
+approval, and execution-time checks.
+
+The middleware is a library adapter, not yet enabled in the packaged
+Identity Gateway service or any Agent OS resource API. Each service must
+explicitly instantiate it with its own trusted database paths and exact route
+map. Do not share the identity SQLite file over a network filesystem or let
+untrusted processes modify the route map.
