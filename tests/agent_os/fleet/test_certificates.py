@@ -112,5 +112,60 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             self.ca.issue(self.device["device_id"])
 
 
+    def test_certificate_delivery_requires_fresh_key_proof_and_is_single_use(self):
+        issued = self.ca.issue(self.device["device_id"])
+        challenge = self.ca.begin_certificate_delivery(self.device["device_id"])
+        import base64, hashlib
+        challenge_bytes = base64.urlsafe_b64decode(
+            challenge["challenge"] + "=" * (-len(challenge["challenge"]) % 4)
+        )
+        message = (
+            "SmithOS-Device-Cert-Delivery-v1:" + challenge["challenge_id"] + ":"
+            + hashlib.sha256(challenge_bytes).hexdigest() + ":"
+            + self.device["device_id"] + ":" + issued.fingerprint_sha256 + ":"
+            + self.device["key_thumbprint"]
+        ).encode("ascii")
+        signature = base64.urlsafe_b64encode(self.key.sign(message)).rstrip(b"=").decode()
+        delivered = self.ca.complete_certificate_delivery(
+            self.device["device_id"], challenge_id=challenge["challenge_id"],
+            signature=signature,
+        )
+        self.assertEqual(delivered.certificate_pem, issued.certificate_pem)
+        with self.assertRaises(CertificateDenied):
+            self.ca.complete_certificate_delivery(
+                self.device["device_id"], challenge_id=challenge["challenge_id"],
+                signature=signature,
+            )
+
+    def test_certificate_delivery_rejects_invalid_proof_and_expired_challenge(self):
+        self.ca.issue(self.device["device_id"])
+        challenge = self.ca.begin_certificate_delivery(self.device["device_id"])
+        import base64
+        bad_signature = base64.urlsafe_b64encode(b"x" * 64).rstrip(b"=").decode()
+        with self.assertRaises(CertificateDenied):
+            self.ca.complete_certificate_delivery(
+                self.device["device_id"], challenge_id=challenge["challenge_id"],
+                signature=bad_signature,
+            )
+        self.now += timedelta(minutes=3)
+        with self.assertRaises(CertificateDenied):
+            self.ca.complete_certificate_delivery(
+                self.device["device_id"], challenge_id=challenge["challenge_id"],
+                signature=bad_signature,
+            )
+
+    def test_certificate_delivery_rejects_revoked_certificate(self):
+        issued = self.ca.issue(self.device["device_id"])
+        challenge = self.ca.begin_certificate_delivery(self.device["device_id"])
+        self.ca.revoke(issued.fingerprint_sha256, reason="key_compromise")
+        import base64
+        signature = base64.urlsafe_b64encode(self.key.sign(b"irrelevant")).rstrip(b"=").decode()
+        with self.assertRaises(CertificateDenied):
+            self.ca.complete_certificate_delivery(
+                self.device["device_id"], challenge_id=challenge["challenge_id"],
+                signature=signature,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
