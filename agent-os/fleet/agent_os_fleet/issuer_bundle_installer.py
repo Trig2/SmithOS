@@ -107,8 +107,8 @@ class NginxIssuerBundleInstaller:
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
                 raise IssuerBundleInstallError("existing_bundle_file_invalid")
             previous = self.destination.read_bytes()
-        self._atomic_write(canonical)
         try:
+            self._atomic_write(canonical)
             test = self.runner([str(self.nginx), "-t"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                timeout=30, check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
@@ -138,5 +138,7 @@ class NginxIssuerBundleInstaller:
                                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
             except Exception:
                 raise IssuerBundleInstallError("issuer_bundle_rollback_failed") from exc
-            raise
+            if isinstance(exc, IssuerBundleInstallError):
+                raise
+            raise IssuerBundleInstallError("issuer_bundle_install_failed") from exc
         return {"sha256": digest, "state": "reloaded"}
