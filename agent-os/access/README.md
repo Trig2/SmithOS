@@ -631,3 +631,34 @@ deprovisioning semantics, or automated group-to-role mapping. Production
 deployment requires a documented tenant bootstrap and credential rotation
 process, reverse-proxy rate limits, monitoring, audit export/sealing, a
 provider interoperability test plan, and external security review.
+
+
+## SCIM 2.0 Group provisioning and explicit role mappings (experimental)
+
+The SCIM adapter also provides a separate `SCIMGroupAPI` for Group collection
+listing, retrieval, creation, full membership replacement, and deletion at
+`/scim/v2/Groups`. Group members must reference User resource IDs belonging
+to the same tenant. Membership is bounded to 500 members per request.
+
+Optional group-to-role mappings are supplied only through deployment-owned
+constructor configuration, for example
+`{"engineering": "engineering-role-id"}`. The left side is an exact SCIM
+Group `displayName`; the right side must identify a role already created in
+the tenant's SmithOS RBAC store. A group payload cannot name a SmithOS role,
+permission, or tenant. Unmapped groups are inert and do not grant permissions.
+The trusted SCIM service principal must be explicitly authorized for
+`identity.assignments.manage` when mappings are enabled. Role creation and
+permission grants remain separate administrator-controlled operations.
+
+When a mapped group's membership changes, the adapter revokes the mapped role
+from removed users and assigns it to newly added users. Deleting a mapped group
+revokes its mapped role from all current members. Group membership persistence
+and RBAC role assignment are separate SQLite transactions; a failure between
+them can temporarily produce a mismatch and requires reconciliation. Do not
+enable mappings in production until operational reconciliation, audit
+monitoring, provider interoperability tests, and an administrator-owned
+mapping change process are in place.
+
+This remains an experimental subset: SCIM Group PATCH, filtering, bulk
+operations, ETags, group displayName changes, and discovery endpoints are not
+implemented. Mapping changes are intentionally not accepted from IdP payloads.

@@ -86,6 +86,24 @@ class SCIMCredentialStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_scim_users_tenant
                   ON scim_users(tenant_id, user_name);
+                CREATE TABLE IF NOT EXISTS scim_groups (
+                    resource_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    UNIQUE(tenant_id, external_id),
+                    UNIQUE(tenant_id, display_name)
+                );
+                CREATE TABLE IF NOT EXISTS scim_group_members (
+                    tenant_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    PRIMARY KEY(tenant_id, group_id, user_id),
+                    FOREIGN KEY(group_id) REFERENCES scim_groups(resource_id) ON DELETE CASCADE,
+                    FOREIGN KEY(user_id) REFERENCES scim_users(resource_id) ON DELETE CASCADE
+                );
             """)
         if not existed:
             os.chmod(self.database, 0o600)
@@ -370,3 +388,193 @@ class SCIMUserAPI:
             return self._error(start_response, SCIMError(403, "forbidden", "SCIM provisioning is not authorized"))
         except Exception:
             return self._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
+
+
+    def create_group(self, tenant_id, external_id, display_name):
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+        return resource_id
+
+    def get_group(self, tenant_id, resource_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, resource_id),
+            ).fetchone()
+            if row is None:
+                return None
+            members = db.execute(
+                """SELECT u.resource_id,u.user_name FROM scim_group_members m
+                JOIN scim_users u ON u.resource_id=m.user_id AND u.tenant_id=m.tenant_id
+                WHERE m.tenant_id=? AND m.group_id=? ORDER BY u.user_name""",
+                (tenant_id, resource_id),
+            ).fetchall()
+        result = dict(row)
+        result["members"] = tuple(dict(member) for member in members)
+        return result
+
+    def list_groups(self, tenant_id, start, count):
+        with self._connect() as db:
+            ids = db.execute(
+                """SELECT resource_id FROM scim_groups WHERE tenant_id=?
+                ORDER BY display_name LIMIT ? OFFSET ?""",
+                (tenant_id, count, start - 1),
+            ).fetchall()
+            total = db.execute("SELECT COUNT(*) FROM scim_groups WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
+        return tuple(self.get_group(tenant_id, row["resource_id"]) for row in ids), total
+
+    def replace_group_members(self, tenant_id, group_id, user_ids):
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute("DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?", (tenant_id, group_id))
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+            db.execute("UPDATE scim_groups SET updated_at=? WHERE tenant_id=? AND resource_id=?",
+                       (int(self.clock()), tenant_id, group_id))
+
+    def delete_group(self, tenant_id, group_id):
+        with self._connect() as db:
+            changed = db.execute(
+                "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).rowcount
+        return changed == 1
+
+
+class SCIMGroupAPI:
+    """SCIM Group resources with optional explicit, trusted group-to-role mapping.
+
+    role_mappings is deployment-owned configuration mapping exact SCIM display
+    names to pre-created SmithOS role IDs. No group payload can define a role.
+    """
+
+    def __init__(self, credentials, identity, *, role_mappings=None,
+                 service_principal_id="scim-provisioner"):
+        self.credentials = credentials
+        self.identity = identity
+        self.role_mappings = dict(role_mappings or {})
+        if any(not _ID.fullmatch(name) or not _ID.fullmatch(role)
+               for name, role in self.role_mappings.items()):
+            raise ValueError("invalid trusted SCIM role mapping")
+        self.service_principal_id = service_principal_id
+
+    @staticmethod
+    def _resource(row):
+        return {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "id": row["resource_id"], "externalId": row["external_id"],
+            "displayName": row["display_name"],
+            "members": [{"value": m["resource_id"], "display": m["user_name"],
+                         "$ref": "/scim/v2/Users/" + m["resource_id"]}
+                        for m in row["members"]],
+            "meta": {"resourceType": "Group",
+                     "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
+                     "lastModified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["updated_at"]))},
+        }
+
+    def _apply_mapping(self, context, group_name, old_members, new_members):
+        role_id = self.role_mappings.get(group_name)
+        if role_id is None:
+            return
+        old = {m["user_name"] for m in old_members}
+        new = {m["user_name"] for m in new_members}
+        for principal in sorted(old - new):
+            self.identity.revoke_role(context, principal, role_id)
+        for principal in sorted(new - old):
+            self.identity.assign_role(context, principal, role_id)
+
+    def __call__(self, environ, start_response):
+        path, method = environ.get("PATH_INFO", ""), environ.get("REQUEST_METHOD", "")
+        if path != "/scim/v2/Groups" and not path.startswith("/scim/v2/Groups/"):
+            return SCIMUserAPI._response(start_response, 404, {"detail": "Not found"})
+        auth = environ.get("HTTP_AUTHORIZATION", "")
+        try:
+            if not isinstance(auth, str) or not auth.startswith("Bearer ") or auth.count(" ") != 1:
+                raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
+            scope = "scim.read" if method == "GET" else "scim.write"
+            tenant = self.credentials.authenticate(auth[7:], scope)
+            context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
+            if path == "/scim/v2/Groups" and method == "GET":
+                query = parse_qs(environ.get("QUERY_STRING", ""))
+                start, count = int(query.get("startIndex", ["1"])[0]), int(query.get("count", ["100"])[0])
+                if not 1 <= start <= 1000000 or not 1 <= count <= 200:
+                    raise SCIMError(400, "invalidValue", "Pagination values are out of range")
+                rows, total = self.credentials.list_groups(tenant, start, count)
+                return SCIMUserAPI._response(start_response, 200, {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+                    "totalResults": total, "startIndex": start, "itemsPerPage": len(rows),
+                    "Resources": [self._resource(row) for row in rows],
+                })
+            if path == "/scim/v2/Groups" and method == "POST":
+                body = SCIMUserAPI._body(environ)
+                if body.get("schemas") != ["urn:ietf:params:scim:schemas:core:2.0:Group"] or set(body) - {"schemas", "externalId", "displayName", "members"}:
+                    raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
+                external_id, name = body.get("externalId"), body.get("displayName")
+                members = body.get("members", [])
+                if not isinstance(external_id, str) or not _ID.fullmatch(external_id) or not isinstance(name, str) or not _ID.fullmatch(name):
+                    raise SCIMError(400, "invalidValue", "Group identifiers are invalid")
+                if not isinstance(members, list) or len(members) > 500:
+                    raise SCIMError(400, "tooLarge", "Group membership is invalid")
+                group_id = self.credentials.create_group(tenant, external_id, name)
+                ids = []
+                for member in members:
+                    if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
+                        raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
+                    ids.append(member["value"])
+                if len(set(ids)) != len(ids):
+                    raise SCIMError(400, "uniqueness", "Duplicate group member")
+                self.credentials.replace_group_members(tenant, group_id, ids)
+                row = self.credentials.get_group(tenant, group_id)
+                self._apply_mapping(context, name, (), row["members"])
+                return SCIMUserAPI._response(start_response, 201, self._resource(row),
+                    [("Location", "/scim/v2/Groups/" + group_id)])
+            prefix = "/scim/v2/Groups/"
+            if path.startswith(prefix):
+                group_id = path[len(prefix):]
+                if not group_id or "/" in group_id:
+                    raise SCIMError(404, "noTarget", "Group not found")
+                old = self.credentials.get_group(tenant, group_id)
+                if old is None:
+                    raise SCIMError(404, "noTarget", "Group not found")
+                if method == "GET":
+                    return SCIMUserAPI._response(start_response, 200, self._resource(old))
+                if method == "DELETE":
+                    self._apply_mapping(context, old["display_name"], old["members"], ())
+                    self.credentials.delete_group(tenant, group_id)
+                    return SCIMUserAPI._response(start_response, 204, {})
+                if method == "PUT":
+                    body = SCIMUserAPI._body(environ)
+                    if body.get("schemas") != ["urn:ietf:params:scim:schemas:core:2.0:Group"] or set(body) - {"schemas", "externalId", "displayName", "members"}:
+                        raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
+                    if body.get("externalId") != old["external_id"] or body.get("displayName") != old["display_name"]:
+                        raise SCIMError(400, "mutability", "Group externalId and displayName are immutable")
+                    members = body.get("members", [])
+                    if not isinstance(members, list) or len(members) > 500:
+                        raise SCIMError(400, "tooLarge", "Group membership is invalid")
+                    ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
+                    if len(ids) != len(members) or len(set(ids)) != len(ids):
+                        raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
+                    self.credentials.replace_group_members(tenant, group_id, ids)
+                    new = self.credentials.get_group(tenant, group_id)
+                    self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    return SCIMUserAPI._response(start_response, 200, self._resource(new))
+            return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
+        except SCIMError as exc:
+            return SCIMUserAPI._error(start_response, exc)
+        except IdentityAuthorizationError:
+            return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
+        except Exception:
+            return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
