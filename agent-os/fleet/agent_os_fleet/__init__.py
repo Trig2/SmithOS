@@ -1,4 +1,6 @@
 """SmithOS Enterprise Device & Fleet Management services."""
+
+from .signing import CertificateExtensionSpec, CertificateSigningAdapter, CertificateSigningRequest
 from .certificates import (
     CertificateDenied, CertificateInvalid, CertificateResult,
     CertificateSigner, DeviceCertificateAuthority, DeviceCertificateVerifier,
@@ -16,6 +18,7 @@ from .service import (
 
 __all__ = [
     "CertificateDenied", "CertificateInvalid", "CertificateResult",
+    "CertificateExtensionSpec", "CertificateSigningAdapter", "CertificateSigningRequest",
     "CertificateSigner", "DeviceCertificateAuthority", "DeviceCertificateVerifier", "DeviceAuthContext",
     "DeviceEnrollmentAgent", "DeviceCertificateDeliveryAgent", "DeviceCertificateDeliveryAPI", "DeviceKeyProvider", "EnrollmentAgentError", "EnrollmentProtocolError", "EnrollmentResult",
     "EnrollmentTransportError", "HTTPSJSONTransport",

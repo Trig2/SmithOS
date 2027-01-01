@@ -98,3 +98,22 @@ and authorized audit export are available.
 
 No production HSM/KMS integration or hardware qualification is claimed by this
 decision.
+
+
+## Implementation status: immutable request model
+
+The first implementation stage adds an immutable
+`CertificateSigningRequest` model and `CertificateSigningAdapter` protocol
+in `agent_os_fleet.signing`. The request carries DER-encoded public issuer
+certificate and device SubjectPublicKeyInfo, canonical device UUID, expected
+subject, positive serial, UTC second-precision validity, and a bounded,
+duplicate-free extension specification.
+
+This is a contract foundation only. The existing
+`DeviceCertificateAuthority` still uses its legacy builder-oriented
+`CertificateSigner` interface; the new protocol is not yet wired into
+issuance and no PKCS#11 issuer adapter is implemented. A follow-up must
+construct and encode the exact TBSCertificate deterministically, exercise
+independent DER test vectors, integrate an opaque-key signer, and retain
+authority-side field/profile/signature verification before the new contract
+can replace the existing path.
