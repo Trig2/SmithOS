@@ -67,6 +67,7 @@ class IssuerDeploymentController:
                     bundle_sha256 TEXT NOT NULL,
                     manifest BLOB NOT NULL,
                     signature BLOB NOT NULL,
+                    bundle BLOB NOT NULL,
                     created_at TEXT NOT NULL,
                     status TEXT NOT NULL
                 );
@@ -145,12 +146,24 @@ class IssuerDeploymentController:
             }
             manifest = canonical_json(manifest_obj)
             signature = self.signing_key.sign(manifest)
-            db.execute("INSERT INTO issuer_rollouts VALUES(?,?,?,?,?,?,?)",
-                (rollout_id, generation, digest, manifest, signature, now.isoformat(), "pending"))
+            db.execute("INSERT INTO issuer_rollouts VALUES(?,?,?,?,?,?,?,?)",
+                (rollout_id, generation, digest, manifest, signature, bundle, now.isoformat(), "pending"))
             db.executemany("INSERT INTO issuer_rollout_nodes(rollout_id,node_id,status) VALUES(?,?,?)",
                 [(rollout_id, row["node_id"], "pending") for row in nodes])
         return {"rollout_id": rollout_id, "generation": generation,
                 "manifest": manifest, "signature": signature, "bundle": bundle}
+
+    def load_rollout(self, rollout_id):
+        """Recover a pending rollout and its signed payload after controller restart."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT manifest,signature,bundle FROM issuer_rollouts WHERE rollout_id=?",
+                (rollout_id,),
+            ).fetchone()
+        if not row:
+            raise DeploymentError("rollout_not_found")
+        return {"rollout_id": rollout_id, "manifest": bytes(row["manifest"]),
+                "signature": bytes(row["signature"]), "bundle": bytes(row["bundle"])}
 
     def dispatch(self, rollout, transport):
         """Dispatch to registered nodes; transport must provide authenticated mTLS."""
