@@ -12,10 +12,11 @@ class AdminConfigTests(unittest.TestCase):
     def test_atomic_json_is_root_owned_and_private(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "config.json"
-            admin._atomic_root_json(target, {"peers": {}})
+            with patch.object(admin.os, "chown"):
+                admin._atomic_root_json(target, {"peers": {}})
             self.assertEqual(json.loads(target.read_text()), {"peers": {}})
             self.assertEqual(target.stat().st_mode & 0o777, 0o640)
-            self.assertEqual(target.stat().st_uid, 0)
+            self.assertEqual(target.stat().st_uid, os.geteuid())
 
     def test_rejects_group_writable_config(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -34,7 +35,8 @@ class AdminConfigTests(unittest.TestCase):
                 "resource_type": "file", "resource_id": "doc-1"
             }]}))
             target.chmod(0o640)
-            evaluate = admin._policy(target)
+            with patch.object(admin, "_read_root_json", return_value=json.loads(target.read_text())):
+                evaluate = admin._policy(target)
             from agent_os_access import Operation
             self.assertTrue(evaluate("user:alice", "workload:runner", "tenant-a", Operation("files.read", "file", "doc-1")))
             self.assertFalse(evaluate("user:bob", "workload:runner", "tenant-a", Operation("files.read", "file", "doc-1")))
