@@ -234,11 +234,19 @@ ca_provider = PKCS11DeviceKeyProvider(
     pin_path=root / "credentials/pkcs11-pin", runner=diagnostic_runner,
 )
 ca_uri = ca_key_uri + ";pin-source=file://" + str(root / "credentials/pkcs11-pin")
+# SmithOS root profile is deliberately exact: only critical BasicConstraints
+# and KeyUsage are allowed. OpenSSL's default req extensions add SKI, so use
+# an explicit minimal extension section for this test root.
+with (root / "openssl-pkcs11.cnf").open("a", encoding="ascii") as config:
+    config.write(
+        "\\n[smithos_ca]\\n"
+        "basicConstraints=critical,CA:TRUE,pathlen:0\\n"
+        "keyUsage=critical,digitalSignature,keyCertSign,cRLSign\\n"
+    )
 ca_pem = ca_provider._run([
     "req", "-new", "-x509", "-key", ca_uri, "-subj",
     "/CN=SmithOS SoftHSM Device Issuer", "-days", "7", "-sha256",
-    "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
-    "-addext", "keyUsage=critical,digitalSignature,keyCertSign,cRLSign",
+    "-config", str(root / "openssl-pkcs11.cnf"), "-extensions", "smithos_ca",
     "-outform", "PEM",
 ], maximum=16384)
 ca_certificate = x509.load_pem_x509_certificate(ca_pem)
@@ -278,11 +286,6 @@ proof = base64.urlsafe_b64encode(provider.sign(proof_message)).rstrip(b"=").deco
 device = fleet.complete_enrollment(
     grant, challenge_id=challenge_data["challenge_id"], signature=proof,
 )
-print("CA debug subject/issuer:", ca_certificate.subject.rfc4514_string(), ca_certificate.issuer.rfc4514_string())
-print("CA debug extensions:", [(e.oid.dotted_string, e.critical, type(e.value).__name__) for e in ca_certificate.extensions])
-print("CA debug validity:", ca_certificate.not_valid_before_utc, ca_certificate.not_valid_after_utc)
-print("CA debug constraints:", ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value)
-print("CA debug key usage:", ca_certificate.extensions.get_extension_for_class(x509.KeyUsage).value)
 authority = DeviceCertificateAuthority(
     certificate_db, fleet, issuer,
     clock=lambda: datetime.now(timezone.utc),
