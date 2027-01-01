@@ -17,6 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 _TOKEN = re.compile(r"^sos_scim_[A-Za-z0-9_-]{32,128}$")
+_RESOURCE_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _PROFILES = {
     "entra": {
         "label": "Microsoft Entra ID test tenant",
@@ -109,6 +110,18 @@ class SCIMProbe:
         return payload
 
 
+def _resource_id(payload):
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("id")
+    if not isinstance(value, str) or not _RESOURCE_ID.fullmatch(value):
+        return None
+    try:
+        return value if str(uuid.UUID(value)) == value.lower() else None
+    except ValueError:
+        return None
+
+
 def run_probe(probe: SCIMProbe, profile: str):
     config = _PROFILES[profile]
     print(f"Running disposable SCIM smoke probe for {config['label']}")
@@ -128,7 +141,7 @@ def run_probe(probe: SCIMProbe, profile: str):
             "displayName": config["user_display_name"],
             "active": True,
         })
-        user_id = user.get("id") if isinstance(user, dict) else None
+        user_id = _resource_id(user)
         if not isinstance(user_id, str) or not user_id:
             raise ProbeError("POST /Users did not return a resource id")
         print("  PASS create User")
@@ -143,7 +156,7 @@ def run_probe(probe: SCIMProbe, profile: str):
             "Operations": [{"op": "replace", "path": "displayName",
                             "value": config["user_display_name"] + " Updated"}],
         })
-        if updated.get("displayName") != config["user_display_name"] + " Updated":
+        if not isinstance(updated, dict) or updated.get("displayName") != config["user_display_name"] + " Updated":
             raise ProbeError("PATCH /Users did not persist displayName")
         print("  PASS PATCH User displayName")
 
@@ -153,15 +166,15 @@ def run_probe(probe: SCIMProbe, profile: str):
             "displayName": config["group_display_name"] + " " + suffix[:8],
             "members": [{"value": user_id}],
         })
-        group_id = group.get("id") if isinstance(group, dict) else None
+        group_id = _resource_id(group)
         if not isinstance(group_id, str) or not group_id:
             raise ProbeError("POST /Groups did not return a resource id")
-        if not any(m.get("value") == user_id for m in group.get("members", [])):
+        if not isinstance(group, dict) or not any(isinstance(m, dict) and m.get("value") == user_id for m in group.get("members", [])):
             raise ProbeError("POST /Groups did not persist the User membership")
         print("  PASS create Group with User membership")
 
         group_read = probe.expect("GET", "/Groups/" + group_id, 200)
-        if not any(m.get("value") == user_id for m in group_read.get("members", [])):
+        if not isinstance(group_read, dict) or not any(isinstance(m, dict) and m.get("value") == user_id for m in group_read.get("members", [])):
             raise ProbeError("GET /Groups did not return the expected membership")
         print("  PASS read Group")
     finally:
