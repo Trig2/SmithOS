@@ -50,6 +50,7 @@ jobs:
           python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
           python3 -m json.tool packaging/config/smithos-identity-tenant-map.example.json >/dev/null
           python3 -m json.tool packaging/config/smithos-device-agent.example.json >/dev/null
+          python3 -m json.tool packaging/config/smithos-device-agent-pkcs11.example.json >/dev/null
       - name: Validate Nginx reverse-proxy snippet
         run: |
           sudo apt-get install -y nginx

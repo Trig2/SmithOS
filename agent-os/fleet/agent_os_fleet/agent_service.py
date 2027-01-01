@@ -23,7 +23,8 @@ from .transport import HTTPSJSONTransport, EnrollmentTransportError
 
 CONFIG_PATH = Path("/etc/smithos-device-agent/agent.json")
 PROVIDER_PREFIX = "smithos_device_keystore_"
-PROVIDER_ROOTS = (Path("/usr/lib/python3/dist-packages"),
+PROVIDER_ROOTS = (Path("/usr/lib/agent-os/fleet"),
+                  Path("/usr/lib/python3/dist-packages"),
                   Path("/usr/local/lib/python3/dist-packages"))
 GRANT_PATTERN = re.compile(r"sos_enroll_[A-Za-z0-9_-]{32,128}")
 

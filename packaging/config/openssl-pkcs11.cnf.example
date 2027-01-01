@@ -1,0 +1,18 @@
+# Example OpenSSL 3 provider configuration.
+# Install the PKCS#11 provider from a trusted distribution package and adjust
+# module to its actual absolute path. Do not point this at a user-writable file.
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+pkcs11 = pkcs11_sect
+
+[default_sect]
+activate = 1
+
+[pkcs11_sect]
+module = /usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+activate = 1

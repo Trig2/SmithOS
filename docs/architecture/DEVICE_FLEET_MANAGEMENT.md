@@ -311,3 +311,42 @@ renewal, mTLS inventory reporting, periodic retry, or lifecycle activation
 in this runner. Do not enable it as a fleet-wide deployment until a native
 keystore provider and the server-side certificate delivery workflow have
 both been implemented and reviewed.
+
+
+## 14. Linux PKCS#11 hardware keystore adapter
+
+The Linux endpoint agent now includes
+`agent-os/fleet/smithos_device_keystore_pkcs11.py`, an OpenSSL 3 provider
+adapter for a pre-provisioned PKCS#11 private-key object. The provider creates
+CSRs, signs enrollment challenges and derives the public-key thumbprint
+through an OpenSSL PKCS#11 provider URI. It does not import, serialize, or
+write private-key bytes. The certificate is public material and is installed
+atomically in the agent's private state directory after its public key is
+checked against the token key.
+
+The provider requires an OpenSSL 3 PKCS#11 provider installed from a trusted
+system package, an administrator-provisioned token/key object, a root-owned
+provider configuration, and a systemd encrypted credential named
+`pkcs11-pin`. The PIN is referenced using a PKCS#11 `pin-source` URI; it is
+not put in process arguments or environment variables. The example files are
+`packaging/config/smithos-device-agent-pkcs11.example.json` and
+`packaging/config/openssl-pkcs11.cnf.example`. The systemd unit loads the PIN
+as an encrypted credential.
+
+This is a PKCS#11 adapter, not a claim that every TPM supports PKCS#11. A
+TPM2 deployment must install and configure a compatible TPM2-backed PKCS#11
+token/provider (for example, one supplied by the platform distribution),
+provision the named key object under an approved TPM authorization policy,
+and verify the provider's OpenSSL 3 compatibility. The repository does not
+provision TPM objects, choose TPM PCR policies, enroll TPM ownership,
+configure token PINs, or bundle a vendor PKCS#11 provider. The example
+OpenSSL module path is architecture/distribution dependent and must be
+adjusted to the installed provider.
+
+The adapter's tests mock OpenSSL and validate URI handling, PIN secrecy,
+CSR/key binding, certificate installation and failure behavior. They do not
+prove hardware-backed execution. A real TPM/PKCS#11 integration test and
+mTLS client transport using the opaque key handle remain required before
+fleet deployment. The current enrollment API also still reports
+`certificate_issuance: not_configured`; server-side certificate delivery
+and renewal are not yet wired to this endpoint provider.
