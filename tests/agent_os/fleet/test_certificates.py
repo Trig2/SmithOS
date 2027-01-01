@@ -167,5 +167,13 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             )
 
 
+    def test_certificate_delivery_bounds_outstanding_challenges(self):
+        self.ca.issue(self.device["device_id"])
+        for _ in range(5):
+            self.ca.begin_certificate_delivery(self.device["device_id"])
+        with self.assertRaises(CertificateDenied):
+            self.ca.begin_certificate_delivery(self.device["device_id"])
+
+
 if __name__ == "__main__":
     unittest.main()

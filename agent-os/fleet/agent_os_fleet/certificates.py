@@ -327,6 +327,13 @@ class DeviceCertificateAuthority:
         if not device or device["lifecycle_state"] not in {"pending", "active"}:
             raise CertificateDenied("device_not_eligible_for_certificate_delivery")
         with self._connect() as db:
+            outstanding = db.execute(
+                "SELECT COUNT(*) FROM certificate_delivery_challenges "
+                "WHERE device_id=? AND consumed_at IS NULL AND expires_at>?",
+                (device_uuid, _stamp(now)),
+            ).fetchone()[0]
+            if outstanding >= 5:
+                raise CertificateDenied("certificate_delivery_rate_limited")
             certificate = db.execute("SELECT fingerprint,key_thumbprint FROM device_certificates WHERE device_id=? AND status='active' AND not_after>? ORDER BY issued_at DESC LIMIT 1", (device_uuid, _stamp(now))).fetchone()
             if not certificate or certificate["key_thumbprint"] != device["key_thumbprint"]:
                 raise CertificateDenied("active_device_certificate_not_found")
@@ -334,7 +341,7 @@ class DeviceCertificateAuthority:
             challenge = secrets.token_bytes(32)
             db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
         import base64
-        return {"schema_version": "1.0", "challenge_id": challenge_id, "challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"), "device_id": device_uuid, "key_thumbprint": device["key_thumbprint"], "expires_at": _stamp(now + challenge_ttl)}
+        return {"schema_version": "1.0", "challenge_id": challenge_id, "challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"), "device_id": device_uuid, "certificate_fingerprint": certificate["fingerprint"], "key_thumbprint": device["key_thumbprint"], "expires_at": _stamp(now + challenge_ttl)}
 
     def complete_certificate_delivery(self, device_id: str, *, challenge_id: str, signature: str) -> CertificateResult:
         """Return the active certificate only after fresh device-key proof."""
