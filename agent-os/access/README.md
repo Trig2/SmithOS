@@ -684,3 +684,51 @@ This is not full SCIM filter grammar. Logical operators, presence, comparison
 operators, value paths, sorting, attribute projection, and filter escaping
 beyond the supported exact equality form are not implemented. Provider
 interoperability testing is still required before making compatibility claims.
+
+
+## SCIM integration in the packaged Identity Gateway
+
+The packaged WSGI application now routes `/scim/v2/Users` and
+`/scim/v2/Groups` to the tenant-scoped SCIM adapters and routes the three
+read-only discovery endpoints to `SCIMDiscoveryAPI`. Browser OIDC/BFF routes
+continue to be handled by `IdentityGateway`; the SCIM paths do not share the
+browser session cookie as an authentication mechanism.
+
+SCIM is opt-in in the root-owned gateway configuration:
+
+    "scim": {
+      "enabled": true,
+      "tenant_id": "example-tenant",
+      "service_principal_id": "scim-provisioner",
+      "role_mappings": {}
+    }
+
+The gateway reads the bearer secret from the systemd credential named
+`scim-bearer-token`. Provision it at
+`/etc/smithos-identity/scim-bearer-token` with root ownership and mode 0600;
+systemd exposes it only through its credential directory. The secret must use
+the `sos_scim_` prefix followed by at least 32 URL-safe characters. The
+credential database stores only its SHA-256 digest. On service startup, the
+configured token is registered idempotently; replacing it revokes the prior
+active SCIM credential for that tenant. The packaged gateway currently
+supports one deployment-managed SCIM credential per configured tenant.
+
+The SCIM identity/RBAC database is stored in the gateway's private
+`StateDirectory`. The built-in SCIM service principal is authorized only for
+`identity.principals.manage` and `identity.assignments.manage`, and only
+within the configured tenant. Group-to-role mappings remain deployment-owned
+configuration and may refer only to pre-created roles. SCIM is disabled by
+default; no SCIM route is mounted until `enabled` is explicitly true.
+
+Operational requirements:
+- Generate and deliver the SCIM bearer secret through an approved secret
+  management process; never place it in the JSON configuration or source tree.
+- Restart the gateway after changing the SCIM credential or mapping config.
+- Protect the tenant's SCIM endpoint with network controls and reverse-proxy
+  request rate limits. The WSGI adapter enforces request-size bounds but does
+  not implement its own rate limiter.
+- Treat SCIM provisioning as a privileged tenant integration. Do not expose
+  SCIM credentials to Agent Smith, browser JavaScript, or untrusted clients.
+- Monitor SCIM failures and reconcile user/group state with the identity
+  provider. SCIM resource writes and RBAC operations still span separate
+  SQLite transactions.
