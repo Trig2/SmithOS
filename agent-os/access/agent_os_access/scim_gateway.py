@@ -15,7 +15,7 @@ class SCIMMountedApplication:
         path = environ.get("PATH_INFO", "")
         if self.audit_api is not None and path == "/api/admin/scim/audit":
             return self.audit_api(environ, start_response)
-        if self.reconciliation_api is not None and path == "/api/admin/scim/reconciliation":
+        if self.reconciliation_api is not None and path in {"/api/admin/scim/reconciliation", "/api/admin/scim/reconciliation/metrics"}:
             return self.reconciliation_api(environ, start_response)
         if path in (
             "/scim/v2/ServiceProviderConfig",
