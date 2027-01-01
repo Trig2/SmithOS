@@ -87,9 +87,17 @@ class PKCS11DeviceKeyProvider:
             raise PKCS11ProviderError("openssl_provider_configuration_invalid")
         if not _URI.fullmatch(self.key_uri) or "pin-source" in self.key_uri or "pin-value" in self.key_uri:
             raise PKCS11ProviderError("pkcs11_uri_invalid")
-        if self.pin_path.is_symlink():
-            raise PKCS11ProviderError("pkcs11_credential_symlink")
         try:
+            pin_parent = self.pin_path.parent.resolve(strict=True)
+            if self.pin_path.parent.absolute() != pin_parent:
+                raise PKCS11ProviderError("pkcs11_credential_directory_symlink")
+            parent_info = pin_parent.stat()
+            if (not stat.S_ISDIR(parent_info.st_mode)
+                    or parent_info.st_uid != os.geteuid()
+                    or parent_info.st_mode & 0o077):
+                raise PKCS11ProviderError("pkcs11_credential_directory_permissions")
+            if self.pin_path.is_symlink():
+                raise PKCS11ProviderError("pkcs11_credential_symlink")
             pin = self.pin_path.stat()
         except OSError as exc:
             raise PKCS11ProviderError("pkcs11_credential_unavailable") from exc
@@ -106,6 +114,12 @@ class PKCS11DeviceKeyProvider:
             raise PKCS11ProviderError("certificate_state_directory_not_private")
         if self.certificate_path.is_symlink():
             raise PKCS11ProviderError("certificate_path_symlink")
+        if self.certificate_path.exists():
+            cert_info = self.certificate_path.stat()
+            if (not stat.S_ISREG(cert_info.st_mode)
+                    or cert_info.st_uid != os.geteuid()
+                    or cert_info.st_mode & 0o077):
+                raise PKCS11ProviderError("certificate_file_permissions_invalid")
 
     def _uri(self) -> str:
         # RFC 7512 pin-source references the systemd credential file. The PIN
