@@ -106,9 +106,12 @@ class IssuerTrustStoreTests(unittest.TestCase):
 
     def test_audit_events_are_append_only_and_pageable(self):
         self.store.stage(self.root_b, actor="security-admin", reason="rotation")
-        events = self.store.events(limit=1)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(self.store.events(after_sequence=events[0]["sequence"]), [])
+        first_page = self.store.events(limit=1)
+        self.assertEqual(len(first_page), 1)
+        second_page = self.store.events(after_sequence=first_page[0]["sequence"])
+        self.assertEqual(len(second_page), 1)
+        self.assertGreater(second_page[0]["sequence"], first_page[0]["sequence"])
+        self.assertEqual(self.store.events(after_sequence=second_page[0]["sequence"]), [])
         with self.assertRaises(sqlite3.IntegrityError):
             with sqlite3.connect(self.database) as db:
                 db.execute("UPDATE ca_issuer_events SET reason='tampered' WHERE sequence=1")
