@@ -22,10 +22,15 @@ class SCIMOperationsConsoleTests(unittest.TestCase):
         self.assertEqual(response["status"], 200)
         self.assertEqual(response["headers"]["Cache-Control"], "no-store")
         self.assertIn("Content-Security-Policy", response["headers"])
-        self.assertIn("nonce-", response["headers"]["Content-Security-Policy"])
+        csp = response["headers"]["Content-Security-Policy"]
+        self.assertIn("nonce-", csp)
+        nonce = csp.split("script-src 'nonce-", 1)[1].split("'", 1)[0]
+        self.assertIn('script nonce="' + nonce + '"', body)
         self.assertIn("/api/admin/scim/reconciliation/metrics", body)
         self.assertIn("/api/admin/scim/audit", body)
         self.assertIn("X-CSRF-Token", body)
+        self.assertIn("textContent", body)
+        self.assertNotIn("innerHTML=", body)
         self.assertNotIn("tenant-a", body)
         self.assertNotIn("sos_metrics_", body)
         self.assertNotIn("__NONCE__", body)
