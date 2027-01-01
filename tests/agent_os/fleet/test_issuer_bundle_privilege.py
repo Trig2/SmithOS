@@ -66,6 +66,56 @@ class PrivilegeHelperTests(unittest.TestCase):
         with self.assertRaisesRegex(IssuerBundlePrivilegeError,"symlink"):
             _trusted_fingerprints(str(link))
 
+
+    def test_helper_enforces_peer_uid_and_returns_bounded_success_response(self):
+        import threading
+        from unittest.mock import patch
+        from agent_os_fleet.issuer_bundle_privilege import _handle
+
+        class Installer:
+            def install(self, bundle):
+                return {"state":"reloaded",
+                        "sha256":__import__("hashlib").sha256(bundle).hexdigest()}
+
+        left,right=socket.socketpair()
+        config={"allowed_user":"smithos-device-agent","trust_database":str(self.db),
+                "destination":"/etc/smithos-identity/device-issuer-bundle.pem",
+                "nginx":"/usr/sbin/nginx","systemctl":"/usr/bin/systemctl"}
+        worker=threading.Thread(target=_handle,args=(left,config,Installer()))
+        with patch("agent_os_fleet.issuer_bundle_privilege.pwd.getpwnam",
+                   return_value=type("Account",(),{"pw_uid":os.getuid()})()), \
+             patch("agent_os_fleet.issuer_bundle_privilege.validate_bundle_against_registry",
+                   return_value=__import__("hashlib").sha256(self.bundle).hexdigest()):
+            worker.start()
+            right.sendall(struct.pack("!I",len(self.bundle))+self.bundle)
+            length=struct.unpack("!I",right.recv(4))[0]
+            response=json.loads(right.recv(length).decode())
+            worker.join(timeout=3)
+        left.close()
+        right.close()
+        self.assertEqual(response["state"],"reloaded")
+
+    def test_helper_rejects_unprivileged_peer_identity(self):
+        import threading
+        from unittest.mock import patch
+        from agent_os_fleet.issuer_bundle_privilege import _handle
+
+        left,right=socket.socketpair()
+        config={"allowed_user":"smithos-device-agent","trust_database":str(self.db),
+                "destination":"/etc/smithos-identity/device-issuer-bundle.pem",
+                "nginx":"/usr/sbin/nginx","systemctl":"/usr/bin/systemctl"}
+        with patch("agent_os_fleet.issuer_bundle_privilege.pwd.getpwnam",
+                   return_value=type("Account",(),{"pw_uid":os.getuid()+1})()):
+            worker=threading.Thread(target=_handle,args=(left,config))
+            worker.start()
+            length=struct.unpack("!I",right.recv(4))[0]
+            response=json.loads(right.recv(length).decode())
+            worker.join(timeout=3)
+        left.close()
+        right.close()
+        self.assertEqual(response["state"],"failed")
+        self.assertEqual(response["error_code"],"privileged_helper_peer_denied")
+
     def test_rpc_client_rejects_invalid_bundle_without_connecting(self):
         client=UnixSocketIssuerBundleInstaller(self.root/"missing.sock")
         from agent_os_fleet.issuer_bundle_installer import IssuerBundleInstallError
