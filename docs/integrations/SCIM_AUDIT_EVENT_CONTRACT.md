@@ -87,7 +87,7 @@ The browser-session API is mounted separately from SCIM bearer-token endpoints:
 
 The API derives tenant scope only from the authenticated server-side session. It never accepts a tenant override and never returns the queued action payload. Each accepted requeue is recorded in a dedicated tenant-scoped administrative audit table in the same SQLite transaction as the outbox state change, including the authenticated administrator principal and event ID. The original SCIM mutation and provisioning audit records are not modified. A requeued event remains subject to the worker's normal idempotent processing and retry policy.
 
-Operational limitation: this reference implementation does not yet export metrics, emit alerts, provide a bulk repair endpoint, or prove convergence against a real external identity provider.
+Operational limitation: this reference implementation does not yet provide a bulk repair endpoint or prove convergence against a real external identity provider.
 
 
 ## Worker observability
@@ -100,7 +100,7 @@ Each scheduled worker execution records a tenant-scoped run record containing st
 - age of the oldest pending event;
 - last worker run and heartbeat age.
 
-The session-protected `GET /api/admin/scim/reconciliation/metrics` endpoint returns JSON suitable for the SmithOS enterprise operations console. It requires `scim.reconciliation.read` and derives tenant scope from the authenticated session. Health is `unknown` before the first worker run, `degraded` when the last run failed/partially failed, its heartbeat is older than 120 seconds, any processing lease has expired, or the oldest pending event is older than 300 seconds, and `healthy` otherwise. This is an application health view, not yet a Prometheus scrape endpoint or an alerting integration. Metrics intentionally contain no usernames, email addresses, group payloads, credential material or action JSON.
+The session-protected `GET /api/admin/scim/reconciliation/metrics` endpoint returns JSON suitable for the SmithOS enterprise operations console. It requires `scim.reconciliation.read` and derives tenant scope from the authenticated session. Health is `unknown` before the first worker run, `degraded` when the last run failed/partially failed, its heartbeat is older than 120 seconds, any processing lease has expired, or the oldest pending event is older than 300 seconds, and `healthy` otherwise. This is an application health view for the enterprise operations console; an optional authenticated Prometheus scrape endpoint and example alert rules are also packaged. Metrics intentionally contain no usernames, email addresses, group payloads, credential material or action JSON.
 
 
 ## Prometheus scraping
@@ -109,7 +109,7 @@ An optional Prometheus text exposition endpoint is available at `GET /metrics/sc
 
 The exporter uses constant-time bearer-token comparison, emits the Prometheus text format (0.0.4), uses fixed metric names and bounded state/result labels, and emits no tenant, principal, group, resource, or credential labels. It reports queue depth, retries, stale leases, oldest pending age, worker heartbeat, last run duration, worker health, and cumulative attempted/succeeded/failed event counters. The optional Nginx route is included in the Gateway snippet; deployments must further restrict its source network at the reverse proxy/firewall and rotate the credential when monitoring access changes.
 
-The session-protected JSON metrics endpoint remains available to the enterprise console independently of this optional exporter. Neither endpoint is a substitute for alert routing, durable log retention, or a full operational dashboard.
+The session-protected JSON metrics endpoint remains available to the enterprise console independently of this optional exporter. The optional Grafana dashboard and Prometheus alert rules provide deployment templates, not a managed alert-routing service or durable log-retention system.
 
 
 Example Prometheus scrape configuration (adjust the target and secret-file path for the deployment):
@@ -127,3 +127,12 @@ scrape_configs:
 ```
 
 Import `packaging/monitoring/grafana/smithos-scim-reconciliation.json` into Grafana and select the deployment's Prometheus datasource. Load `packaging/monitoring/prometheus/smithos-scim-alerts.yml` into the Prometheus rule_files configuration. The alert rule assumes the scrape job name shown above.
+
+
+## Enterprise identity operations console
+
+The Gateway serves a browser application shell at `GET /admin/identity/operations`. The shell contains no embedded tenant data; it loads queue and metrics data from the session/RBAC-protected reconciliation APIs and recent provisioning events from the separately authorized audit API. The page uses a per-response Content Security Policy nonce, no-store caching, same-origin requests, and text-only DOM rendering for operational values.
+
+The console presents worker health, pending/processing/stale counts, oldest pending age, bounded outbox metadata, and recent SCIM audit events. Operators with `scim.reconciliation.manage` can request a manual requeue for eligible events; the browser sends the CSRF cookie value in `X-CSRF-Token`, and the API independently verifies same-origin, CSRF, tenant scope, and RBAC. Audit visibility remains independently gated by `scim.audit.read`; an operator without that permission sees an audit-unavailable message while the rest of the console remains usable.
+
+The Nginx Gateway snippet now proxies `/admin/`, `/api/`, and `/scim/v2/` to the local WSGI socket in addition to the existing authentication and optional metrics paths. The page shell itself is not an authentication boundary: no operational data is returned until the protected APIs authorize the browser session.

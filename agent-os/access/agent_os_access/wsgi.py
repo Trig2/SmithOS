@@ -19,6 +19,7 @@ from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserA
 from .scim_audit_api import SCIMAuditAPI
 from .scim_reconciliation_api import SCIMReconciliationAPI
 from .scim_prometheus import SCIMPrometheusMetricsAPI
+from .scim_operations_console import SCIMOperationsConsole
 from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
 
@@ -150,7 +151,7 @@ def create_application():
     )
     mounted = SCIMMountedApplication(
         gateway, SCIMDiscoveryAPI(), users, groups, audit_api,
-        reconciliation_api, metrics_api,
+        reconciliation_api, metrics_api, SCIMOperationsConsole(),
     )
     return IdentityAuthorizationMiddleware(
         mounted,
