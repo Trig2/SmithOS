@@ -54,6 +54,18 @@ activate = 1
 EOF
 chmod 600 "$tmp/openssl-pkcs11.cnf"
 
+export OPENSSL_CONF="$tmp/openssl-pkcs11.cnf"
+export SMITHOS_TEST_PIN_FILE="$tmp/credentials/pkcs11-pin"
+set +e
+openssl pkey -provider-path "$(dirname "$provider_module")" -provider default -provider pkcs11 \
+  -in 'pkcs11:token=SmithOS;object=smithos-device;type=private;pin-source=file:///run/smithos-pkcs11-ci-placeholder' \
+  -pubout -out /dev/null 2>"$tmp/provider-diagnostic.log"
+probe_status=$?
+set -e
+if [ "$probe_status" -ne 0 ]; then
+  echo "PKCS#11 provider diagnostic (PIN value omitted):"
+  sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/provider-diagnostic.log"
+fi
 PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
 import sys
 from datetime import datetime, timedelta, timezone
