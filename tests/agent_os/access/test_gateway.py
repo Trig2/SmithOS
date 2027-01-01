@@ -74,6 +74,12 @@ class IdentityGatewayTests(unittest.TestCase):
         prefix = name + "="
         return next(part.split(";", 1)[0][len(prefix):] for part in set_cookie.split("; ") if part.startswith(prefix))
 
+    def test_health_endpoint_is_non_sensitive(self):
+        response, body = self.request("/healthz")
+        self.assertTrue(response["status"].startswith("200"))
+        self.assertEqual(body, b'{"status":"ok"}')
+        self.assertEqual(self.header_values(response, "Cache-Control"), ["no-store"])
+
     def test_login_sets_browser_binding_cookie_and_redirects(self):
         response, body = self.request("/auth/login")
         self.assertTrue(response["status"].startswith("302"))
