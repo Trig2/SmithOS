@@ -109,7 +109,7 @@ class OpenSSLMTLSJSONTransport:
             "-cert", str(self.certificate_path), "-key", uri,
             "-provider-path", str(self.provider_path),
             "-provider", "default", "-provider", "pkcs11",
-            "-quiet",
+            "-quiet", "-ignore_unexpected_eof",
         ]
         env = {"PATH": "/usr/bin:/bin", "HOME": "/var/empty",
                "OPENSSL_CONF": str(self.openssl_config), "LANG": "C"}
