@@ -361,3 +361,83 @@ refresh-token rotation or federated logout, or replace an enterprise secret
 manager. Production release requires a deployment-specific threat model,
 secret backup/rotation procedures, log retention and alerting, reverse-proxy
 review, and external security testing.
+
+
+
+## SmithOS tenant-scoped identity authorization (RBAC reference)
+
+`agent_os_access.identity.IdentityAuthorizationService` is the first
+SmithOS-owned authorization directory layered above OIDC authentication and
+opaque human sessions. It stores tenant-scoped principal enrollment, roles,
+exact permission grants, expiring role assignments, principal disablement,
+and an authorization audit trail in a separate SQLite database.
+
+The core model is deliberately small:
+
+- A principal is identified by the issuer-qualified OIDC principal ID and is
+  enrolled independently in a SmithOS tenant.
+- Roles are created inside one tenant. A role cannot be assigned across tenants.
+- Permissions are exact strings such as `documents.read` or
+  `identity.roles.manage`; there are no wildcard grants or implicit role
+  inheritance.
+- Role assignments can expire after a bounded period and can be explicitly
+  revoked.
+- Disabled principals are denied. Disabling a principal revokes all active
+  role assignments; re-enabling the principal does not restore them.
+- Every authorization decision and identity-administration mutation is
+  recorded in tenant-scoped audit data.
+
+The service fails closed when the injected `admin_authorizer` is missing,
+denies a management request, or raises an error. This callback must be supplied
+by a trusted integration that authenticates the administrator and verifies
+the requested management permission using server-side state. The
+`AdminContext` object is an internal trusted context, not a credential:
+never construct it from HTTP JSON, browser headers, model output, or an
+unvalidated token claim. Initial bootstrap and recovery of the first tenant
+administrator must be performed through a separately authenticated local
+administrative trust boundary.
+
+Example:
+
+```python
+from agent_os_access.identity import AdminContext, IdentityAuthorizationService
+
+service = IdentityAuthorizationService(
+    "/var/lib/smithos-identity/authorization.sqlite3",
+    admin_authorizer=trusted_admin_authorizer,
+)
+admin = AdminContext(
+    principal_id="https://id.example.com|admin-subject",
+    tenant_id="tenant-example",
+    authenticated_at=trusted_authentication_time,
+)
+service.register_principal(admin, "https://id.example.com|user-subject")
+service.create_role(admin, "document-reader", "Document reader")
+service.grant_permission(admin, "document-reader", "documents.read")
+service.assign_role(admin, "https://id.example.com|user-subject", "document-reader")
+
+decision = service.authorize(
+    tenant_id="tenant-example",
+    principal_id="https://id.example.com|user-subject",
+    permission="documents.read",
+)
+if not decision.allowed:
+    raise PermissionError(decision.reason)
+```
+
+The authorization call must receive principal and tenant values from a
+validated server-side session or service identity, never from request body
+fields. The resource-owning service must additionally check resource ownership,
+resource-level policy, current Agent OS Governance rules, delegation scope,
+approval requirements, and execution-time conditions. This RBAC layer is a
+coarse permission gate, not a substitute for resource authorization.
+
+This is a reference library, not yet a remote identity-management API or
+production directory. It does not implement SCIM provisioning, group sync,
+MFA/step-up, passkeys, directory federation, session-wide revocation on
+disablement, delegated administration UI, role catalog governance, policy
+versioning, audit sealing/export, backup/restore, or distributed cache
+invalidation. The current gateway does not yet invoke this service directly.
+Those are explicit integration and release gates. Keep the authorization
+database private to the identity service; do not expose SQLite or this Python
+object over the network.
