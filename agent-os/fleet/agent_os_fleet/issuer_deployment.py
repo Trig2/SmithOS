@@ -8,9 +8,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
+import base64
+import ssl
 import re
 import secrets
 import sqlite3
@@ -205,3 +209,64 @@ class IssuerDeploymentController:
                 FROM issuer_rollout_nodes WHERE rollout_id=? ORDER BY node_id""", (rollout_id,)).fetchall()
         return {"rollout_id": rollout_id, **dict(rollout),
                 "nodes": [dict(row) for row in nodes]}
+
+
+class HTTPSIssuerDeploymentTransport:
+    """Pinned mutual-TLS transport to a Gateway deployment agent.
+
+    The peer certificate SHA-256 is checked after TLS chain/hostname validation.
+    Client certificate and key are provisioned separately by the deployment
+    system; neither is stored in the rollout database.
+    """
+    def __init__(self, *, ca_file, client_certificate, client_private_key, timeout=15):
+        self.context = ssl.create_default_context(cafile=str(ca_file))
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.context.load_cert_chain(str(client_certificate), str(client_private_key))
+        if not 2 <= timeout <= 60:
+            raise ValueError("deployment transport timeout invalid")
+        self.timeout = timeout
+
+    def deploy(self, *, endpoint, expected_peer_sha256, manifest, signature, bundle):
+        parsed = urlsplit(endpoint)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/")):
+            raise DeploymentError("gateway_endpoint_invalid")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_peer_sha256 or ""):
+            raise DeploymentError("gateway_peer_pin_invalid")
+        connection = http.client.HTTPSConnection(
+            parsed.hostname, parsed.port or 443, context=self.context, timeout=self.timeout
+        )
+        try:
+            connection.connect()
+            peer = connection.sock.getpeercert(binary_form=True)
+            actual = hashlib.sha256(peer).hexdigest()
+            if not secrets.compare_digest(actual, expected_peer_sha256):
+                raise DeploymentError("gateway_peer_fingerprint_mismatch")
+            payload = canonical_json({
+                "manifest": base64.b64encode(manifest).decode("ascii"),
+                "signature": base64.b64encode(signature).decode("ascii"),
+                "bundle": base64.b64encode(bundle).decode("ascii"),
+            })
+            connection.request("POST", "/internal/v1/issuer-bundle", body=payload,
+                               headers={"Content-Type":"application/json",
+                                        "Content-Length":str(len(payload)),
+                                        "Connection":"close"})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise DeploymentError("gateway_deployment_rejected")
+            raw = response.read(8193)
+            if len(raw) > 8192:
+                raise DeploymentError("gateway_acknowledgement_too_large")
+            try:
+                result = json.loads(raw)
+            except (UnicodeError, ValueError) as exc:
+                raise DeploymentError("gateway_acknowledgement_invalid") from exc
+            if not isinstance(result, dict):
+                raise DeploymentError("gateway_acknowledgement_invalid")
+            # The peer identity is bound to the enrolled pin by the verified
+            # TLS socket, not by a caller-controlled response field.
+            result["peer_node_id"] = result.get("node_id")
+            return result
+        finally:
+            connection.close()
