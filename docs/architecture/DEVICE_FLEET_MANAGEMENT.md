@@ -1,0 +1,88 @@
+# SmithOS Enterprise Device & Fleet Management
+
+- **Document:** SMITHOS-FLEET-001
+- **Version:** 0.1.0
+- **Status:** Foundation architecture
+
+## 1. Purpose
+
+The Fleet Management service manages enrollment, device identity, inventory, lifecycle, configuration policy, update coordination, and health for SmithOS-managed endpoints. It supports SmithOS Linux and capability-bounded Windows, macOS, and Android clients. The web console is an administrative client only.
+
+## 2. Components
+
+| Component | Responsibility | Trust boundary |
+|---|---|---|
+| Fleet API | Tenant-scoped device lifecycle and inventory APIs | Authenticated service |
+| Enrollment Authority | One-time grants, challenge validation, certificate issuance | High-trust control plane |
+| Device Identity Store | Device public keys, certificate metadata, lifecycle | Tenant-isolated data |
+| Inventory Service | Validates and stores bounded inventory snapshots | Treats device reports as untrusted |
+| Policy Service | Versions and signs declarative device policy | Deterministic authorization |
+| Device Agent | Verifies and applies accepted policy locally | Endpoint trust boundary |
+| Update Coordinator | Stages signed update metadata and rollout rings | No unsigned payload execution |
+| Admin Console | Human fleet operations | Browser is untrusted |
+| Audit Service | Lifecycle/action evidence and correlation | Append-only target; integrity design separate |
+
+## 3. Device lifecycle
+
+`pending -> active -> suspended -> active` (explicit reactivation) and `pending/active/suspended -> revoked`. Revoked is terminal for that device identity. Re-enrollment creates a new device identity and requires a fresh enrollment grant.
+
+A device is not active merely because a client submitted an enrollment request. Server policy may require an administrator approval step after proof-of-possession validation.
+
+## 4. Enrollment protocol
+
+1. An authenticated tenant administrator or approved provisioning workflow creates a one-time enrollment grant with a bounded lifetime, platform constraint, and optional approval requirement.
+2. The endpoint generates a device key pair locally and submits a CSR plus the enrollment grant.
+3. The server validates grant digest, tenant, expiry, platform, use count, and policy. It issues a fresh random challenge bound to the grant and CSR public-key thumbprint.
+4. The endpoint signs the challenge using the private key corresponding to the CSR.
+5. The server verifies the signature, atomically consumes the grant, creates a pending device record, and records a correlation ID.
+6. If approval is required, an authorized administrator activates the device. Otherwise policy may activate it automatically.
+7. The server issues a short-lived client certificate after activation. The endpoint stores it with the private key in the platform keystore.
+8. The endpoint rotates certificates by authenticating with its current certificate and proving possession of the registered key. Revocation prevents subsequent control-plane authentication.
+
+The enrollment API must not accept a device ID or tenant ID as proof of identity. The server assigns the device ID and derives tenant scope from the grant. CSR and challenge payload sizes are bounded.
+
+## 5. Inventory contract
+
+Inventory is a snapshot, not a command channel. The initial allowlist includes:
+- Platform family and OS release/build.
+- Device agent version and reported capability set.
+- CPU architecture and logical core count.
+- Memory capacity.
+- Storage capacity and filesystem usage summaries (not file names or contents).
+- Installed software identifiers/versions only where collection is enabled by policy.
+- Last boot time and agent-reported health summary.
+
+Do not collect user documents, message content, browser history, passwords, private keys, access tokens, or arbitrary process command lines. Sensitive serial numbers and hardware identifiers are disabled by default and require an explicit deployment policy and retention rationale.
+
+Each snapshot includes schema version, collection timestamp, server receipt timestamp, agent version, source platform, and monotonically increasing per-device sequence. Server-side receipt order is authoritative for ingestion; stale sequence numbers are rejected.
+
+## 6. Management operations
+
+Management actions are typed operations, not arbitrary shell strings. Each operation includes action ID, schema version, target device ID, tenant-bound authorization context, issue/expiry times, idempotency key, policy version, and a detached signature. Device agents verify signature, audience, target, expiry, replay/idempotency, and supported schema before applying.
+
+Initial safe operations may include policy refresh, inventory refresh, and agent health check. Configuration changes, lock/wipe, credential rotation, and update installation require separate capability design, approval, and platform-specific safety gates. Remote shell and arbitrary executable upload are explicitly excluded.
+
+## 7. Outage and recovery
+
+Devices retain last known-good signed policy and local authorization rules. Control-plane outages do not grant new privileges or disable local protections. Commands expire and are not executed after their deadline. The agent uses bounded retry with jitter and a local durable queue for safe telemetry. Recovery reconciles server desired state with locally applied policy without replaying expired operations.
+
+## 8. Authorization and audit
+
+Human administrators authenticate through the existing SmithOS Identity Gateway. Fleet permissions are exact, tenant-scoped permissions such as `fleet.devices.read`, `fleet.devices.enroll`, `fleet.devices.approve`, `fleet.devices.suspend`, `fleet.devices.revoke`, and `fleet.inventory.read`. Device certificate identity is separate from human sessions and SCIM provisioning credentials.
+
+All lifecycle and policy actions are audited. The server derives tenant and actor from trusted authentication context; it never trusts a tenant identifier supplied in a request body. Audit records include actor/device reference, operation, outcome, timestamp, and correlation ID, excluding secret material.
+
+## 9. Initial implementation boundaries
+
+This foundation establishes the architecture and versioned data contracts. It does not yet implement a production certificate authority, native agents, hardware attestation, configuration rollout, remote wipe, update orchestration, or cross-platform enrollment UI. Those require separate implementation and security reviews.
+
+## 10. Acceptance criteria
+
+- Enrollment grants are one-time, short-lived, and tenant-bound.
+- Device proof-of-possession is mandatory.
+- Device IDs cannot authenticate.
+- Lifecycle transitions are server-authorized and auditable.
+- Inventory is allowlisted, bounded, versioned, and provenance-stamped.
+- All API access is tenant-isolated and fail-closed.
+- Remote actions are typed, signed, expiring, idempotent, and locally verified.
+- Offline behavior preserves last known-good policy.
