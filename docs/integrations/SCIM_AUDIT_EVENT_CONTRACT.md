@@ -110,3 +110,20 @@ An optional Prometheus text exposition endpoint is available at `GET /metrics/sc
 The exporter uses constant-time bearer-token comparison, emits the Prometheus text format (0.0.4), uses fixed metric names and bounded state/result labels, and emits no tenant, principal, group, resource, or credential labels. It reports queue depth, retries, stale leases, oldest pending age, worker heartbeat, last run duration, worker health, and cumulative attempted/succeeded/failed event counters. The optional Nginx route is included in the Gateway snippet; deployments must further restrict its source network at the reverse proxy/firewall and rotate the credential when monitoring access changes.
 
 The session-protected JSON metrics endpoint remains available to the enterprise console independently of this optional exporter. Neither endpoint is a substitute for alert routing, durable log retention, or a full operational dashboard.
+
+
+Example Prometheus scrape configuration (adjust the target and secret-file path for the deployment):
+
+```yaml
+scrape_configs:
+  - job_name: smithos-scim-reconciliation
+    scheme: https
+    metrics_path: /metrics/scim-reconciliation
+    static_configs:
+      - targets: ["console.example.com"]
+    bearer_token_file: /etc/prometheus/credentials/smithos-scim-metrics-token
+    scrape_interval: 30s
+    scrape_timeout: 5s
+```
+
+Import `packaging/monitoring/grafana/smithos-scim-reconciliation.json` into Grafana and select the deployment's Prometheus datasource. Load `packaging/monitoring/prometheus/smithos-scim-alerts.yml` into the Prometheus rule_files configuration. The alert rule assumes the scrape job name shown above.
