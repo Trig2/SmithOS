@@ -156,6 +156,50 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
                 ExpiredSigner(), clock=lambda: self.now,
             )
 
+    def test_constructor_rejects_overbroad_root_ca_profiles(self):
+        def make_root(*, path_length=0, key_encipherment=False, extra_extension=False):
+            key = ed25519.Ed25519PrivateKey.generate()
+            name = x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME, "Strict Profile Test Root")
+            ])
+            builder = (
+                x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before((self.now - timedelta(days=1)).replace(tzinfo=None))
+                .not_valid_after((self.now + timedelta(days=365)).replace(tzinfo=None))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=path_length), critical=True)
+                .add_extension(x509.KeyUsage(
+                    digital_signature=True, content_commitment=False,
+                    key_encipherment=key_encipherment, data_encipherment=False,
+                    key_agreement=False, key_cert_sign=True, crl_sign=True,
+                    encipher_only=None, decipher_only=None,
+                ), critical=True)
+            )
+            if extra_extension:
+                builder = builder.add_extension(
+                    x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                    critical=False,
+                )
+            return builder.sign(key, algorithm=None)
+
+        for label, root in (
+            ("path-length", make_root(path_length=1)),
+            ("extra-key-usage", make_root(key_encipherment=True)),
+            ("unexpected-extension", make_root(extra_extension=True)),
+        ):
+            class CandidateSigner:
+                issuer_certificate = root
+
+                def sign(self, _builder):
+                    raise AssertionError("invalid root profile must be rejected before signing")
+
+            with self.subTest(profile=label):
+                with self.assertRaises(CertificateInvalid):
+                    DeviceCertificateAuthority(
+                        Path(self.temp.name) / (label + ".sqlite3"),
+                        self.fleet, CandidateSigner(), clock=lambda: self.now,
+                    )
+
     def test_issue_rechecks_issuer_expiry_after_authority_construction(self):
         expired_key = ed25519.Ed25519PrivateKey.generate()
         expired_name = x509.Name([

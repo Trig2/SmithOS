@@ -169,3 +169,13 @@ validity interval when the authority is constructed. Issuance and certificate
 authentication re-check the current issuer certificate and validity interval,
 so an expired or not-yet-valid CA cannot continue signing or authenticating
 device certificates merely because the authority process was started earlier.
+
+## 23. Strict reference root CA profile
+
+The initial single-root reference implementation accepts only a self-signed,
+currently valid CA with critical Basic Constraints (CA=true, path length zero)
+and critical Key Usage limited to digital signature, certificate signing and
+CRL signing. Unexpected extensions and broader key usages are rejected. This
+intentionally narrow profile avoids silently treating a general-purpose CA
+certificate as an approved SmithOS device issuer; intermediate CA hierarchies
+and external PKI profiles require a separately designed chain-validation model.
