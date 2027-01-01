@@ -251,6 +251,9 @@ class DeviceFleetService:
                     or _parse_stamp(grant["expires_at"]) <= now
                     or grant["platform"] != platform):
                 raise FleetDenied("enrollment_grant_invalid")
+            existing = db.execute("SELECT 1 FROM enrollment_challenges WHERE token_digest=?", (digest,)).fetchone()
+            if existing:
+                raise FleetDenied("enrollment_challenge_already_issued")
             db.execute("""INSERT INTO enrollment_challenges VALUES
                 (?,?,?,?,?,?,?,?,?,?,NULL)""",
                 (challenge_id, digest, grant["tenant_id"], platform, device_label.strip(),
@@ -266,7 +269,8 @@ class DeviceFleetService:
                              signature: str) -> dict:
         if not isinstance(token, str) or not _GRANT_RE.fullmatch(token):
             raise FleetDenied("enrollment_grant_invalid")
-        if not isinstance(challenge_id, str) or not isinstance(signature, str):
+        if (not isinstance(challenge_id, str) or not isinstance(signature, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{86,1366}", signature)):
             raise FleetInvalid("invalid_enrollment_proof")
         try:
             challenge_uuid = str(uuid.UUID(challenge_id))
