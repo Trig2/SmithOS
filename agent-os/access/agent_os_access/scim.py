@@ -133,6 +133,32 @@ class SCIMCredentialStore:
         db.row_factory = sqlite3.Row
         return db
 
+    def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
+        """Register a deployment-injected bearer secret without storing it."""
+        if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
+            raise ValueError("invalid_scim_token")
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(scopes, (tuple, list)) or not scopes or any(
+            scope not in ("scim.read", "scim.write") for scope in scopes
+        ):
+            raise ValueError("invalid_scim_scopes")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        scope_value = " ".join(sorted(set(scopes)))
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT tenant_id,scopes,revoked_at FROM scim_credentials WHERE token_digest=?",
+                (digest,),
+            ).fetchone()
+            if row is not None:
+                if row["tenant_id"] != tenant_id or row["scopes"] != scope_value or row["revoked_at"] is not None:
+                    raise ValueError("scim_credential_conflict")
+                return
+            db.execute(
+                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
+                (digest, tenant_id, scope_value, int(self.clock())),
+            )
+
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
