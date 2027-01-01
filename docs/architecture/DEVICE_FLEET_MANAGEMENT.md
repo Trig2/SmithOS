@@ -247,3 +247,22 @@ collection policy, or service installer is included yet. The current server
 completion response still reports `certificate_issuance: not_configured`;
 the device remains pending until the CA is configured and a trusted
 administrator activates it after certificate issuance.
+
+
+### HTTPS enrollment transport
+
+The client now includes `HTTPSJSONTransport` in
+`agent-os/fleet/agent_os_fleet/transport.py`. It uses the standard-library
+TLS client with certificate-chain and hostname verification required. It
+accepts only an HTTPS origin without embedded credentials or URL path, and
+only fixed relative API paths; it does not follow redirects or consult
+environment proxy settings. JSON request and response sizes are bounded,
+duplicate response keys are rejected, response content type and status are
+checked, and connections are closed after each request. Errors are reduced
+to stable messages and do not include grant tokens or request bodies.
+
+The transport uses the system trust store by default. Enterprise deployments
+that need a private enrollment CA may supply a separately provisioned
+`SSLContext`, but it must retain `CERT_REQUIRED` and hostname checking.
+This transport is for the public grant/challenge enrollment flow; it does not
+implement device-certificate mTLS inventory transport or certificate renewal.
