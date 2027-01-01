@@ -581,3 +581,53 @@ the packaged gateway service or exposed by a production management console.
 Production deployment still requires an explicit administrator bootstrap,
 step-up/MFA policy for sensitive changes, rate limits, operational monitoring,
 audit export/sealing, and external security review.
+
+
+## SCIM 2.0 User provisioning (experimental)
+
+The `agent_os_access.scim.SCIMUserAPI` adapter provides a bounded SCIM 2.0
+User resource surface at `/scim/v2/Users` and `/scim/v2/Users/{id}`.
+The initial implementation supports:
+
+- Bearer-authenticated, tenant-scoped User collection listing and retrieval.
+- User creation using a stable `externalId` and immutable `userName`.
+- Full User replacement for supported attributes.
+- SCIM PATCH replacement of the boolean `active` attribute.
+- DELETE as account deactivation, routed through
+  `IdentityLifecycleService` so active SmithOS sessions are revoked.
+- Bounded pagination, 16 KiB request bodies, duplicate JSON-key rejection,
+  generic SCIM error responses, and non-cacheable responses.
+
+SCIM bearer secrets are generated through the trusted local
+`SCIMCredentialStore.issue(tenant_id, scopes)` provisioning interface and
+returned once. Only SHA-256 token digests are stored. Credentials are tenant
+bound, support the exact `scim.read` and `scim.write` scopes, and can be
+revoked through the trusted local `revoke(token)` method. Do not expose token
+issuance or revocation to SCIM clients or AI agents. Deliver credentials to
+the enterprise IdP using an approved secret-management channel, and rotate
+them on a defined schedule.
+
+The identity service's trusted `admin_authorizer` must explicitly recognize
+the configured SCIM service principal (default `scim-provisioner`) and allow
+only the minimum operations required by provisioning, including
+`identity.principals.manage`. The SCIM adapter never accepts tenant IDs,
+SmithOS roles, or permission grants from the request. A tenant is selected
+solely by the validated bearer credential. Provider group claims are not
+interpreted as SmithOS roles; no group-to-role mapping is enabled in this
+initial implementation.
+
+The SCIM credential/resource database is separate from the RBAC database and
+must be stored in a private directory owned by the identity service account.
+The two databases do not share a distributed transaction. For example, a
+failure after principal enrollment but before the SCIM resource mapping is
+committed can leave an enrolled principal requiring operator reconciliation.
+Monitor provisioning failures and reconcile them before retrying.
+
+This is an experimental SCIM User adapter, not yet mounted by the packaged
+Identity Gateway service. It does not yet implement SCIM Group resources,
+filter expressions, bulk operations, PATCH of arbitrary attributes, ETags,
+service-provider configuration/discovery endpoints, IdP-specific
+deprovisioning semantics, or automated group-to-role mapping. Production
+deployment requires a documented tenant bootstrap and credential rotation
+process, reverse-proxy rate limits, monitoring, audit export/sealing, a
+provider interoperability test plan, and external security review.

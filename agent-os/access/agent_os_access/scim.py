@@ -1,0 +1,372 @@
+"""Tenant-scoped SCIM 2.0 User provisioning adapter.
+
+This adapter intentionally supports the SCIM User resource only. SCIM credentials
+are opaque bearer secrets stored as SHA-256 digests; group-to-role mapping is not
+implicit and is handled by a separately configured policy integration.
+"""
+from __future__ import annotations
+
+from http import HTTPStatus
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import stat
+import time
+import uuid
+from typing import Callable
+from urllib.parse import parse_qs
+
+from .identity import AdminContext, IdentityAuthorizationError, IdentityAuthorizationService
+from .lifecycle import IdentityLifecycleService
+
+_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
+_MAX_BODY = 16 * 1024
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
+
+
+class SCIMError(Exception):
+    def __init__(self, status: int, scim_type: str, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.scim_type = scim_type
+        self.detail = detail
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+class SCIMCredentialStore:
+    """Private SQLite store for tenant-scoped SCIM bearer credentials/resources."""
+
+    def __init__(self, database: str | Path, *, clock: Callable[[], float] = time.time):
+        self.database = str(database)
+        self.clock = clock
+        path = Path(database)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent = path.parent.stat()
+        if parent.st_uid != os.geteuid() or parent.st_mode & 0o077:
+            raise SCIMError(503, "invalidValue", "SCIM state directory must be private")
+        if path.is_symlink():
+            raise SCIMError(503, "invalidValue", "SCIM database must not be a symlink")
+        existed = path.exists()
+        if existed:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise SCIMError(503, "invalidValue", "SCIM database must be private")
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS scim_credentials (
+                    token_digest TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    scopes TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    revoked_at INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS scim_users (
+                    resource_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    user_name TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    active INTEGER NOT NULL CHECK(active IN (0,1)),
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    UNIQUE(tenant_id, external_id),
+                    UNIQUE(tenant_id, user_name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_users_tenant
+                  ON scim_users(tenant_id, user_name);
+            """)
+        if not existed:
+            os.chmod(self.database, 0o600)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=5.0, isolation_level="IMMEDIATE")
+        db.row_factory = sqlite3.Row
+        return db
+
+    def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(scopes, (tuple, list)) or not scopes or any(
+            scope not in ("scim.read", "scim.write") for scope in scopes
+        ):
+            raise ValueError("invalid_scim_scopes")
+        token = "sos_scim_" + secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
+                (digest, tenant_id, " ".join(sorted(set(scopes))), int(self.clock())),
+            )
+        return token
+
+    def revoke(self, token: str) -> bool:
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            changed = db.execute(
+                "UPDATE scim_credentials SET revoked_at=? WHERE token_digest=? AND revoked_at IS NULL",
+                (int(self.clock()), digest),
+            ).rowcount
+        return changed == 1
+
+    def authenticate(self, token: str, scope: str):
+        if not isinstance(token, str) or not token or len(token) > 256:
+            raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT tenant_id,scopes FROM scim_credentials WHERE token_digest=? AND revoked_at IS NULL",
+                (digest,),
+            ).fetchone()
+        if row is None or scope not in row["scopes"].split():
+            raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
+        return row["tenant_id"]
+
+    def create_user(self, tenant_id, external_id, user_name, display_name, active):
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO scim_users
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (resource_id, tenant_id, external_id, user_name, display_name,
+                 int(active), now, now),
+            )
+        return resource_id
+
+    def get_user(self, tenant_id, resource_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, resource_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_by_external(self, tenant_id, external_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_users WHERE tenant_id=? AND external_id=?",
+                (tenant_id, external_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_user(self, tenant_id, resource_id, user_name, display_name, active):
+        with self._connect() as db:
+            changed = db.execute(
+                """UPDATE scim_users SET user_name=?,display_name=?,active=?,updated_at=?
+                WHERE tenant_id=? AND resource_id=?""",
+                (user_name, display_name, int(active), int(self.clock()), tenant_id, resource_id),
+            ).rowcount
+        return changed == 1
+
+    def list_users(self, tenant_id, start, count):
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT * FROM scim_users WHERE tenant_id=?
+                ORDER BY user_name LIMIT ? OFFSET ?""",
+                (tenant_id, count, start - 1),
+            ).fetchall()
+            total = db.execute(
+                "SELECT COUNT(*) FROM scim_users WHERE tenant_id=?", (tenant_id,)
+            ).fetchone()[0]
+        return tuple(dict(row) for row in rows), total
+
+
+class SCIMUserAPI:
+    """SCIM 2.0 User endpoints mounted at /scim/v2/Users."""
+
+    def __init__(
+        self,
+        credentials: SCIMCredentialStore,
+        identity: IdentityAuthorizationService,
+        lifecycle: IdentityLifecycleService,
+        *,
+        service_principal_id: str = "scim-provisioner",
+    ):
+        if not isinstance(credentials, SCIMCredentialStore):
+            raise ValueError("SCIM credential store required")
+        if not isinstance(identity, IdentityAuthorizationService):
+            raise ValueError("identity service required")
+        if not isinstance(lifecycle, IdentityLifecycleService):
+            raise ValueError("identity lifecycle service required")
+        if not _ID.fullmatch(service_principal_id):
+            raise ValueError("invalid SCIM service principal")
+        self.credentials = credentials
+        self.identity = identity
+        self.lifecycle = lifecycle
+        self.service_principal_id = service_principal_id
+
+    @staticmethod
+    def _response(start_response, status, body, headers=()):
+        payload = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        start_response(f"{status} {HTTPStatus(status).phrase}", [
+            ("Content-Type", "application/scim+json; charset=utf-8"),
+            ("Content-Length", str(len(payload))),
+            ("Cache-Control", "no-store"),
+            ("X-Content-Type-Options", "nosniff"),
+            *headers,
+        ])
+        return [payload]
+
+    @staticmethod
+    def _error(start_response, error):
+        body = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+            "status": str(error.status),
+            "scimType": error.scim_type,
+            "detail": error.detail,
+        }
+        headers = [("WWW-Authenticate", 'Bearer realm="smithos-scim"')] if error.status == 401 else []
+        return SCIMUserAPI._response(start_response, error.status, body, headers)
+
+    @staticmethod
+    def _body(environ):
+        length = environ.get("CONTENT_LENGTH", "")
+        if not length or not length.isdigit():
+            raise SCIMError(400, "invalidSyntax", "A valid Content-Length is required")
+        size = int(length)
+        if size > _MAX_BODY:
+            raise SCIMError(413, "tooLarge", "SCIM request body exceeds 16 KiB")
+        raw = environ["wsgi.input"].read(size)
+        if len(raw) != size:
+            raise SCIMError(400, "invalidSyntax", "Incomplete request body")
+        try:
+            value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            raise SCIMError(400, "invalidSyntax", "Invalid SCIM JSON") from exc
+        if not isinstance(value, dict):
+            raise SCIMError(400, "invalidSyntax", "SCIM object required")
+        return value
+
+    @staticmethod
+    def _user_fields(body, *, partial=False):
+        allowed = {"schemas", "externalId", "userName", "displayName", "active", "name", "meta", "id"}
+        if set(body) - allowed:
+            raise SCIMError(400, "invalidSyntax", "Unsupported SCIM User attribute")
+        if not partial and body.get("schemas") != [_USER_SCHEMA]:
+            raise SCIMError(400, "invalidSyntax", "SCIM User schema is required")
+        external_id = body.get("externalId")
+        user_name = body.get("userName")
+        display_name = body.get("displayName", user_name)
+        active = body.get("active", True)
+        if not isinstance(external_id, str) or not _ID.fullmatch(external_id):
+            raise SCIMError(400, "invalidValue", "externalId must be a bounded SmithOS identifier")
+        if not isinstance(user_name, str) or not _ID.fullmatch(user_name):
+            raise SCIMError(400, "invalidValue", "userName must be a bounded SmithOS identifier")
+        if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 256:
+            raise SCIMError(400, "invalidValue", "displayName is invalid")
+        if type(active) is not bool:
+            raise SCIMError(400, "invalidValue", "active must be boolean")
+        return external_id, user_name, display_name.strip(), active
+
+    @staticmethod
+    def _resource(row):
+        return {
+            "schemas": [_USER_SCHEMA],
+            "id": row["resource_id"],
+            "externalId": row["external_id"],
+            "userName": row["user_name"],
+            "displayName": row["display_name"],
+            "active": bool(row["active"]),
+            "meta": {
+                "resourceType": "User",
+                "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
+                "lastModified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["updated_at"])),
+                "location": "/scim/v2/Users/" + row["resource_id"],
+            },
+        }
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        method = environ.get("REQUEST_METHOD", "")
+        if path != "/scim/v2/Users" and not path.startswith("/scim/v2/Users/"):
+            return self._response(start_response, 404, {"detail": "Not found"})
+        auth = environ.get("HTTP_AUTHORIZATION", "")
+        if not isinstance(auth, str) or not auth.startswith("Bearer ") or auth.count(" ") != 1:
+            return self._error(start_response, SCIMError(401, "invalidToken", "A valid SCIM bearer token is required"))
+        try:
+            scope = "scim.read" if method == "GET" else "scim.write"
+            tenant = self.credentials.authenticate(auth[7:], scope)
+            context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
+            if path == "/scim/v2/Users" and method == "GET":
+                query = parse_qs(environ.get("QUERY_STRING", ""), strict_parsing=False)
+                start = int(query.get("startIndex", ["1"])[0])
+                count = int(query.get("count", ["100"])[0])
+                if not 1 <= start <= 1000000 or not 1 <= count <= 200:
+                    raise SCIMError(400, "invalidValue", "Pagination values are out of range")
+                rows, total = self.credentials.list_users(tenant, start, count)
+                return self._response(start_response, 200, {
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+                    "totalResults": total, "startIndex": start, "itemsPerPage": len(rows),
+                    "Resources": [self._resource(row) for row in rows],
+                })
+            if path == "/scim/v2/Users" and method == "POST":
+                body = self._body(environ)
+                external_id, user_name, display_name, active = self._user_fields(body)
+                if self.credentials.get_by_external(tenant, external_id):
+                    raise SCIMError(409, "uniqueness", "A user with this externalId already exists")
+                self.identity.register_principal(context, user_name)
+                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active)
+                if not active:
+                    self.lifecycle.set_principal_status(context, user_name, "disabled")
+                row = self.credentials.get_user(tenant, resource_id)
+                return self._response(start_response, 201, self._resource(row), [
+                    ("Location", "/scim/v2/Users/" + resource_id),
+                ])
+            prefix = "/scim/v2/Users/"
+            if path.startswith(prefix) and method in ("GET", "PUT", "PATCH", "DELETE"):
+                resource_id = path[len(prefix):]
+                if not resource_id or "/" in resource_id:
+                    raise SCIMError(404, "noTarget", "User not found")
+                row = self.credentials.get_user(tenant, resource_id)
+                if row is None:
+                    raise SCIMError(404, "noTarget", "User not found")
+                if method == "GET":
+                    return self._response(start_response, 200, self._resource(row))
+                if method == "DELETE":
+                    self.lifecycle.set_principal_status(context, row["user_name"], "disabled")
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], False)
+                    return self._response(start_response, 204, {})
+                if method == "PATCH":
+                    body = self._body(environ)
+                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"]:
+                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema is required")
+                    operations = body.get("Operations")
+                    if not isinstance(operations, list) or len(operations) != 1:
+                        raise SCIMError(400, "invalidSyntax", "Exactly one SCIM operation is supported")
+                    op = operations[0]
+                    if not isinstance(op, dict) or set(op) != {"op", "path", "value"} or op["op"].lower() != "replace" or op["path"] != "active" or type(op["value"]) is not bool:
+                        raise SCIMError(400, "invalidSyntax", "Only replace active with a boolean is supported")
+                    active = op["value"]
+                    self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], active)
+                    return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
+                body = self._body(environ)
+                external_id, user_name, display_name, active = self._user_fields(body)
+                if external_id != row["external_id"]:
+                    raise SCIMError(400, "mutability", "externalId is immutable")
+                if user_name != row["user_name"]:
+                    raise SCIMError(400, "mutability", "userName is immutable after provisioning")
+                self.lifecycle.set_principal_status(context, user_name, "active" if active else "disabled")
+                self.credentials.update_user(tenant, resource_id, user_name, display_name, active)
+                return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
+            return self._response(start_response, 405, {"detail": "Method not allowed"})
+        except SCIMError as exc:
+            return self._error(start_response, exc)
+        except (ValueError, TypeError):
+            return self._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
+        except IdentityAuthorizationError:
+            return self._error(start_response, SCIMError(403, "forbidden", "SCIM provisioning is not authorized"))
+        except Exception:
+            return self._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
