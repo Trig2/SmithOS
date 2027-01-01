@@ -394,6 +394,13 @@ class SCIMCredentialStore:
                    WHERE tenant_id=? ORDER BY finished_at DESC LIMIT 1""",
                 (tenant_id,),
             ).fetchone()
+            totals = db.execute(
+                """SELECT COALESCE(SUM(attempted_count),0) AS attempted,
+                   COALESCE(SUM(succeeded_count),0) AS succeeded,
+                   COALESCE(SUM(failed_count),0) AS failed
+                   FROM scim_reconciliation_worker_runs WHERE tenant_id=?""",
+                (tenant_id,),
+            ).fetchone()
         oldest = backlog["oldest_pending_at"]
         run = dict(last_run) if last_run else None
         return {
@@ -408,6 +415,9 @@ class SCIMCredentialStore:
             "last_worker_run": run,
             "worker_heartbeat_age_seconds": max(0, now - run["finished_at"]) if run else None,
             "last_run_duration_seconds": max(0, run["finished_at"] - run["started_at"]) if run else None,
+            "worker_events_attempted_total": totals["attempted"],
+            "worker_events_succeeded_total": totals["succeeded"],
+            "worker_events_failed_total": totals["failed"],
         }
 
     def requeue_role_reconciliation(self, tenant_id, event_id, actor_id):
