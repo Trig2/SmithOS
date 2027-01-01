@@ -1,5 +1,9 @@
+import json
+import os
+import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
@@ -7,6 +11,59 @@ from agent_os_access import pkcs11_issuer_factory as factory
 
 
 class PKCS11IssuerFactoryTests(unittest.TestCase):
+    def _read_config_as_root(self, path):
+        real_fstat = os.fstat
+        def root_fstat(fd):
+            info = real_fstat(fd)
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_size=info.st_size)
+        with mock.patch.object(factory.os, "fstat", side_effect=root_fstat):
+            return factory._read_config(path)
+
+    def test_reads_root_owned_config_from_validated_descriptor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "issuer.json"
+            expected = {
+                "openssl": "/usr/bin/openssl",
+                "provider_path": "/usr/lib/ossl-modules",
+                "openssl_config": "/etc/ssl/openssl.cnf",
+                "key_uri": "pkcs11:token=Issuer;object=ca;type=private",
+            }
+            path.write_text(json.dumps(expected), encoding="utf-8")
+            path.chmod(0o600)
+            self.assertEqual(self._read_config_as_root(path), expected)
+
+    def test_rejects_duplicate_json_keys(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "issuer.json"
+            path.write_text('{"openssl":"/usr/bin/openssl","openssl":"/tmp/evil","provider_path":"/usr/lib/ossl-modules","openssl_config":"/etc/ssl/openssl.cnf","key_uri":"pkcs11:token=Issuer;object=ca;type=private"}', encoding="utf-8")
+            path.chmod(0o600)
+            with self.assertRaisesRegex(factory.PKCS11IssuerConfigurationError, "pkcs11_issuer_configuration_invalid"):
+                self._read_config_as_root(path)
+
+    def test_rejects_symlinked_configuration_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "real.json"
+            target.write_text("{}", encoding="utf-8")
+            target.chmod(0o600)
+            link = root / "issuer.json"
+            link.symlink_to(target)
+            with self.assertRaisesRegex(factory.PKCS11IssuerConfigurationError, "pkcs11_issuer_configuration_invalid"):
+                self._read_config_as_root(link)
+
+    def test_rejects_group_or_world_writable_config_descriptor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "issuer.json"
+            path.write_text("{}", encoding="utf-8")
+            path.chmod(0o600)
+            real_fstat = os.fstat
+            def writable_fstat(fd):
+                info = real_fstat(fd)
+                return SimpleNamespace(st_mode=stat.S_IFREG | 0o620, st_uid=0, st_size=info.st_size)
+            with mock.patch.object(factory.os, "fstat", side_effect=writable_fstat):
+                with self.assertRaisesRegex(factory.PKCS11IssuerConfigurationError, "pkcs11_issuer_configuration_invalid"):
+                    factory._read_config(path)
+
     def test_builds_signer_from_protected_config_and_systemd_credential(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
