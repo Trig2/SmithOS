@@ -20,6 +20,7 @@ on:
       - 'packaging/sysusers.d/**'
       - 'packaging/tmpfiles.d/**'
       - 'packaging/config/**'
+      - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
@@ -59,4 +60,4 @@ jobs:
             }
           }
           EOF
-          nginx -t -c "$tmp/nginx.conf" -p "$tmp/" packaging/systemd/smithos-identity-gateway.service
+          nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
