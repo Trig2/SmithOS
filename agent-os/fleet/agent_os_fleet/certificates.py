@@ -885,11 +885,24 @@ class DeviceCertificateVerifier:
         thumbprint = _spki_thumbprint(certificate.public_key())
         if thumbprint != row["key_thumbprint"]:
             raise CertificateDenied("device_certificate_key_mismatch")
-        with self.fleet._connect() as fleet_db:
-            device = fleet_db.execute(
-                "SELECT tenant_id,lifecycle_state,key_thumbprint FROM fleet_devices WHERE device_id=?",
-                (device_id,),
-            ).fetchone()
+        fleet_path = Path(self.fleet.database)
+        if fleet_path.is_symlink() or not fleet_path.is_file():
+            raise CertificateDenied("device_registry_unavailable")
+        fleet_info = fleet_path.stat()
+        if (not stat.S_ISREG(fleet_info.st_mode)
+                or fleet_info.st_uid != os.geteuid() or fleet_info.st_mode & 0o077):
+            raise CertificateDenied("device_registry_unavailable")
+        try:
+            with sqlite3.connect(
+                f"file:{fleet_path.resolve()}?mode=ro", uri=True, timeout=2
+            ) as fleet_db:
+                fleet_db.row_factory = sqlite3.Row
+                device = fleet_db.execute(
+                    "SELECT tenant_id,lifecycle_state,key_thumbprint FROM fleet_devices WHERE device_id=?",
+                    (device_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise CertificateDenied("device_registry_unavailable") from exc
         if (not device or device["lifecycle_state"] != "active"
                 or device["key_thumbprint"] != thumbprint):
             raise CertificateDenied("device_not_active")
