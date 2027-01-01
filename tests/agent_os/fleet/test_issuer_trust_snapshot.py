@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from agent_os.fleet.agent_os_fleet.issuer_trust_snapshot import (
+from agent_os_fleet.issuer_trust_snapshot import (
     IssuerTrustSnapshotError, publish_snapshot,
 )
 
