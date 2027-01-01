@@ -304,40 +304,6 @@ class SCIMCredentialStore:
         return tuple(dict(row) for row in rows)
 
 
-class SCIMRoleReconciliationWorker:
-    """Retryable idempotent bridge from committed SCIM group changes to RBAC."""
-
-    def __init__(self, store, identity):
-        self.store = store
-        self.identity = identity
-
-    def run_once(self, context, *, limit=25):
-        processed = 0
-        for _ in range(limit):
-            event = self.store.claim_role_reconciliation()
-            if event is None:
-                break
-            try:
-                actions = json.loads(event["actions_json"])
-                if not isinstance(actions, list) or len(actions) > 1000:
-                    raise ValueError("invalid_outbox_payload")
-                for action in actions:
-                    if action["action"] == "assign":
-                        self.identity.assign_role(context, action["principal_id"], action["role_id"])
-                    elif action["action"] == "revoke":
-                        self.identity.revoke_role(context, action["principal_id"], action["role_id"])
-                    else:
-                        raise ValueError("invalid_outbox_action")
-                if not self.store.complete_role_reconciliation(event["event_id"]):
-                    raise RuntimeError("outbox_completion_lost")
-                processed += 1
-            except Exception:
-                self.store.retry_role_reconciliation(
-                    event["event_id"], event["attempts"] + 1,
-                )
-        return processed
-
-
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
         """Register a deployment-injected bearer secret without storing it."""
         if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
@@ -620,6 +586,40 @@ class SCIMRoleReconciliationWorker:
             if changed == 1:
                 self.enqueue_role_reconciliation(db, tenant_id, group_id, reconciliation_actions or [])
         return changed == 1
+
+
+class SCIMRoleReconciliationWorker:
+    """Retryable idempotent bridge from committed SCIM group changes to RBAC."""
+
+    def __init__(self, store, identity):
+        self.store = store
+        self.identity = identity
+
+    def run_once(self, context, *, limit=25):
+        processed = 0
+        for _ in range(limit):
+            event = self.store.claim_role_reconciliation()
+            if event is None:
+                break
+            try:
+                actions = json.loads(event["actions_json"])
+                if not isinstance(actions, list) or len(actions) > 1000:
+                    raise ValueError("invalid_outbox_payload")
+                for action in actions:
+                    if action["action"] == "assign":
+                        self.identity.assign_role(context, action["principal_id"], action["role_id"])
+                    elif action["action"] == "revoke":
+                        self.identity.revoke_role(context, action["principal_id"], action["role_id"])
+                    else:
+                        raise ValueError("invalid_outbox_action")
+                if not self.store.complete_role_reconciliation(event["event_id"]):
+                    raise RuntimeError("outbox_completion_lost")
+                processed += 1
+            except Exception:
+                self.store.retry_role_reconciliation(
+                    event["event_id"], event["attempts"] + 1,
+                )
+        return processed
 
 
 class SCIMUserAPI:
