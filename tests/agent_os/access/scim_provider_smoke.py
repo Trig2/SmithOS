@@ -173,7 +173,9 @@ def run_probe(probe: SCIMProbe, profile: str):
             ],
         })
         profile_emails = profile_updated.get("emails") if isinstance(profile_updated, dict) else None
-        if not isinstance(profile_updated, dict) or profile_updated.get("name", {}).get("givenName") != "SmithOS Updated":
+        if (not isinstance(profile_updated, dict)
+                or not isinstance(profile_updated.get("name"), dict)
+                or profile_updated["name"].get("givenName") != "SmithOS Updated"):
             raise ProbeError("PATCH /Users did not persist name.givenName")
         if not isinstance(profile_emails, list) or not any(
             isinstance(item, dict) and item.get("type") == "work"
