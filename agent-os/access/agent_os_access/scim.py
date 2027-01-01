@@ -488,7 +488,7 @@ class SCIMRoleReconciliationWorker:
             )
         return resource_id
 
-    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids, *, audit=None):
+    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids, *, audit=None, reconciliation_actions=None):
         """Atomically create a Group and validate/persist its tenant-local members."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -513,6 +513,7 @@ class SCIMRoleReconciliationWorker:
             if audit:
                 self._insert_audit(db, tenant_id, audit["credential_id"], "Group", resource_id,
                                    "create", audit["correlation_id"], http_status=201)
+            self.enqueue_role_reconciliation(db, tenant_id, resource_id, reconciliation_actions or [])
         return resource_id
 
     def get_group(self, tenant_id, resource_id):
@@ -572,7 +573,7 @@ class SCIMRoleReconciliationWorker:
                 (int(self.clock()), tenant_id, group_id),
             )
 
-    def update_group(self, tenant_id, group_id, display_name, user_ids, *, audit=None):
+    def update_group(self, tenant_id, group_id, display_name, user_ids, *, audit=None, reconciliation_actions=None):
         """Atomically replace a Group display name and tenant-local membership."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -605,8 +606,9 @@ class SCIMRoleReconciliationWorker:
             if audit:
                 self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
                                    audit["operation"], audit["correlation_id"], http_status=200)
+            self.enqueue_role_reconciliation(db, tenant_id, group_id, reconciliation_actions or [])
 
-    def delete_group(self, tenant_id, group_id, *, audit=None):
+    def delete_group(self, tenant_id, group_id, *, audit=None, reconciliation_actions=None):
         with self._connect() as db:
             changed = db.execute(
                 "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
@@ -615,6 +617,8 @@ class SCIMRoleReconciliationWorker:
             if changed == 1 and audit:
                 self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
                                    "delete", audit["correlation_id"], http_status=204)
+            if changed == 1:
+                self.enqueue_role_reconciliation(db, tenant_id, group_id, reconciliation_actions or [])
         return changed == 1
 
 
@@ -1059,6 +1063,31 @@ class SCIMGroupAPI:
                for name, role in self.role_mappings.items()):
             raise ValueError("invalid trusted SCIM role mapping")
         self.service_principal_id = service_principal_id
+        self.reconciliation_worker = SCIMRoleReconciliationWorker(credentials, identity)
+
+    def _mapping_actions(self, old_name, old_members, new_name, new_members):
+        actions = []
+        old_role = self.role_mappings.get(old_name)
+        new_role = self.role_mappings.get(new_name)
+        old_users = {member["user_name"] for member in old_members}
+        new_users = {member["user_name"] for member in new_members}
+        if old_role == new_role:
+            if old_role is not None:
+                actions.extend({"action": "revoke", "principal_id": user, "role_id": old_role}
+                               for user in sorted(old_users - new_users))
+                actions.extend({"action": "assign", "principal_id": user, "role_id": old_role}
+                               for user in sorted(new_users - old_users))
+        else:
+            if old_role is not None:
+                actions.extend({"action": "revoke", "principal_id": user, "role_id": old_role}
+                               for user in sorted(old_users))
+            if new_role is not None:
+                actions.extend({"action": "assign", "principal_id": user, "role_id": new_role}
+                               for user in sorted(new_users))
+        return actions
+
+    def _dispatch_reconciliation(self, context):
+        self.reconciliation_worker.run_once(context)
 
     @staticmethod
     def _resource(row):
