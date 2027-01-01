@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import unittest
+import time
 from urllib.parse import parse_qs, urlparse
 
 import jwt
@@ -14,7 +15,7 @@ class OIDCTests(unittest.TestCase):
     def setUp(self):
         self.private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.public = self.private.public_key()
-        self.now = 1_800_000_000
+        self.now = int(time.time())
         self.config = OIDCConfig(
             issuer="https://id.example.test",
             client_id="smithos-client",
