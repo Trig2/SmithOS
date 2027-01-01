@@ -79,6 +79,27 @@ jobs:
           EOF
           sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
 
+      - name: Validate dedicated issuer deployment mTLS virtual host
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/server.key" -out "$tmp/server.crt" -subj "/CN=gateway-issuer-deploy.internal" -days 1
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/controller-ca.key" -out "$tmp/controller-client-ca.pem" -subj "/CN=SmithOS CI Controller Client CA" -days 1
+          sed \
+            -e "s|/etc/smithos-identity/deployment-server.crt|$tmp/server.crt|g" \
+            -e "s|/etc/smithos-identity/deployment-server.key|$tmp/server.key|g" \
+            -e "s|/etc/smithos-identity/controller-client-ca.pem|$tmp/controller-client-ca.pem|g" \
+            packaging/nginx/smithos-issuer-deployment.conf.example > "$tmp/issuer-deployment.conf"
+          cat > "$tmp/nginx.conf" <<EOF
+          pid $tmp/nginx.pid;
+          error_log stderr;
+          events {}
+          http {
+            include $tmp/issuer-deployment.conf;
+          }
+          EOF
+          sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
+
       - name: Validate dedicated device mTLS virtual host
         run: |
           tmp="$(mktemp -d)"
