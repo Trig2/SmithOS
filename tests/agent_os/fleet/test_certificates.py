@@ -84,6 +84,51 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         self.assertEqual(context.tenant_id, "tenant-a")
         self.assertTrue(context.certificate_valid)
 
+    def test_rejects_signer_returning_ca_certificate_before_persisting(self):
+        root_signer = self.signer
+        device_id = self.device["device_id"]
+        device_public_key = self.key.public_key()
+        now = self.now
+
+        class MalformedSigner:
+            issuer_certificate = root_signer.issuer_certificate
+
+            def sign(self, _builder):
+                subject = x509.Name([
+                    x509.NameAttribute(NameOID.COMMON_NAME, "SmithOS Device " + device_id)
+                ])
+                malformed = (
+                    x509.CertificateBuilder().subject_name(subject)
+                    .issuer_name(self.issuer_certificate.subject)
+                    .public_key(device_public_key)
+                    .serial_number(x509.random_serial_number())
+                    .not_valid_before((now - timedelta(seconds=30)).replace(tzinfo=None))
+                    .not_valid_after((now + timedelta(days=7)).replace(tzinfo=None))
+                    .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+                    .add_extension(x509.KeyUsage(
+                        digital_signature=True, content_commitment=False,
+                        key_encipherment=False, data_encipherment=False,
+                        key_agreement=False, key_cert_sign=True, crl_sign=True,
+                        encipher_only=None, decipher_only=None,
+                    ), critical=True)
+                    .add_extension(x509.ExtendedKeyUsage([__import__(
+                        "cryptography.x509.oid", fromlist=["ExtendedKeyUsageOID"]
+                    ).ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                    .add_extension(x509.SubjectAlternativeName([
+                        x509.UniformResourceIdentifier("urn:smithos:device:" + device_id)
+                    ]), critical=False)
+                    .sign(root_signer.key, algorithm=None)
+                )
+                return malformed
+
+        bad_ca = DeviceCertificateAuthority(
+            Path(self.temp.name) / "malformed-certificates.sqlite3",
+            self.fleet, MalformedSigner(), clock=lambda: self.now,
+        )
+        with self.assertRaises(CertificateDenied):
+            bad_ca.issue(device_id)
+        self.assertEqual(bad_ca.list_status(device_id), [])
+
     def test_renewal_supersedes_old_certificate(self):
         first = self.ca.issue(self.device["device_id"])
         self.fleet.transition_device(self.admin, self.device["device_id"], "active")

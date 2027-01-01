@@ -495,3 +495,21 @@ provide source-address throttling, distributed rate limiting, edge request
 quotas, or production monitoring; those remain deployment requirements. The
 production WSGI factory continues not to mount the delivery API without an
 explicit approved signing-authority integration.
+
+
+## 20. Certificate signer output validation
+
+The Certificate Authority now validates the complete signed leaf certificate
+before persistence. In addition to issuer signature and enrolled public-key
+binding, it checks the exact requested serial number, subject and validity
+window, and requires the SmithOS device leaf extension set: non-CA Basic
+Constraints, digital-signature-only Key Usage, clientAuth EKU, the exact device
+URI SAN, Subject Key Identifier, Authority Key Identifier, and the SmithOS
+device-ID extension. Unexpected, missing, or altered extensions are rejected.
+
+This check treats the configured signer as a trusted cryptographic component
+but does not blindly trust its output. A malformed or misconfigured signer
+cannot cause an incorrectly profiled certificate to be stored or delivered.
+The signer itself still requires independent HSM/KMS security review and
+deployment qualification; this validation is not a substitute for key custody,
+provider health monitoring, or external CA interoperability testing.
