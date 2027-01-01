@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/device-enrollment-proof.schema.json",
+  "title": "SmithOS Device Enrollment Proof",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "challenge_id", "signature"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "challenge_id": {"type": "string", "format": "uuid"},
+    "signature": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86,1024}$"}
+  }
+}
