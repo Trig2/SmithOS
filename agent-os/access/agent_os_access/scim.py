@@ -36,7 +36,27 @@ class SCIMError(Exception):
         self.detail = detail
 
 
-_FILTER = re.compile(r'^(userName|externalId|displayName|active) eq (?:"([^"\\\\]*)"|(true|false))
+_FILTER = re.compile(r'^(userName|externalId|displayName|active) eq (?:"([^"]*)"|(true|false))$', re.IGNORECASE)
+
+
+def _parse_filter(value, allowed):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 512:
+        raise SCIMError(400, "invalidFilter", "Unsupported SCIM filter")
+    match = _FILTER.fullmatch(value.strip())
+    if match is None or match.group(1).lower() not in allowed:
+        raise SCIMError(400, "invalidFilter", "Only exact attribute equality filters are supported")
+    attribute = match.group(1).lower()
+    raw = match.group(2) if match.group(2) is not None else match.group(3)
+    if attribute == "active":
+        parsed = 1 if raw.lower() == "true" else 0
+    else:
+        parsed = raw
+    return attribute, parsed
+
+
+def _unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
