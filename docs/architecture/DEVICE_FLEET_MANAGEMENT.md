@@ -53,6 +53,35 @@ The challenge value is base64url without padding. The server stores only its SHA
 
 This is an in-process reference service, not yet an HTTP API or production service. The `DeviceAuthContext` must be constructed only by a trusted adapter after certificate validation; it is not safe to deserialize from a client request. Certificate issuance/rotation, CRL/OCSP or equivalent revocation distribution, hardware attestation, secure service deployment, rate limiting, and API authorization integration remain unimplemented. The response explicitly reports certificate issuance as not configured. No production-readiness or hardware-attestation claim is made.
 
+
+### Device certificate authority implementation
+
+The experimental Python CA adapter lives in `agent_os_fleet.authority`. It
+loads an encrypted PKCS#8 CA private key from a deployment-protected file
+(mode 0600, owned by the service account) and a CA certificate with explicit
+CA BasicConstraints and keyCertSign/crlSign usage. The password is injected
+at process startup and is never accepted by an HTTP request. CA material must
+be provisioned out-of-band; the repository does not contain a CA private key
+or a default password.
+
+The adapter issues a maximum 30-day X.509 client certificate only for an
+already-active device whose registered public-key thumbprint matches the CSR
+key. Certificates carry clientAuth EKU, digitalSignature key usage, a
+non-CA constraint, and a tenant/device URI SAN. Issued serials and key
+thumbprints are recorded in a private SQLite registry. Verification checks
+issuer signature, validity window, client certificate profile, tenant/device
+SAN, recorded serial, registered key thumbprint, revocation state, and the
+current device lifecycle before producing a trusted `DeviceAuthContext`.
+
+Administrative revocation marks all issued certificates for a device as
+revoked. Verification fails closed for revoked, unknown, suspended, inactive,
+or otherwise mismatched identities. This registry is currently online and
+local to one CA instance; it is not yet a CRL/OCSP distribution service, a
+high-availability CA, a hardware-backed key store, or a complete certificate
+rotation protocol. The adapter is not yet mounted into the Fleet HTTP API;
+certificate issuance and revocation remain an internal service operation
+until the dedicated API and service deployment are reviewed.
+
 ## 5. Inventory contract
 
 Inventory is a snapshot, not a command channel. The initial allowlist includes:
