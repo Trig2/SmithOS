@@ -212,7 +212,7 @@ try:
         key_uri="pkcs11:token=SmithOS;object=smithos-device;type=private",
         pin_path=root / "credentials/pkcs11-pin",
         certificate_path=root / "state/device.crt",
-        trusted_ca_file=root / "server-ca.pem",
+        trusted_ca_file=root / "server-ca.pem", runner=diagnostic_runner,
     )
     result = transport.post("/fleet/v1/inventory", {"sequence": 7})
     assert result == {"accepted": True}, result
