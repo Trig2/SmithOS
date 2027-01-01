@@ -67,11 +67,11 @@ class SCIMReconciliationAPITests(unittest.TestCase):
             )
         return event_id
 
-    def _request(self, tenant, method="GET", body=None, csrf=True, origin=True):
+    def _request(self, tenant, method="GET", body=None, csrf=True, origin=True, path=None):
         credentials = self.credentials[tenant]
         raw = b"" if body is None else json.dumps(body).encode("utf-8")
         environ = {
-            "PATH_INFO": SCIMReconciliationAPI.PATH,
+            "PATH_INFO": path or SCIMReconciliationAPI.PATH,
             "REQUEST_METHOD": method,
             "QUERY_STRING": "",
             "CONTENT_LENGTH": str(len(raw)),
@@ -94,6 +94,21 @@ class SCIMReconciliationAPITests(unittest.TestCase):
         self.assertEqual(len(body["Resources"]), 1)
         self.assertEqual(body["Resources"][0]["event_id"], self.event_a)
         self.assertNotIn("actions_json", body["Resources"][0])
+
+    def test_metrics_endpoint_is_tenant_scoped_and_reports_unknown_until_worker_runs(self):
+        response, body = self._request(
+            "tenant-a", path=SCIMReconciliationAPI.METRICS_PATH,
+        )
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(body["health"], "unknown")
+        self.assertEqual(body["metrics"]["pending"], 1)
+        self.assertIsNone(body["metrics"]["last_worker_run"])
+        response_b, body_b = self._request(
+            "tenant-b", path=SCIMReconciliationAPI.METRICS_PATH,
+        )
+        self.assertEqual(response_b["status"], 200)
+        self.assertEqual(body_b["metrics"]["pending"], 1)
+        self.assertNotEqual(body["metrics"], body_b["metrics"])
 
     def test_other_tenant_cannot_observe_or_requeue_event(self):
         response, body = self._request("tenant-b", "POST", {"event_id": self.event_a})
