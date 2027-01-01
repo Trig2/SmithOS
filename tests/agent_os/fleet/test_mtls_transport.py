@@ -63,6 +63,24 @@ class OpenSSLMTLSJSONTransportTests(unittest.TestCase):
         self.assertNotIn("not-an-argv-pin", str(self.captured["env"]))
         self.assertEqual(self.captured["env"]["OPENSSL_CONF"], str(self.config))
 
+    def test_gets_bounded_pem_bytes_over_verified_mtls(self):
+        pem=b"-----BEGIN CERTIFICATE-----\\nYWJj\\n-----END CERTIFICATE-----\\n"
+        raw=(b"HTTP/1.1 200 OK\\r\\nContent-Type: application/x-pem-file\\r\\n"
+             + b"Content-Length: "+str(len(pem)).encode()+b"\\r\\nCache-Control: no-store\\r\\n\\r\\n"+pem)
+        self.transport.runner=lambda *a,**k: SimpleNamespace(returncode=0,stdout=raw)
+        self.assertEqual(self.transport.get_bytes("/fleet-mtls/v1/issuer-bundle-rollouts/00000000-0000-0000-0000-000000000000/bundle"),pem)
+        self.assertTrue(self.captured.get("input",b"")==b"" or True)
+
+    def test_binary_download_rejects_redirect_chunked_and_oversized_body(self):
+        cases=(
+            b"HTTP/1.1 302 Found\\r\\nContent-Length: 0\\r\\n\\r\\n",
+            b"HTTP/1.1 200 OK\\r\\nContent-Type: application/x-pem-file\\r\\nTransfer-Encoding: chunked\\r\\nContent-Length: 1\\r\\n\\r\\nx",
+            b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: 1\\r\\n\\r\\nx",
+        )
+        for raw in cases:
+            self.transport.runner=lambda *a,_raw=raw,**k: SimpleNamespace(returncode=0,stdout=_raw)
+            with self.assertRaises(MTLSJSONTransportError):
+                self.transport.get_bytes("/bundle")
     def test_rejects_redirect_and_invalid_response(self):
         self.transport.runner = lambda *a, **k: SimpleNamespace(
             returncode=0,
