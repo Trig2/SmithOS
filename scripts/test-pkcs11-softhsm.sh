@@ -301,7 +301,9 @@ import base64
 import hashlib
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 from agent_os_fleet.certificates import DeviceCertificateAuthority, CertificateDenied
-from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
+from agent_os_fleet.pkcs11_ca_signer import (
+    PKCS11CertificateSigningAdapter, PKCS11CertificateSigningError,
+)
 
 class TokenIssuer:
     issuer_certificate = ca_certificate
