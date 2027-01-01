@@ -81,3 +81,45 @@ package. It does not yet provide a trusted provisioning CLI/API, workload UID
 lifecycle management, policy hot reload, tamper-evident audit sealing,
 database migration/backup tooling, or a production service-level integration
 test under a real systemd manager. The service must not be exposed over TCP.
+
+
+## Trusted local administration CLI (experimental)
+
+The `agent-os-admin` command is a root-only maintenance interface. Install
+`agent-os/access/bin/agent-os-admin` as `/usr/bin/agent-os-admin` and install
+the Python package under `/usr/lib/agent-os/access`. It supports:
+
+- `provision-workload`: register a workload and bind its dedicated Unix UID
+  in the root-owned peer map.
+- `issue-delegation`: issue a short-lived task-scoped delegation after the
+  configured policy evaluator approves every requested operation.
+- `revoke-delegation`: revoke a delegation as the local administrator.
+- `replace-policy`: validate and atomically replace the exact-scope policy,
+  then restart the Access service so the new policy is loaded.
+- `list-audit --tenant TENANT`: read tenant-filtered audit events.
+
+Example (run as root):
+
+```sh
+agent-os-admin provision-workload --uid 1201 --tenant tenant-example \
+  --subject workload:example-tool-runner --type tool_runner --runtime runtime-example
+
+agent-os-admin issue-delegation --principal user:alice --tenant tenant-example \
+  --workload workload:example-tool-runner --type tool_runner --runtime runtime-example \
+  --task task-123 --audience tool-runner --policy-version policy-1 \
+  --action files.read:file:document-123
+```
+
+The CLI is deliberately not a network API. It accepts no commands from model
+output or ordinary application clients. Root access is the local administrative
+trust boundary; protect sudo policy and audit every administrative invocation
+at the host level. Workload UIDs must be dedicated, stable, and at least 1000.
+
+**Maintenance constraint:** the current CLI accesses the SQLite database
+directly and is not safe to run concurrently with the daemon. Stop both
+`agent-os-access.socket` and `agent-os-access.service` before invoking any
+command that reads or changes the database, then restore the socket afterwards.
+This is an explicit interim limitation, not the final administration design.
+A production implementation must move administration onto a separately
+authenticated local IPC endpoint and eliminate direct concurrent database
+access. The CLI and configuration replacement flow remain experimental.
