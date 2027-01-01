@@ -16,7 +16,7 @@ This directory contains the first executable reference implementation of the Age
 From the repository root:
 
 ```sh
-PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
 ```
 
 Python 3.10+ is required. No third-party Python package is required.
