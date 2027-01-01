@@ -1,17 +1,33 @@
 # Managed gateway issuer-bundle agent
 
-SmithOS now has a privilege-separated Linux rollout path:
+SmithOS provides a privilege-separated Linux rollout path:
 
-- smithos-issuer-bundle-agent.service runs as the unprivileged smithos-device-agent account and polls assigned rollouts over the existing OpenSSL 3 / PKCS#11 mTLS transport.
-- smithos-issuer-bundle-agent.timer schedules bounded polling every 15 minutes, with boot delay, persistence, and randomized delay.
-- smithos-issuer-bundle-installer.socket exposes a local Unix socket only to the smithos-device-agent group.
-- smithos-issuer-bundle-installer.service runs the narrow root helper. It accepts only a length-prefixed public CA bundle, verifies the peer UID, checks that the exact issuer fingerprint set equals the active/retiring records in the root-owned issuer trust database, and then invokes the fixed Nginx installer. It has no general command interface.
+- `smithos-issuer-bundle-agent.service` runs as the unprivileged `smithos-device-agent` account and polls assigned rollouts over the OpenSSL 3 / PKCS#11 mTLS transport.
+- `smithos-issuer-bundle-agent.timer` schedules bounded polling every 15 minutes, with a boot delay, persistence, and randomized delay.
+- `smithos-issuer-bundle-installer.socket` exposes a local Unix socket to the dedicated device-agent group.
+- `smithos-issuer-bundle-installer.service` runs the narrow root helper. It accepts only a length-prefixed public CA bundle, verifies the peer UID, checks that the exact issuer fingerprint set equals the active/retiring records in the root-owned trust snapshot, and invokes the fixed Nginx installer.
+- `smithos-issuer-trust-snapshot.service` reads the authoritative `IssuerTrustStore` selected by the protected gateway configuration and atomically publishes a root-owned snapshot.
+- `smithos-issuer-trust-snapshot.timer` refreshes that snapshot every five minutes. The helper rejects a missing, stale (over 15 minutes), or future-dated snapshot.
 
-The unprivileged agent cannot pass command paths, choose a destination, or ask the helper to execute arbitrary commands. The helper independently checks the bundle against the local trust registry; mTLS delivery and the rollout digest are additional controls, not substitutes for this local authorization check.
+The unprivileged agent cannot pass command paths, choose a destination, or request arbitrary command execution. The helper independently checks the bundle against the local trust snapshot; mTLS delivery and the rollout digest are additional controls, not substitutes for this local authorization check.
+
+## Required host preparation
+
+This integration is Linux-only and is not currently installed or enabled by the SmithOS bootstrap ISO. Do not enable the units until the gateway, Nginx, PKCS#11 provider, enrolled device identity, and configuration below have been provisioned.
+
+Create the service account and group, then create the configuration directory before starting the snapshot service. The systemd units use strict filesystem protection and expect this directory to exist:
+
+```sh
+groupadd --system smithos-device-agent
+useradd --system --gid smithos-device-agent --home-dir /nonexistent --shell /usr/sbin/nologin smithos-device-agent
+install -d -o root -g root -m 0755 /etc/smithos-device-agent
+```
+
+If the account or group already exists, verify its identity and do not recreate it. The directory must remain root-owned and not group/world writable.
 
 ## Required configuration
 
-Create /etc/smithos-device-agent/issuer-bundle-agent.json, root-owned and not group/world writable, readable by the service account. Its exact schema:
+Create `/etc/smithos-device-agent/issuer-bundle-agent.json`, root-owned and not group/world writable, readable by the service account. Its exact schema:
 
 ```json
 {
@@ -25,9 +41,9 @@ Create /etc/smithos-device-agent/issuer-bundle-agent.json, root-owned and not gr
 }
 ```
 
-Paths and PKCS#11 URI are installation-specific. The client certificate must be the enrolled gateway certificate, and the key URI must resolve to its non-exportable private key. The PIN is supplied separately as the encrypted systemd credential smithos-device-pkcs11-pin; it is never stored in this JSON file.
+Paths and the PKCS#11 URI are installation-specific. The client certificate must be the enrolled gateway certificate, and the key URI must resolve to its non-exportable private key. The PIN is supplied separately as the encrypted systemd credential `smithos-device-pkcs11-pin`; it is never stored in this JSON file.
 
-Create /etc/smithos-device-agent/issuer-installer.json, root-owned and not group/world writable, with this exact schema:
+Create `/etc/smithos-device-agent/issuer-installer.json`, root-owned and not group/world writable, with this exact schema:
 
 ```json
 {
@@ -39,11 +55,24 @@ Create /etc/smithos-device-agent/issuer-installer.json, root-owned and not group
 }
 ```
 
-The helper requires a root-owned, non-group/world-writable SQLite trust snapshot at the configured path. It reads the ca_issuers table and permits only a bundle whose complete fingerprint set equals the active and retiring issuers in that snapshot. The snapshot must be produced and refreshed from the authoritative IssuerTrustStore by a separately trusted administrative process. That snapshot publisher and its rotation lifecycle are not implemented in this change; do not enable the helper until this prerequisite exists and snapshot freshness is operationally enforced. Pointing the helper directly at an application-service-owned writable database would defeat the privilege boundary. The destination must be the path referenced by the dedicated device mTLS Nginx configuration.
+The snapshot publisher reads `state_directory` from the root-owned `/etc/smithos-identity/gateway.json` and reads `issuer-trust.sqlite3` from that directory. The production gateway creates and maintains this `IssuerTrustStore` when fleet certificate verification is enabled and the device CA certificate is configured. The snapshot publisher runs with only `CAP_DAC_READ_SEARCH` so it can read the gateway service's protected state database; it writes a separate root-owned snapshot under `/etc/smithos-device-agent`.
+
+The root-owned snapshot is a trusted policy bridge. Protect the gateway configuration, state directory, issuer-administration API, and gateway service account. The source database must remain service-owned and not group/world writable. The snapshot is validated again by the helper on every install and has a 15-minute maximum age.
+
+The Nginx configuration must contain the dedicated device mTLS locations and route the rollout endpoints to the identity gateway. The configured bundle destination must be the exact path referenced by that Nginx configuration. The helper's configured Nginx and systemctl paths must be trusted, root-owned executables.
 
 ## Enablement
 
-Install the four unit files under /etc/systemd/system, ensure the smithos-device-agent system account and group exist, and provision the encrypted PKCS#11 PIN credential using the host's systemd credential workflow. Then run:
+Install all six unit files under `/etc/systemd/system`:
+
+- `smithos-issuer-trust-snapshot.service`
+- `smithos-issuer-trust-snapshot.timer`
+- `smithos-issuer-bundle-installer.socket`
+- `smithos-issuer-bundle-installer.service`
+- `smithos-issuer-bundle-agent.service`
+- `smithos-issuer-bundle-agent.timer`
+
+Provision the encrypted PKCS#11 PIN credential using the host's systemd credential workflow. Then run:
 
 ```sh
 systemctl daemon-reload
@@ -53,13 +82,13 @@ systemctl enable --now smithos-issuer-bundle-installer.socket
 systemctl enable --now smithos-issuer-bundle-agent.timer
 ```
 
-The timer invokes the one-shot agent; it does not run a persistent polling daemon. Review systemctl status and the journal for the agent and helper. Failure reports are terminal for the affected target in the current rollout; an operator must create a new rollout after correcting the underlying issue.
+Confirm that the snapshot exists, is root-owned, and is fresh before enabling the installer socket or agent timer. Review `systemctl status` and the journal for the snapshot publisher, agent, and helper. Failure reports are terminal for the affected target in the current rollout; an operator must create a new rollout after correcting the underlying issue.
 
 ## Trust and operational boundaries
 
 - The agent service has no Linux capabilities and does not run as root.
 - The helper accepts only the configured service account's UID over a local Unix socket and caps bundle size at 1 MiB.
-- The helper re-reads active/retiring issuer state from the root-owned trust snapshot on every installation.
-- The helper writes only the configured bundle destination and invokes only nginx -t and systemctl reload nginx with fixed argument vectors.
-- The gateway's report remains a signed-in device's assertion of local reload success. This mechanism is not remote attestation.
-- The root-owned snapshot service is a trusted policy bridge; protect the authoritative issuer database and administrative API. These unit files are not yet claimed to be installed or enabled by the live ISO.
+- The helper re-reads active/retiring issuer state from the root-owned snapshot on every installation.
+- The helper writes only the configured bundle destination and invokes only `nginx -t` and `systemctl reload nginx` with fixed argument vectors.
+- The gateway's report remains a device assertion of local reload success. This mechanism is not remote attestation.
+- These units are packaging artifacts; the current live ISO does not install or enable them.
