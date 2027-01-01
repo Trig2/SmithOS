@@ -55,6 +55,29 @@ jobs:
           test -s "$package"
           dpkg-deb --info "$package"
           contents=$(dpkg-deb --contents "$package")
+          extract_dir=$(mktemp -d)
+          trap 'rm -rf "$extract_dir"' EXIT
+          dpkg-deb --extract "$package" "$extract_dir"
+          # Verify the actual package filesystem layout, not just archive names.
+          test -f "$extract_dir/usr/lib/agent-os/fleet/agent_os_fleet/issuer_bundle_service.py"
+          test -f "$extract_dir/usr/lib/agent-os/fleet/agent_os_fleet/issuer_bundle_privilege.py"
+          test -f "$extract_dir/usr/lib/agent-os/fleet/agent_os_fleet/issuer_trust_snapshot.py"
+          test -f "$extract_dir/usr/lib/sysusers.d/smithos-device-agent.conf"
+          test -f "$extract_dir/usr/lib/tmpfiles.d/smithos-device-agent.conf"
+          for unit in \
+            smithos-issuer-trust-snapshot.service \
+            smithos-issuer-trust-snapshot.timer \
+            smithos-issuer-bundle-installer.socket \
+            smithos-issuer-bundle-installer.service \
+            smithos-issuer-bundle-agent.service \
+            smithos-issuer-bundle-agent.timer; do
+            test -f "$extract_dir/usr/lib/systemd/system/$unit"
+          done
+          # A package install must not silently enable or start any service.
+          if find "$extract_dir/etc/systemd/system" -type l -print -quit 2>/dev/null | grep -q .; then
+            echo "package unexpectedly contains enabled systemd units" >&2
+            exit 1
+          fi
           for artifact in \
             smithos-issuer-trust-snapshot.service \
             smithos-issuer-trust-snapshot.timer \
