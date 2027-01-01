@@ -105,6 +105,21 @@ class SCIMCredentialStore:
                     created_at INTEGER NOT NULL,
                     revoked_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS scim_role_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    actions_json TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','processing','completed')),
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    available_at INTEGER NOT NULL,
+                    lease_until INTEGER,
+                    created_at INTEGER NOT NULL,
+                    completed_at INTEGER,
+                    last_error_code TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_role_outbox_due
+                  ON scim_role_outbox(status, available_at, lease_until);
                 CREATE TABLE IF NOT EXISTS scim_audit_events (
                     event_id TEXT PRIMARY KEY,
                     occurred_at INTEGER NOT NULL,
@@ -206,6 +221,122 @@ class SCIMCredentialStore:
             ).fetchall()
             total = db.execute("SELECT COUNT(*) FROM scim_audit_events WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
         return tuple(dict(row) for row in rows), total
+
+    def enqueue_role_reconciliation(self, db, tenant_id, group_id, actions):
+        """Persist bounded, idempotent RBAC deltas in the SCIM mutation transaction."""
+        if not actions:
+            return None
+        if not isinstance(actions, list) or len(actions) > 1000:
+            raise ValueError("invalid_reconciliation_actions")
+        normalized = []
+        for action in actions:
+            if (not isinstance(action, dict) or set(action) != {"action", "principal_id", "role_id"}
+                    or action["action"] not in {"assign", "revoke"}
+                    or not isinstance(action["principal_id"], str) or not _ID.fullmatch(action["principal_id"])
+                    or not isinstance(action["role_id"], str) or not _ID.fullmatch(action["role_id"])):
+                raise ValueError("invalid_reconciliation_action")
+            normalized.append(action)
+        event_id = str(uuid.uuid4())
+        now = int(self.clock())
+        db.execute(
+            """INSERT INTO scim_role_outbox
+            (event_id,tenant_id,group_id,actions_json,status,attempts,available_at,created_at)
+            VALUES (?,?,?,?, 'pending',0,?,?)""",
+            (event_id, tenant_id, group_id, json.dumps(normalized, separators=(",", ":")), now, now),
+        )
+        return event_id
+
+    def claim_role_reconciliation(self, *, lease_seconds=60):
+        now = int(self.clock())
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT * FROM scim_role_outbox
+                WHERE (status='pending' AND available_at<=?)
+                   OR (status='processing' AND lease_until<=?)
+                ORDER BY created_at,event_id LIMIT 1""",
+                (now, now),
+            ).fetchone()
+            if row is None:
+                return None
+            changed = db.execute(
+                """UPDATE scim_role_outbox SET status='processing',lease_until=?
+                WHERE event_id=? AND ((status='pending' AND available_at<=?)
+                  OR (status='processing' AND lease_until<=?))""",
+                (now + lease_seconds, row["event_id"], now, now),
+            ).rowcount
+            if changed != 1:
+                return None
+            return dict(row)
+
+    def complete_role_reconciliation(self, event_id):
+        with self._connect() as db:
+            return db.execute(
+                """UPDATE scim_role_outbox SET status='completed',completed_at=?,
+                lease_until=NULL,last_error_code=NULL
+                WHERE event_id=? AND status='processing'""",
+                (int(self.clock()), event_id),
+            ).rowcount == 1
+
+    def retry_role_reconciliation(self, event_id, attempts, error_code="reconciliation_failed"):
+        if not isinstance(error_code, str) or not re.fullmatch(r"[a-z_]{1,64}", error_code):
+            error_code = "reconciliation_failed"
+        delay = min(3600, 2 ** min(max(int(attempts), 1), 10))
+        with self._connect() as db:
+            return db.execute(
+                """UPDATE scim_role_outbox SET status='pending',attempts=attempts+1,
+                available_at=?,lease_until=NULL,last_error_code=?
+                WHERE event_id=? AND status='processing'""",
+                (int(self.clock()) + delay, error_code, event_id),
+            ).rowcount == 1
+
+    def role_reconciliation_status(self, tenant_id, *, limit=100):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("invalid_outbox_limit")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT event_id,group_id,status,attempts,available_at,created_at,
+                completed_at,last_error_code FROM scim_role_outbox
+                WHERE tenant_id=? ORDER BY created_at DESC LIMIT ?""",
+                (tenant_id, limit),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+
+class SCIMRoleReconciliationWorker:
+    """Retryable idempotent bridge from committed SCIM group changes to RBAC."""
+
+    def __init__(self, store, identity):
+        self.store = store
+        self.identity = identity
+
+    def run_once(self, context, *, limit=25):
+        processed = 0
+        for _ in range(limit):
+            event = self.store.claim_role_reconciliation()
+            if event is None:
+                break
+            try:
+                actions = json.loads(event["actions_json"])
+                if not isinstance(actions, list) or len(actions) > 1000:
+                    raise ValueError("invalid_outbox_payload")
+                for action in actions:
+                    if action["action"] == "assign":
+                        self.identity.assign_role(context, action["principal_id"], action["role_id"])
+                    elif action["action"] == "revoke":
+                        self.identity.revoke_role(context, action["principal_id"], action["role_id"])
+                    else:
+                        raise ValueError("invalid_outbox_action")
+                if not self.store.complete_role_reconciliation(event["event_id"]):
+                    raise RuntimeError("outbox_completion_lost")
+                processed += 1
+            except Exception:
+                self.store.retry_role_reconciliation(
+                    event["event_id"], event["attempts"] + 1,
+                )
+        return processed
+
 
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
         """Register a deployment-injected bearer secret without storing it."""
