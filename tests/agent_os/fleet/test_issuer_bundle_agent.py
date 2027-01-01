@@ -36,6 +36,9 @@ class FakeTransport:
     def get_bytes(self,path,**kwargs):
         self.calls.append(("GET",path,kwargs))
         return self.bundle
+    def get_json(self,path):
+        self.calls.append(("GET_JSON",path,{}))
+        return {"assignments": self.assignments if hasattr(self,"assignments") else []}
     def post(self,path,payload):
         self.calls.append(("POST",path,payload))
         return {"state":"failed" if payload.get("error_code") else "reloaded",
@@ -93,6 +96,33 @@ class IssuerBundleDeliveryAgentTests(unittest.TestCase):
         self.assertIsNone(report["observed_sha256"])
         self.assertEqual(report["error_code"],"issuer_bundle_pem_invalid")
         self.assertEqual(self.runner.calls,[])
+
+    def test_polls_and_processes_only_server_assigned_rollouts(self):
+        bundle=make_root()
+        transport=FakeTransport(bundle)
+        digest,_=self.installer._validate_bundle(bundle)
+        transport.assignments=[{
+            "rollout_id":"00000000-0000-0000-0000-000000000003",
+            "bundle_sha256":digest,"state":"pending"}]
+        agent=IssuerBundleDeliveryAgent(transport,self.installer)
+        results=agent.run_pending()
+        self.assertEqual(len(results),1)
+        self.assertEqual(results[0]["state"],"reloaded")
+        self.assertEqual(transport.calls[0][0],"GET_JSON")
+        self.assertEqual(transport.calls[1][0],"GET")
+
+    def test_rejects_assignment_digest_mismatch_before_local_install(self):
+        bundle=make_root()
+        transport=FakeTransport(bundle)
+        transport.assignments=[{
+            "rollout_id":"00000000-0000-0000-0000-000000000004",
+            "bundle_sha256":"0"*64,"state":"pending"}]
+        agent=IssuerBundleDeliveryAgent(transport,self.installer)
+        result=agent.run_pending()
+        self.assertEqual(result[0]["state"],"failed")
+        self.assertEqual(result[0]["error_code"],"bundle_digest_mismatch")
+        self.assertEqual(self.runner.calls,[])
+        self.assertEqual(transport.calls[-1][2]["error_code"],"bundle_digest_mismatch")
 
     def test_rejects_invalid_rollout_identifier_before_network(self):
         transport=FakeTransport(make_root())
