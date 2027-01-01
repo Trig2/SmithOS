@@ -1,0 +1,48 @@
+[Unit]
+Description=SmithOS Identity Gateway (OIDC browser BFF)
+Documentation=https://github.com/Trig2/SmithOS
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/smithos-identity/gateway.json
+ConditionPathExists=/etc/smithos-identity/tenant-map.json
+ConditionPathExists=/etc/smithos-identity/transaction-fernet.key
+ConditionPathExists=/etc/smithos-identity/oidc-client-secret
+
+[Service]
+Type=notify
+User=smithos-identity
+Group=www-data
+ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --timeout 30 --graceful-timeout 15 --keep-alive 5 --bind unix:/run/smithos-identity/gateway.sock --umask 007 --access-logfile - --error-logfile - --capture-output agent_os_access.wsgi:application
+WorkingDirectory=/usr/lib/agent-os/access
+Environment=PYTHONPATH=/usr/lib/agent-os/access
+Environment=SMITHOS_IDENTITY_CONFIG=/etc/smithos-identity/gateway.json
+LoadCredential=transaction-fernet-key:/etc/smithos-identity/transaction-fernet.key
+LoadCredential=oidc-client-secret:/etc/smithos-identity/oidc-client-secret
+StateDirectory=smithos-identity
+StateDirectoryMode=0700
+RuntimeDirectory=smithos-identity
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/smithos-identity /run/smithos-identity
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
