@@ -8,7 +8,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import hmac
+import os
 import secrets
+import stat
 import sqlite3
 import time
 from pathlib import Path
@@ -57,7 +59,18 @@ class SessionService:
         self.database = str(database)
         self.ttl_seconds = ttl_seconds
         self.clock = clock
-        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        db_path = Path(self.database)
+        db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_stat = db_path.parent.stat()
+        if parent_stat.st_uid != os.geteuid() or parent_stat.st_mode & 0o077:
+            raise SessionError("session_directory_must_be_private_and_owned")
+        if db_path.is_symlink():
+            raise SessionError("session_database_must_not_be_symlink")
+        existed = db_path.exists()
+        if existed:
+            file_stat = db_path.stat()
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_uid != os.geteuid() or file_stat.st_mode & 0o077:
+                raise SessionError("session_database_must_be_private_and_owned")
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS human_sessions (
@@ -75,6 +88,8 @@ class SessionService:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_human_sessions_principal ON human_sessions(principal_id, tenant_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_human_sessions_expiry ON human_sessions(expires_at)")
+        if not existed:
+            os.chmod(self.database, 0o600)
 
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=5.0, isolation_level="IMMEDIATE")
