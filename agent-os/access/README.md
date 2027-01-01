@@ -487,3 +487,43 @@ Identity Gateway service or any Agent OS resource API. Each service must
 explicitly instantiate it with its own trusted database paths and exact route
 map. Do not share the identity SQLite file over a network filesystem or let
 untrusted processes modify the route map.
+
+
+## Principal disablement and global session revocation
+
+The `agent_os_access.lifecycle.IdentityLifecycleService` coordinates
+administrator-authorized principal status changes with the opaque human-session
+store. Use this trusted service for account disablement rather than calling the
+RBAC and session stores independently:
+
+```python
+from agent_os_access.lifecycle import IdentityLifecycleService
+
+lifecycle = IdentityLifecycleService(identity_service, session_service)
+revoked_count = lifecycle.set_principal_status(
+    trusted_admin_context,
+    "https://idp.example|user-subject",
+    "disabled",
+)
+```
+
+The identity service first performs its existing trusted administrator
+authorization, disables the tenant-local principal, revokes active role
+assignments, and writes its identity audit event. The lifecycle service then
+revokes all active sessions matching both that tenant and principal. The
+operation is tenant-scoped; a matching principal identifier in another tenant
+is not affected.
+
+The two stores are separate SQLite databases, so this is not a distributed
+atomic transaction. The ordering is intentional: once the principal is
+disabled, RBAC denies protected resource requests even if the subsequent
+session-store operation fails. Operators must treat a session-revocation
+failure as an operational security alert and retry/reconcile it. Re-enabling
+the principal does not restore role assignments or previously revoked sessions;
+an administrator must explicitly assign roles again and the user must
+authenticate again.
+
+This is a local service-layer integration, not yet a remote administrator API,
+SCIM endpoint, or directory synchronization agent. Only trusted server-side
+administration code may call it; never expose the operation directly to
+browser-controlled request data.
