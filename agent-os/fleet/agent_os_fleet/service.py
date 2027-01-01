@@ -297,12 +297,14 @@ class DeviceFleetService:
             _verify(key, raw_signature, signed_message)
             device_id = str(uuid.uuid4())
             state = "pending" if row["require_approval"] else "active"
-            db.execute("UPDATE enrollment_grants SET consumed_at=? WHERE token_digest=? AND consumed_at IS NULL",
+            consumed = db.execute("UPDATE enrollment_grants SET consumed_at=? WHERE token_digest=? AND consumed_at IS NULL",
                        (_stamp(now), digest))
-            if db.total_changes < 1:
+            if consumed.rowcount != 1:
                 raise FleetDenied("enrollment_grant_already_consumed")
-            db.execute("UPDATE enrollment_challenges SET consumed_at=? WHERE challenge_id=? AND consumed_at IS NULL",
+            challenge_consumed = db.execute("UPDATE enrollment_challenges SET consumed_at=? WHERE challenge_id=? AND consumed_at IS NULL",
                        (_stamp(now), challenge_uuid))
+            if challenge_consumed.rowcount != 1:
+                raise FleetDenied("enrollment_challenge_already_consumed")
             db.execute("""INSERT INTO fleet_devices
                 (device_id,tenant_id,platform,lifecycle_state,device_label,agent_version,
                  public_key_pem,key_thumbprint,require_approval,created_at,updated_at)
@@ -361,12 +363,46 @@ class DeviceFleetService:
             "platform","hardware","software","health"
         }:
             raise FleetInvalid("inventory_schema_invalid")
-        if (snapshot.get("schema_version") != "1.0" or snapshot.get("device_id") != device.device_id
+        required = {"schema_version","device_id","sequence","collected_at","agent_version","platform","hardware","software"}
+        if (not required.issubset(snapshot)
+                or snapshot.get("schema_version") != "1.0" or snapshot.get("device_id") != device.device_id
                 or type(snapshot.get("sequence")) is not int or snapshot["sequence"] < 1
                 or snapshot.get("platform") not in PLATFORMS):
             raise FleetInvalid("inventory_schema_invalid")
         _parse_stamp(snapshot.get("collected_at", ""))
         if not isinstance(snapshot.get("agent_version"), str) or len(snapshot["agent_version"]) > 64:
+            raise FleetInvalid("inventory_schema_invalid")
+        hardware = snapshot.get("hardware")
+        software = snapshot.get("software")
+        health = snapshot.get("health", {})
+        if (not isinstance(hardware, dict) or set(hardware) - {"architecture","logical_cpu_count","memory_bytes","storage_capacity_bytes"}
+                or not isinstance(software, dict) or set(software) - {"os_release","os_build","installed_packages"}
+                or not isinstance(health, dict) or set(health) - {"agent_status","last_boot_at","reported_capabilities"}):
+            raise FleetInvalid("inventory_schema_invalid")
+        for field, maximum in (("logical_cpu_count",4096),("memory_bytes",1099511627776),("storage_capacity_bytes",1125899906842624)):
+            if field in hardware and (type(hardware[field]) is not int or hardware[field] < 0 or hardware[field] > maximum):
+                raise FleetInvalid("inventory_schema_invalid")
+        for field in ("architecture",):
+            if field in hardware and (not isinstance(hardware[field],str) or not 1 <= len(hardware[field]) <= 32):
+                raise FleetInvalid("inventory_schema_invalid")
+        for field in ("os_release","os_build"):
+            if field in software and (not isinstance(software[field],str) or len(software[field]) > 128):
+                raise FleetInvalid("inventory_schema_invalid")
+        packages = software.get("installed_packages", [])
+        if not isinstance(packages,list) or len(packages) > 1000:
+            raise FleetInvalid("inventory_schema_invalid")
+        for package in packages:
+            if (not isinstance(package,dict) or set(package) != {"name","version"}
+                    or not isinstance(package["name"],str) or not 1 <= len(package["name"]) <= 128
+                    or not isinstance(package["version"],str) or not 1 <= len(package["version"]) <= 128):
+                raise FleetInvalid("inventory_schema_invalid")
+        if "agent_status" in health and health["agent_status"] not in {"healthy","degraded","unhealthy"}:
+            raise FleetInvalid("inventory_schema_invalid")
+        if "last_boot_at" in health:
+            _parse_stamp(health["last_boot_at"])
+        if "reported_capabilities" in health and (not isinstance(health["reported_capabilities"],list)
+                or len(health["reported_capabilities"]) > 64
+                or any(not isinstance(item,str) or not re.fullmatch(r"[a-z][a-z0-9._-]{0,63}",item) for item in health["reported_capabilities"])):
             raise FleetInvalid("inventory_schema_invalid")
         encoded = json.dumps(snapshot, separators=(",",":"), sort_keys=True)
         if len(encoded.encode()) > 256 * 1024:
