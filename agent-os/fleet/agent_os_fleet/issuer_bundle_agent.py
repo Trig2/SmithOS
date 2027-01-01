@@ -1,6 +1,7 @@
 """Gateway client for authenticated issuer-bundle delivery and installation."""
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 
