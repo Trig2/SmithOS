@@ -37,7 +37,7 @@ def _reject_constant(_value):
 
 
 def _strict_request(raw: bytes) -> dict:
-    if not raw or len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\\n"):
+    if not raw or len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\n"):
         raise IPCProtocolError("invalid_request_frame")
     try:
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
@@ -97,7 +97,7 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             response = {"version": 1, "error": "access_denied"}
         except Exception:
             response = {"version": 1, "error": "internal_error"}
-        encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\\n").encode()
+        encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
         if len(encoded) <= MAX_RESPONSE_BYTES:
             self.wfile.write(encoded)
             self.wfile.flush()
