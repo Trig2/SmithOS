@@ -308,7 +308,7 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         self.assertEqual(replaced["body"]["displayName"], "Platform & Security")
 
     def test_group_display_name_rejects_blank_and_control_characters(self):
-        for name in ("   ", "engineering\\nteam", "x" * 257):
+        for name in ("   ", "engineering\nteam", "x" * 257):
             result = self.group_request("POST", body={
                 "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
                 "externalId": "invalid-name-" + str(len(name)),
