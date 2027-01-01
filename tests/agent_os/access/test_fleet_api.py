@@ -7,6 +7,10 @@ from types import SimpleNamespace
 
 from agent_os_fleet.service import DeviceFleetService
 from agent_os_access.fleet_api import FleetAdminAPI
+from agent_os_access.authorization import IdentityAuthorizationMiddleware
+from agent_os_access.gateway import SESSION_COOKIE
+from agent_os_access.identity import AdminContext, IdentityAuthorizationService
+from agent_os_access.sessions import SessionService
 
 
 class FakeSessions:
@@ -81,6 +85,48 @@ class FleetAdminAPITests(unittest.TestCase):
     def test_device_detail_requires_device_id(self):
         response = self.request("GET", FleetAdminAPI.DEVICE_PATH)
         self.assertEqual(response["status"], 400)
+
+
+    def test_identity_middleware_enforces_fleet_rbac(self):
+        root = Path(self.temp.name)
+        now = 1_800_000_000
+        identity = IdentityAuthorizationService(
+            root / "identity.sqlite3",
+            admin_authorizer=lambda context, permission: True,
+            clock=lambda: now,
+        )
+        bootstrap = AdminContext("root:bootstrap", "tenant-a", now)
+        identity.register_principal(bootstrap, "admin:alice")
+        identity.create_role(bootstrap, "fleet-admin", "Fleet administrator")
+        for permission in ("fleet.devices.read", "fleet.devices.enroll", "fleet.devices.manage"):
+            identity.grant_permission(bootstrap, "fleet-admin", permission)
+        identity.assign_role(bootstrap, "admin:alice", "fleet-admin")
+        sessions = SessionService(root / "sessions.sqlite3", clock=lambda: now)
+        credentials = sessions.create(SimpleNamespace(
+            principal_id="admin:alice", tenant_id="tenant-a",
+            issuer="https://id.example", subject="alice", authenticated_at=now,
+        ))
+        api = FleetAdminAPI(
+            self.service, sessions=sessions, public_origin="https://smithos.example"
+        )
+        middleware = IdentityAuthorizationMiddleware(
+            api, sessions, identity, FleetAdminAPI.ADMIN_PERMISSIONS,
+        )
+        raw = json.dumps({"platform": "windows"}).encode()
+        environ = {
+            "REQUEST_METHOD": "POST", "PATH_INFO": FleetAdminAPI.GRANTS_PATH,
+            "QUERY_STRING": "", "CONTENT_LENGTH": str(len(raw)),
+            "wsgi.input": io.BytesIO(raw),
+            "HTTP_COOKIE": f"{SESSION_COOKIE}={credentials.session_token}",
+            "HTTP_ORIGIN": "https://smithos.example",
+            "HTTP_X_CSRF_TOKEN": credentials.csrf_token,
+        }
+        response = {}
+        def start_response(status, headers):
+            response["status"] = int(status.split()[0])
+        response["body"] = b"".join(middleware(environ, start_response))
+        self.assertEqual(response["status"], 201)
+        self.assertTrue(json.loads(response["body"])["enrollment_grant"].startswith("sos_enroll_"))
 
     def test_unknown_route_is_not_found(self):
         response = self.request("GET", "/api/admin/fleet/anything")
