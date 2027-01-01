@@ -30,6 +30,7 @@ def _is_single_der_value(value: bytes) -> bool:
     return header_length + content_length == len(value)
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, padding, rsa
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ObjectIdentifier
@@ -84,7 +85,7 @@ class CertificateSigningRequest:
         try:
             issuer = x509.load_der_x509_certificate(self.issuer_certificate_der)
             serialization.load_der_public_key(self.device_public_key_spki_der)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
             raise ValueError("invalid_public_certificate_input") from exc
         if not isinstance(self.device_id, str):
             raise ValueError("invalid_device_id")
