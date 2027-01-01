@@ -183,10 +183,10 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         from agent_os_access.identity import AdminContext
         return AdminContext("scim-provisioner", "tenant-a", int(self.clock()))
 
-    def group_request(self, method, path="/scim/v2/Groups", body=None, token=None):
+    def group_request(self, method, path="/scim/v2/Groups", body=None, token=None, query=""):
         raw = b"" if body is None else json.dumps(body).encode()
         environ = {
-            "REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": "",
+            "REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": query,
             "CONTENT_LENGTH": str(len(raw)) if method in ("POST", "PUT", "PATCH") else "",
             "wsgi.input": io.BytesIO(raw),
             "HTTP_AUTHORIZATION": "Bearer " + (self.token if token is None else token),
@@ -257,6 +257,22 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         self.assertEqual(result["status"], 400)
         listed = self.group_request("GET", token=tenant_b)
         self.assertEqual(listed["body"]["totalResults"], 0)
+
+    def test_group_filter_and_pagination_are_bounded(self):
+        for external_id, display_name in (("filter-eng", "engineering"), ("filter-ops", "operations")):
+            created = self.group_request("POST", body={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "externalId": external_id, "displayName": display_name,
+            })
+            self.assertEqual(created["status"], 201)
+        filtered = self.group_request(
+            "GET", query='filter=displayName%20eq%20%22engineering%22&startIndex=1&count=1'
+        )
+        self.assertEqual(filtered["status"], 200)
+        self.assertEqual(filtered["body"]["totalResults"], 1)
+        self.assertEqual(filtered["body"]["Resources"][0]["displayName"], "engineering")
+        invalid = self.group_request("GET", query="startIndex=not-a-number")
+        self.assertEqual(invalid["status"], 400)
 
     def test_group_patch_adds_and_removes_members_with_role_reconciliation(self):
         first = self._create_user("patch-group-a", "patch-group-user-a")
