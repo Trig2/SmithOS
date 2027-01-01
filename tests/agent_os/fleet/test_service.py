@@ -138,7 +138,7 @@ class DeviceFleetServiceTests(unittest.TestCase):
         with self.assertRaises(FleetDenied):
             self.service.get_device(other, device["device_id"])
 
-    def test_inventory_requires_active_certificate_bound_device(self):
+    def test_inventory_activation_is_denied_without_certificate(self):
         _, _, device = self.enrollment(approval=False)
         self.assertEqual(device["lifecycle_state"], "pending")
         with self.assertRaises(FleetDenied):
@@ -169,7 +169,7 @@ class DeviceFleetServiceTests(unittest.TestCase):
             "agent_version": "0.1.0", "platform": "smithos-linux",
             "hardware": {}, "software": {"password": "should-not-be-here"},
         }
-        with self.assertRaises(FleetInvalid):
+        with self.assertRaises(FleetDenied):
             self.service.ingest_inventory(auth, snapshot)
 
 
