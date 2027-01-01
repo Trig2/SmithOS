@@ -39,6 +39,10 @@ application to target the SmithOS endpoint independently; this probe itself
 does not configure Entra ID or Okta and does not prove that either provider
 will generate these requests in production.
 
+## Provider compatibility gate
+
+Review [SCIM provider compatibility](../../../docs/integrations/SCIM_PROVIDER_COMPATIBILITY.md) before configuring a provider. In particular, the current SmithOS User schema does not implement Okta's documented minimum `name.givenName`, `name.familyName`, and `emails` attributes. Do not treat the `okta` probe profile as proof of Okta compatibility.
+
 ## Current limitations
 
 - No live provider tenant has been exercised by CI.
