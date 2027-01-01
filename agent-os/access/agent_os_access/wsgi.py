@@ -230,10 +230,6 @@ def create_application(*, certificate_signer=None):
                 state_dir / "issuer-trust.sqlite3",
                 initial_issuer=ca_certificate,
             )
-            verifier = DeviceCertificateVerifier(
-                state_dir / "certificates.sqlite3", fleet_service,
-                issuer_trust_store=issuer_trust_store,
-            )
             if certificate_signer is not None:
                 signer_certificate = getattr(certificate_signer, "issuer_certificate", None)
                 if (not isinstance(signer_certificate, x509.Certificate)
@@ -245,6 +241,10 @@ def create_application(*, certificate_signer=None):
                     issuer_trust_store=issuer_trust_store,
                 )
                 certificate_delivery_api = DeviceCertificateDeliveryAPI(certificate_authority)
+            verifier = DeviceCertificateVerifier(
+                state_dir / "certificates.sqlite3", fleet_service,
+                issuer_trust_store=issuer_trust_store,
+            )
             inventory_api = FleetInventoryAPI(fleet_service, verifier)
             rollout_store = IssuerBundleRolloutStore(state_dir / "issuer-bundle-rollouts.sqlite3")
             issuer_rollout_api = IssuerBundleRolloutAPI(rollout_store, verifier)
