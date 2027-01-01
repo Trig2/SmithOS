@@ -90,6 +90,14 @@ class IssuerDeploymentTests(unittest.TestCase):
         self.assertEqual((self.root / "nginx" / "device-issuer-bundle.pem").read_bytes(), self.bundle)
         self.assertEqual(run.call_count, 2)
 
+    def test_controller_refuses_modified_rollout_payload(self):
+        rollout = self.controller.create_rollout(self.bundle_path)
+        altered = dict(rollout)
+        altered["bundle"] = b"attacker substituted bundle"
+        transport = LocalAuthenticatedTransport("gateway-01", self.agent, self.node_cert_fp)
+        with self.assertRaisesRegex(DeploymentError, "rollout_payload_mismatch"):
+            self.controller.dispatch(altered, transport)
+
     def test_agent_rejects_tampered_signature_and_stale_generation(self):
         rollout = self.controller.create_rollout(self.bundle_path)
         bad_signature = bytes([rollout["signature"][0] ^ 1]) + rollout["signature"][1:]
