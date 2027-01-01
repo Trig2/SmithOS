@@ -103,7 +103,7 @@ class IssuerDeploymentTests(unittest.TestCase):
     def test_same_signed_generation_repairs_locally_altered_bundle(self):
         rollout = self.controller.create_rollout(self.bundle_path)
         target = self.root / "nginx" / "device-issuer-bundle.pem"
-        with patch("agent_os.fleet.agent_os_fleet.issuer_bundle_agent.subprocess.run"):
+        with patch("agent_os_fleet.issuer_bundle_agent.subprocess.run"):
             self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
             target.write_bytes(b"tampered local bundle")
             repaired = self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
