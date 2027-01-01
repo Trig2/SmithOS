@@ -133,7 +133,6 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                     if operation["path"] == "active":
                         return {"active": operation["value"]}
                     if operation["path"] == "name.givenName":
-                        created_email = "smithos-probe-" + self.user_name.rsplit("-", 1)[-1] + "@example.test"
                         return {
                             "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
                             "emails": [
