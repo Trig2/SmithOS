@@ -13,7 +13,7 @@ for command in openssl softhsm2-util pkcs11-tool dpkg-query python3; do
   }
 done
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d /run/smithos-pkcs11-ci.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 chmod 700 "$tmp"
 mkdir -m 700 "$tmp/tokens" "$tmp/credentials" "$tmp/state"
@@ -60,7 +60,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
@@ -99,7 +99,7 @@ leaf = (
     .not_valid_after((now + timedelta(days=7)).replace(tzinfo=None))
     .sign(ca_key, hashes.SHA256())
 )
-leaf_pem = leaf.public_bytes(__import__("cryptography").hazmat.primitives.serialization.Encoding.PEM).decode("ascii")
+leaf_pem = leaf.public_bytes(serialization.Encoding.PEM).decode("ascii")
 provider.install_certificate(leaf_pem)
 assert provider.certificate_pem() == leaf_pem
 print("OpenSSL 3 PKCS#11 SoftHSM integration passed")
