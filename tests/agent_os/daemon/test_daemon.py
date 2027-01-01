@@ -1,6 +1,9 @@
 import json
 import os
 import socket
+import stat
+from types import SimpleNamespace
+from unittest.mock import patch
 import tempfile
 import threading
 import unittest
@@ -21,6 +24,11 @@ class DaemonActivationTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def load_config_as_root(self, path):
+        fake = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o640)
+        with patch.object(Path, "stat", return_value=fake):
+            return _load_config(path)
 
     def test_inherited_listener_serves_authorized_request_and_preserves_socket(self):
         path = self.root / "activation.sock"
@@ -53,7 +61,7 @@ class DaemonActivationTests(unittest.TestCase):
                     "operation": {"action": "files.read",
                                   "resource": {"type": "file", "id": "file-test"}},
                 }
-                client.sendall(json.dumps(request).encode() + b"\\n")
+                client.sendall(json.dumps(request).encode() + b"\n")
                 response = json.loads(client.makefile("rb").readline())
             self.assertTrue(response["allowed"])
         finally:
@@ -94,7 +102,7 @@ class DaemonActivationTests(unittest.TestCase):
     def test_unknown_peer_uid_is_not_mapped(self):
         path = self.root / "config.json"
         path.write_text(json.dumps({"peers": [], "policy": []}))
-        config = _load_config(path)
+        config = self.load_config_as_root(path)
         self.assertIsNone(config["peers"].get((123456, 123456)))
 
 
