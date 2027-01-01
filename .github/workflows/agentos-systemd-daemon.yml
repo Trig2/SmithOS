@@ -60,4 +60,4 @@ jobs:
             }
           }
           EOF
-          nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
+          sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"
