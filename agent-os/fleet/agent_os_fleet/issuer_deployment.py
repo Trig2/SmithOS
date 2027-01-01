@@ -1,9 +1,4 @@
-"""Signed, durable issuer-bundle rollout coordinator.
-
-Remote transport is deliberately injected: production adapters MUST use
-mutual TLS, verify the node certificate against an enrolled fingerprint, and
-bind the authenticated peer identity to node_id before returning an ack.
-"""
+"""Signed, durable issuer-bundle rollout coordinator and pinned mTLS transport."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -21,7 +16,6 @@ import sqlite3
 import stat
 import uuid
 
-from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
