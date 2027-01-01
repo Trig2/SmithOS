@@ -188,7 +188,9 @@ def create_application():
     fleet_api = None
     if fleet_enabled:
         fleet_service = DeviceFleetService(state_dir / "fleet.sqlite3")
-        fleet_api = FleetAdminAPI(fleet_service)
+        fleet_api = FleetAdminAPI(
+            fleet_service, sessions=sessions, public_origin=config["public_origin"],
+        )
         route_permissions.update(FleetAdminAPI.ADMIN_PERMISSIONS)
 
     mounted = SCIMMountedApplication(
