@@ -99,11 +99,26 @@ class SCIMCredentialStore:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS scim_credentials (
                     token_digest TEXT PRIMARY KEY,
+                    credential_id TEXT NOT NULL UNIQUE,
                     tenant_id TEXT NOT NULL,
                     scopes TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
                     revoked_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS scim_audit_events (
+                    event_id TEXT PRIMARY KEY,
+                    occurred_at INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL,
+                    resource_type TEXT NOT NULL CHECK(resource_type IN ('User','Group')),
+                    resource_id TEXT,
+                    operation TEXT NOT NULL CHECK(operation IN ('create','replace','patch','deactivate','delete')),
+                    outcome TEXT NOT NULL CHECK(outcome IN ('success','denied','invalid','conflict','error')),
+                    http_status INTEGER NOT NULL,
+                    correlation_id TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_audit_tenant_time
+                  ON scim_audit_events(tenant_id, occurred_at, event_id);
                 CREATE TABLE IF NOT EXISTS scim_users (
                     resource_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -138,6 +153,14 @@ class SCIMCredentialStore:
                 );
             """)
         with self._connect() as db:
+            credential_columns = {row["name"] for row in db.execute("PRAGMA table_info(scim_credentials)")}
+            if "credential_id" not in credential_columns:
+                db.execute("ALTER TABLE scim_credentials ADD COLUMN credential_id TEXT")
+                rows = db.execute("SELECT token_digest FROM scim_credentials WHERE credential_id IS NULL").fetchall()
+                for row in rows:
+                    db.execute("UPDATE scim_credentials SET credential_id=? WHERE token_digest=?",
+                               (str(uuid.uuid4()), row["token_digest"]))
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_credentials_id ON scim_credentials(credential_id)")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(scim_users)")}
             if "name_json" not in columns:
                 db.execute("ALTER TABLE scim_users ADD COLUMN name_json TEXT NOT NULL DEFAULT '{}'")
@@ -150,6 +173,31 @@ class SCIMCredentialStore:
         db = sqlite3.connect(self.database, timeout=5.0, isolation_level="IMMEDIATE")
         db.row_factory = sqlite3.Row
         return db
+
+    def _insert_audit(self, db, tenant_id, credential_id, resource_type, resource_id, operation, correlation_id, *, outcome="success", http_status=200):
+        if not isinstance(credential_id, str) or not _ID.fullmatch(credential_id):
+            raise ValueError("invalid_scim_credential_id")
+        if not isinstance(correlation_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", correlation_id):
+            raise ValueError("invalid_scim_correlation_id")
+        db.execute(
+            "INSERT INTO scim_audit_events VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), int(self.clock()), tenant_id, credential_id, resource_type,
+             resource_id, operation, outcome, http_status, correlation_id),
+        )
+
+    def list_audit_events(self, tenant_id, *, start=1, count=100):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(start) is not int or type(count) is not int or not 1 <= start <= 1000000 or not 1 <= count <= 200:
+            raise ValueError("invalid_audit_pagination")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id,occurred_at,tenant_id,credential_id,resource_type,resource_id,operation,outcome,http_status,correlation_id "
+                "FROM scim_audit_events WHERE tenant_id=? ORDER BY occurred_at,event_id LIMIT ? OFFSET ?",
+                (tenant_id, count, start - 1),
+            ).fetchall()
+            total = db.execute("SELECT COUNT(*) FROM scim_audit_events WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
+        return tuple(dict(row) for row in rows), total
 
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
         """Register a deployment-injected bearer secret without storing it."""
@@ -179,8 +227,8 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id),
             )
             db.execute(
-                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
-                (digest, tenant_id, scope_value, int(self.clock())),
+                "INSERT INTO scim_credentials(token_digest,credential_id,tenant_id,scopes,created_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+                (digest, str(uuid.uuid4()), tenant_id, scope_value, int(self.clock())),
             )
 
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
@@ -194,8 +242,8 @@ class SCIMCredentialStore:
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._connect() as db:
             db.execute(
-                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
-                (digest, tenant_id, " ".join(sorted(set(scopes))), int(self.clock())),
+                "INSERT INTO scim_credentials(token_digest,credential_id,tenant_id,scopes,created_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+                (digest, str(uuid.uuid4()), tenant_id, " ".join(sorted(set(scopes))), int(self.clock())),
             )
         return token
 
@@ -208,20 +256,23 @@ class SCIMCredentialStore:
             ).rowcount
         return changed == 1
 
-    def authenticate(self, token: str, scope: str):
+    def authenticate_with_id(self, token: str, scope: str):
         if not isinstance(token, str) or not token or len(token) > 256:
             raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with self._connect() as db:
             row = db.execute(
-                "SELECT tenant_id,scopes FROM scim_credentials WHERE token_digest=? AND revoked_at IS NULL",
+                "SELECT tenant_id,scopes,credential_id FROM scim_credentials WHERE token_digest=? AND revoked_at IS NULL",
                 (digest,),
             ).fetchone()
         if row is None or scope not in row["scopes"].split():
             raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
-        return row["tenant_id"]
+        return row["tenant_id"], row["credential_id"]
 
-    def create_user(self, tenant_id, external_id, user_name, display_name, active, name=None, emails=None):
+    def authenticate(self, token: str, scope: str):
+        return self.authenticate_with_id(token, scope)[0]
+
+    def create_user(self, tenant_id, external_id, user_name, display_name, active, name=None, emails=None, *, audit=None):
         now = int(self.clock())
         resource_id = str(uuid.uuid4())
         with self._connect() as db:
@@ -233,6 +284,9 @@ class SCIMCredentialStore:
                  int(active), now, now, json.dumps(name or {}, separators=(",", ":")),
                  json.dumps(emails or [], separators=(",", ":"))),
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "User", resource_id,
+                                   "create", audit["correlation_id"], http_status=201)
         return resource_id
 
     def get_user(self, tenant_id, resource_id):
@@ -251,7 +305,7 @@ class SCIMCredentialStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def update_user(self, tenant_id, resource_id, user_name, display_name, active, name=None, emails=None):
+    def update_user(self, tenant_id, resource_id, user_name, display_name, active, name=None, emails=None, *, audit=None):
         with self._connect() as db:
             changed = db.execute(
                 """UPDATE scim_users SET user_name=?,display_name=?,active=?,updated_at=?,name_json=?,emails_json=?
@@ -260,6 +314,10 @@ class SCIMCredentialStore:
                  json.dumps(name or {}, separators=(",", ":")),
                  json.dumps(emails or [], separators=(",", ":")), tenant_id, resource_id),
             ).rowcount
+            if changed == 1 and audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "User", resource_id,
+                                   audit["operation"], audit["correlation_id"],
+                                   http_status=204 if audit["operation"] == "deactivate" else 200)
         return changed == 1
 
     def list_users(self, tenant_id, start, count, filter_spec=None):
@@ -291,7 +349,7 @@ class SCIMCredentialStore:
             )
         return resource_id
 
-    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids):
+    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids, *, audit=None):
         """Atomically create a Group and validate/persist its tenant-local members."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -313,6 +371,9 @@ class SCIMCredentialStore:
                 "INSERT INTO scim_group_members VALUES (?,?,?)",
                 [(tenant_id, resource_id, user_id) for user_id in user_ids],
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", resource_id,
+                                   "create", audit["correlation_id"], http_status=201)
         return resource_id
 
     def get_group(self, tenant_id, resource_id):
@@ -372,7 +433,7 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id, group_id),
             )
 
-    def update_group(self, tenant_id, group_id, display_name, user_ids):
+    def update_group(self, tenant_id, group_id, display_name, user_ids, *, audit=None):
         """Atomically replace a Group display name and tenant-local membership."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -402,13 +463,19 @@ class SCIMCredentialStore:
                 "INSERT INTO scim_group_members VALUES (?,?,?)",
                 [(tenant_id, group_id, user_id) for user_id in user_ids],
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
+                                   audit["operation"], audit["correlation_id"], http_status=200)
 
-    def delete_group(self, tenant_id, group_id):
+    def delete_group(self, tenant_id, group_id, *, audit=None):
         with self._connect() as db:
             changed = db.execute(
                 "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
                 (tenant_id, group_id),
             ).rowcount
+            if changed == 1 and audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
+                                   "delete", audit["correlation_id"], http_status=204)
         return changed == 1
 
 
