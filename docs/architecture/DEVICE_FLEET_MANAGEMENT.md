@@ -98,3 +98,47 @@ The reference enrollment and registry service is implemented, but remains in-pro
 - All API access is tenant-isolated and fail-closed.
 - Remote actions are typed, signed, expiring, idempotent, and locally verified.
 - Offline behavior preserves last known-good policy.
+
+
+## 11. Device certificate trust lifecycle (reference implementation)
+
+The reference certificate service is implemented in
+`agent-os/fleet/agent_os_fleet/certificates.py`. It is deliberately separate
+from the enrollment registry and accepts a `CertificateSigner` adapter. The
+adapter exposes a configured X.509 CA certificate and signs a certificate
+builder. Production adapters should delegate signing to an HSM, KMS, or
+external CA; CA private keys must never be stored in the fleet database,
+device records, source control, or ordinary application configuration.
+
+The initial profile is a single self-signed root CA and short-lived device
+client certificates. It enforces a CA basic-constraints/key-signing profile,
+device `clientAuth` EKU, digital-signature key usage, a non-CA leaf, and a
+device-specific URI SAN (`urn:smithos:device:<UUID>`). Device public keys are
+taken from the key already bound during enrollment; callers cannot substitute
+a different key during issuance. The signer result is checked against the
+configured issuer and registered public-key thumbprint before persistence.
+
+Certificate lifecycle behavior:
+- Issue is allowed only for an enrolled pending or active device and only
+  when no active certificate already exists.
+- Renewal requires the active certificate fingerprint and atomically marks
+  the previous certificate superseded when the replacement is committed.
+- Revocation is immediate in the local registry and is checked on every
+  authentication attempt.
+- Authentication verifies the registered certificate fingerprint, validity
+  interval, configured issuer signature, leaf profile, device URI, registered
+  public-key thumbprint, and active fleet lifecycle state. It returns a
+  trusted `DeviceAuthContext`; request JSON must never construct this context.
+- Certificate validity is bounded to five minutes through 30 days (seven-day
+  default). Only certificate PEM, serial, fingerprint, status, and lifecycle
+  metadata are stored; no CA private key is stored.
+
+This implementation is a reference trust registry, not a production CA
+deployment. It does not implement certificate-chain building, intermediate
+CAs, CRL/OCSP publication or federation, external CA/HSM adapters, TLS
+termination/mTLS wiring, hardware-backed device keys, attestation, or
+automated endpoint certificate installation. The current Gateway still does
+not expose certificate issuance or inventory ingestion. A certificate is not
+accepted unless a trusted adapter calls the authority service and passes its
+verified context to the inventory service. Production activation must be
+gated on successful issuance and an explicit trusted approval decision.
