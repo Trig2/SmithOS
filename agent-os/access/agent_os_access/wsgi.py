@@ -11,6 +11,7 @@ from pathlib import Path
 import stat
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 
 from .authorization import IdentityAuthorizationMiddleware
 from .gateway import IdentityGateway, OIDCTransactionStore
@@ -26,7 +27,8 @@ from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
 from .fleet_api import FleetAdminAPI
 from agent_os_fleet.service import DeviceFleetService
-from agent_os_fleet.certificates import DeviceCertificateVerifier
+from agent_os_fleet.certificates import DeviceCertificateAuthority, DeviceCertificateVerifier
+from agent_os_fleet.certificate_delivery_api import DeviceCertificateDeliveryAPI
 from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
 from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
@@ -78,7 +80,7 @@ def _read_root_ca_certificate(path: Path) -> x509.Certificate:
         raise RuntimeError("device CA certificate is invalid") from exc
 
 
-def create_application():
+def create_application(*, certificate_signer=None):
     config_path = Path(os.environ.get("SMITHOS_IDENTITY_CONFIG", "/etc/smithos-identity/gateway.json"))
     config = _read_root_config(config_path)
     required = {
@@ -216,6 +218,7 @@ def create_application():
     inventory_api = None
     issuer_rollout_api = None
     issuer_bundle_delivery_api = None
+    certificate_delivery_api = None
     if fleet_enabled:
         fleet_service = DeviceFleetService(state_dir / "fleet.sqlite3")
         fleet_api = FleetAdminAPI(
@@ -231,6 +234,17 @@ def create_application():
                 state_dir / "certificates.sqlite3", fleet_service,
                 issuer_trust_store=issuer_trust_store,
             )
+            if certificate_signer is not None:
+                signer_certificate = getattr(certificate_signer, "issuer_certificate", None)
+                if (not isinstance(signer_certificate, x509.Certificate)
+                        or signer_certificate.fingerprint(hashes.SHA256())
+                        != ca_certificate.fingerprint(hashes.SHA256())):
+                    raise RuntimeError("device CA signer does not match configured CA certificate")
+                certificate_authority = DeviceCertificateAuthority(
+                    state_dir / "certificates.sqlite3", fleet_service, certificate_signer,
+                    issuer_trust_store=issuer_trust_store,
+                )
+                certificate_delivery_api = DeviceCertificateDeliveryAPI(certificate_authority)
             inventory_api = FleetInventoryAPI(fleet_service, verifier)
             rollout_store = IssuerBundleRolloutStore(state_dir / "issuer-bundle-rollouts.sqlite3")
             issuer_rollout_api = IssuerBundleRolloutAPI(rollout_store, verifier)
@@ -247,6 +261,7 @@ def create_application():
         gateway, discovery, users, groups, audit_api,
         reconciliation_api, metrics_api, operations_console, fleet_api, inventory_api,
         issuer_rollout_api=issuer_rollout_api,
+        certificate_delivery_api=certificate_delivery_api,
         issuer_bundle_delivery_api=issuer_bundle_delivery_api,
     )
     return IdentityAuthorizationMiddleware(
