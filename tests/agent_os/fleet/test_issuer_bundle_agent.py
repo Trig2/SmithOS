@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -123,6 +124,28 @@ class IssuerBundleDeliveryAgentTests(unittest.TestCase):
         self.assertEqual(result[0]["error_code"],"bundle_digest_mismatch")
         self.assertEqual(self.runner.calls,[])
         self.assertEqual(transport.calls[-1][2]["error_code"],"bundle_digest_mismatch")
+
+    def test_pinned_digest_works_with_privilege_separated_rpc_installer(self):
+        # The production Unix-socket adapter intentionally exposes install()
+        # only; certificate validation belongs to the root helper.
+        bundle=b"opaque payload for privileged validation"
+        digest=hashlib.sha256(bundle).hexdigest()
+        transport=FakeTransport(bundle)
+        transport.assignments=[{
+            "rollout_id":"00000000-0000-0000-0000-000000000005",
+            "bundle_sha256":digest,"state":"pending"}]
+
+        class RPCInstaller:
+            def install(self, value):
+                self.received=value
+                return {"state":"reloaded","sha256":hashlib.sha256(value).hexdigest()}
+
+        installer=RPCInstaller()
+        agent=IssuerBundleDeliveryAgent(transport,installer)
+        result=agent.run_pending()
+        self.assertEqual(result[0]["state"],"reloaded")
+        self.assertEqual(installer.received,bundle)
+        self.assertEqual(transport.calls[-1][2]["observed_sha256"],digest)
 
     def test_rejects_invalid_rollout_identifier_before_network(self):
         transport=FakeTransport(make_root())
