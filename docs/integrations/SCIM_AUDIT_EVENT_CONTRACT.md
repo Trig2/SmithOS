@@ -2,7 +2,7 @@
 
 **Status: partially implemented; production acceptance remains pending.**
 
-The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. A durable SQLite outbox now records Group-to-RBAC assignment/revocation deltas in the same transaction as each Group mutation. A bounded worker claims events with leases, applies idempotent RBAC assignment/revocation operations, marks completed events, and retries failures with capped exponential backoff. The packaged gateway makes a best-effort immediate dispatch; a hardened network-isolated systemd worker and persistent 30-second timer are packaged. An RBAC-protected tenant-scoped operations API now exposes backlog counts and bounded event metadata, with an explicit same-origin, CSRF-protected manual requeue action. Metrics export, alerting, and richer repair/reconciliation tooling remain outstanding.
+The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. A durable SQLite outbox now records Group-to-RBAC assignment/revocation deltas in the same transaction as each Group mutation. A bounded worker claims events with leases, applies idempotent RBAC assignment/revocation operations, marks completed events, and retries failures with capped exponential backoff. The packaged gateway makes a best-effort immediate dispatch; a hardened network-isolated systemd worker and persistent 30-second timer are packaged. An RBAC-protected tenant-scoped operations API exposes backlog counts, bounded event metadata, worker run outcomes, heartbeat age, retry counts and oldest-pending age. Manual requeue is same-origin and CSRF protected. External metrics scraping, alert delivery and richer bulk repair remain outstanding.
 
 This document defines the audit requirements for the SmithOS SCIM 2.0 provisioning gateway. It is a design contract, not a claim that the current SCIM implementation already emits these events.
 
@@ -75,7 +75,7 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 
 ## Implementation sequencing
 
-Implement the event table and transaction-aware mutation methods in the SCIM SQLite store first. Then package a continuously scheduled reconciliation worker, expose authorized operational backlog health, and add repair tooling. Keep cross-database completion distinct from the SCIM mutation transaction.
+The event journal, transaction-aware SCIM mutation methods, scheduled worker, tenant-scoped operations API and bounded manual repair path are implemented in the reference branch. Remaining work includes production deployment/monitoring integration, external metrics scraping and alerting, retention/backup policy, richer repair tooling, and validation against real enterprise identity-provider tenants. Keep cross-database completion distinct from the SCIM mutation transaction.
 
 
 ## Reconciliation operations API
@@ -88,3 +88,16 @@ The browser-session API is mounted separately from SCIM bearer-token endpoints:
 The API derives tenant scope only from the authenticated server-side session. It never accepts a tenant override and never returns the queued action payload. Each accepted requeue is recorded in a dedicated tenant-scoped administrative audit table in the same SQLite transaction as the outbox state change, including the authenticated administrator principal and event ID. The original SCIM mutation and provisioning audit records are not modified. A requeued event remains subject to the worker's normal idempotent processing and retry policy.
 
 Operational limitation: this reference implementation does not yet export metrics, emit alerts, provide a bulk repair endpoint, or prove convergence against a real external identity provider.
+
+
+## Worker observability
+
+Each scheduled worker execution records a tenant-scoped run record containing start/finish timestamps, attempted/succeeded/failed event counts, and an aggregate outcome. The operations API exposes these values alongside:
+
+- pending, processing and completed queue depth;
+- number of pending events that have previously failed;
+- maximum retry attempt count;
+- age of the oldest pending event;
+- last worker run and heartbeat age.
+
+The session-protected `GET /api/admin/scim/reconciliation/metrics` endpoint returns JSON suitable for the SmithOS enterprise operations console. It requires `scim.reconciliation.read` and derives tenant scope from the authenticated session. Health is `unknown` before the first worker run, `degraded` when the last run failed/partially failed or its heartbeat is older than 120 seconds, and `healthy` otherwise. This is an application health view, not yet a Prometheus scrape endpoint or an alerting integration. Metrics intentionally contain no usernames, email addresses, group payloads, credential material or action JSON.
