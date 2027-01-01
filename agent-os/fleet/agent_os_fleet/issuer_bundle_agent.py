@@ -1,7 +1,9 @@
 """Gateway-side signed issuer-bundle installer with rollback on Nginx failure."""
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from urllib.parse import unquote_to_bytes
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
@@ -149,3 +152,72 @@ class IssuerBundleAgent:
                        (manifest["generation"], manifest["rollout_id"], manifest["bundle_sha256"], now))
         return {"rollout_id": manifest["rollout_id"], "generation": manifest["generation"],
                 "bundle_sha256": manifest["bundle_sha256"], "status": "installed"}
+
+
+class IssuerBundleDeploymentAPI:
+    """WSGI endpoint behind a dedicated Nginx mTLS virtual host.
+
+    Nginx must require and verify the controller client certificate, overwrite
+    X-SSL-Client-Verify and X-SSL-Client-Cert, and proxy only over a protected
+    Unix socket. The application independently pins the controller cert.
+    """
+    PATH = "/internal/v1/issuer-bundle"
+
+    def __init__(self, agent: IssuerBundleAgent, *, controller_certificate_sha256):
+        if not re.fullmatch(r"[0-9a-f]{64}", controller_certificate_sha256 or ""):
+            raise ValueError("controller certificate SHA-256 pin required")
+        self.agent = agent
+        self.controller_pin = controller_certificate_sha256
+
+    @staticmethod
+    def _respond(start_response, status, value):
+        body = json.dumps(value, separators=(",",":"), sort_keys=True).encode("utf-8")
+        start_response(f"{status} " + ("OK" if status == 200 else "Bad Request" if status == 400 else "Forbidden" if status == 403 else "Not Found"),
+                       [("Content-Type","application/json"),
+                        ("Content-Length",str(len(body))),
+                        ("Cache-Control","no-store"),
+                        ("X-Content-Type-Options","nosniff")])
+        return [body]
+
+    def __call__(self, environ, start_response):
+        if environ.get("REQUEST_METHOD") != "POST" or environ.get("PATH_INFO") != self.PATH:
+            return self._respond(start_response, 404, {"error":"not_found"})
+        if environ.get("HTTP_X_SSL_CLIENT_VERIFY") != "SUCCESS":
+            return self._respond(start_response, 403, {"error":"client_certificate_required"})
+        try:
+            pem = unquote_to_bytes(environ.get("HTTP_X_SSL_CLIENT_CERT", ""))
+            certificate = x509.load_pem_x509_certificate(pem)
+            fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+            if not secrets.compare_digest(fingerprint, self.controller_pin):
+                return self._respond(start_response, 403, {"error":"controller_certificate_denied"})
+            length = int(environ.get("CONTENT_LENGTH", "0"))
+            if not 1 <= length <= 1400 * 1024:
+                raise ValueError("request_size_invalid")
+            raw = environ["wsgi.input"].read(length)
+            if len(raw) != length:
+                raise ValueError("request_truncated")
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate_key")
+                    result[key] = value
+                return result
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+            if not isinstance(payload, dict) or set(payload) != {"manifest","signature","bundle"}:
+                raise ValueError("request_schema_invalid")
+            manifest = base64.b64decode(payload["manifest"], validate=True)
+            signature = base64.b64decode(payload["signature"], validate=True)
+            bundle = base64.b64decode(payload["bundle"], validate=True)
+            result = self.agent.apply(manifest, signature, bundle)
+            # node_id is supplied by the service configuration, not the request.
+            result["node_id"] = environ.get("smithos.gateway_node_id")
+            if not result["node_id"]:
+                raise ValueError("gateway_node_identity_unconfigured")
+            return self._respond(start_response, 200, result)
+        except DeploymentError:
+            return self._respond(start_response, 403, {"error":"deployment_rejected"})
+        except (ValueError, TypeError, KeyError, UnicodeError, json.JSONDecodeError):
+            return self._respond(start_response, 400, {"error":"invalid_request"})
+        except Exception:
+            return self._respond(start_response, 503, {"error":"deployment_unavailable"})
