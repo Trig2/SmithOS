@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from agent_os_access import (
-    AccessService, AuthenticatedUser, Operation, ProvisioningContext, WorkloadIdentity,
+    AccessDenied, AccessService, AuthenticatedUser, Operation, ProvisioningContext, WorkloadIdentity,
 )
 from agent_os_access.daemon import _load_config
 from agent_os_access.ipc import UnixAccessServer
@@ -65,7 +65,7 @@ class DaemonActivationTests(unittest.TestCase):
 
         # Reopening the SQLite store preserves replay protection across daemon restarts.
         restarted = AccessService(database, lambda *args: True)
-        with self.assertRaises(Exception):
+        with self.assertRaises(AccessDenied):
             restarted.authorize_execution(
                 identity, delegation_id=grant, audience="daemon-test",
                 request_id="daemon-request-1",
@@ -95,7 +95,7 @@ class DaemonActivationTests(unittest.TestCase):
         path = self.root / "config.json"
         path.write_text(json.dumps({"peers": [], "policy": []}))
         config = _load_config(path)
-        self.assertIsNone(config["peers"].get(123456))
+        self.assertIsNone(config["peers"].get((123456, 123456)))
 
 
 if __name__ == "__main__":
