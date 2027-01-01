@@ -19,6 +19,7 @@ Environment=PYTHONPATH=/usr/lib/agent-os/access
 Environment=SMITHOS_IDENTITY_CONFIG=/etc/smithos-identity/gateway.json
 LoadCredential=transaction-fernet-key:/etc/smithos-identity/transaction-fernet.key
 LoadCredential=oidc-client-secret:/etc/smithos-identity/oidc-client-secret
+LoadCredential=scim-bearer-token:-/etc/smithos-identity/scim-bearer-token
 StateDirectory=smithos-identity
 StateDirectoryMode=0700
 RuntimeDirectory=smithos-identity
