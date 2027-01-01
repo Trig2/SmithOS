@@ -139,6 +139,11 @@ def run_probe(probe: SCIMProbe, profile: str):
             "externalId": "smithos-probe-" + suffix,
             "userName": "smithos-probe-" + suffix,
             "displayName": config["user_display_name"],
+            "name": {"givenName": "SmithOS", "familyName": "Interop Probe"},
+            "emails": [
+                {"value": "smithos-probe-" + suffix + "@example.test", "type": "work", "primary": True},
+                {"value": "smithos-home-" + suffix + "@example.test", "type": "home", "primary": False},
+            ],
             "active": True,
         })
         user_id = _resource_id(user)
@@ -149,7 +154,36 @@ def run_probe(probe: SCIMProbe, profile: str):
         fetched = probe.expect("GET", "/Users/" + user_id, 200)
         if not isinstance(fetched, dict) or fetched.get("userName") != "smithos-probe-" + suffix:
             raise ProbeError("GET /Users returned a different user")
-        print("  PASS read User")
+        if not isinstance(fetched.get("name"), dict) or fetched["name"].get("givenName") != "SmithOS" or fetched["name"].get("familyName") != "Interop Probe":
+            raise ProbeError("GET /Users did not round-trip Name attributes")
+        emails = fetched.get("emails")
+        if not isinstance(emails, list) or len(emails) != 2 or not any(
+            isinstance(item, dict) and item.get("type") == "work" and item.get("primary") is True
+            for item in emails
+        ) or not any(isinstance(item, dict) and item.get("type") == "home" for item in emails):
+            raise ProbeError("GET /Users did not round-trip both work and home emails")
+        print("  PASS read User, Name and multi-valued Emails")
+
+        profile_updated = probe.expect("PATCH", "/Users/" + user_id, 200, {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "name.givenName", "value": "SmithOS Updated"},
+                {"op": "replace", "path": 'emails[type eq "work"].value',
+                 "value": "smithos-updated-" + suffix + "@example.test"},
+            ],
+        })
+        profile_emails = profile_updated.get("emails") if isinstance(profile_updated, dict) else None
+        if (not isinstance(profile_updated, dict)
+                or not isinstance(profile_updated.get("name"), dict)
+                or profile_updated["name"].get("givenName") != "SmithOS Updated"):
+            raise ProbeError("PATCH /Users did not persist name.givenName")
+        if not isinstance(profile_emails, list) or not any(
+            isinstance(item, dict) and item.get("type") == "work"
+            and item.get("value") == "smithos-updated-" + suffix + "@example.test"
+            for item in profile_emails
+        ) or not any(isinstance(item, dict) and item.get("type") == "home" for item in profile_emails):
+            raise ProbeError("filtered email PATCH did not update only the work address")
+        print("  PASS PATCH Name and filtered work Email while preserving home Email")
 
         updated = probe.expect("PATCH", "/Users/" + user_id, 200, {
             "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
