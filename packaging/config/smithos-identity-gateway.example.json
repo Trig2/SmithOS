@@ -1,0 +1,9 @@
+{
+  "issuer": "https://id.example.com",
+  "client_id": "smithos-enterprise-console",
+  "redirect_uri": "https://console.example.com/auth/callback",
+  "public_origin": "https://console.example.com",
+  "post_login_path": "/console",
+  "state_directory": "/var/lib/smithos-identity",
+  "tenant_map": "/etc/smithos-identity/tenant-map.json"
+}
