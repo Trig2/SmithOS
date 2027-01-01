@@ -287,6 +287,35 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         invalid = self.group_request("GET", query="startIndex=not-a-number")
         self.assertEqual(invalid["status"], 400)
 
+    def test_group_display_name_accepts_unicode_and_spaces_on_create_patch_and_put(self):
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "display-name-test", "displayName": "Engineering Team",
+        })
+        self.assertEqual(created["status"], 201)
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        renamed = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "displayName", "value": "Équipe d’ingénierie 東京"}],
+        })
+        self.assertEqual(renamed["status"], 200)
+        self.assertEqual(renamed["body"]["displayName"], "Équipe d’ingénierie 東京")
+        replaced = self.group_request("PUT", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "display-name-test", "displayName": "Platform & Security",
+        })
+        self.assertEqual(replaced["status"], 200)
+        self.assertEqual(replaced["body"]["displayName"], "Platform & Security")
+
+    def test_group_display_name_rejects_blank_and_control_characters(self):
+        for name in ("   ", "engineering\\nteam", "x" * 257):
+            result = self.group_request("POST", body={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "externalId": "invalid-name-" + str(len(name)),
+                "displayName": name,
+            })
+            self.assertEqual(result["status"], 400)
+
     def test_group_patch_adds_and_removes_members_with_role_reconciliation(self):
         first = self._create_user("patch-group-a", "patch-group-user-a")
         second = self._create_user("patch-group-b", "patch-group-user-b")
