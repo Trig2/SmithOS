@@ -23,6 +23,7 @@ class DeviceMTLSDeploymentConfigTests(unittest.TestCase):
         self.assertIn("location = /fleet-mtls/v1/inventory", config)
         self.assertIn("/fleet-mtls/v1/issuer-bundle-rollouts/", config)
         self.assertIn("/bundle$", config)
+        self.assertIn("location = /fleet-mtls/v1/issuer-bundle-rollouts/pending", config)
 
     def test_normal_identity_host_denies_mtls_inventory_path(self):
         config = Path("packaging/nginx/smithos-identity-gateway.conf").read_text()
