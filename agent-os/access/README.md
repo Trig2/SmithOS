@@ -181,3 +181,35 @@ transaction storage, rate limiting, CSRF/session binding, logout and session
 revocation. Native clients must use system-browser redirects and platform
 credential storage; web clients should use a BFF with Secure, HttpOnly,
 SameSite cookies. Authentication does not confer SmithOS roles or permissions.
+
+
+## Human session service (server-side reference)
+
+`agent_os_access.sessions.SessionService` converts an already validated
+`HumanIdentity` from the OIDC adapter into an opaque, server-side session.
+It stores only SHA-256 digests of random session and CSRF secrets; raw values
+are returned once to the relying party and are not stored in SQLite. Session
+records bind the issuer-qualified principal to the server-resolved tenant.
+The service supports authentication, expiry, CSRF-protected logout, and
+atomic session rotation that revokes the old token before issuing a replacement.
+
+The default absolute session lifetime is eight hours (configurable between
+five minutes and seven days). Session storage requires a directory owned by
+the service account with no group/world permissions and a regular database
+file owned by that account with mode `0600`. Deploy the database beneath a
+dedicated private state directory, separate from the workload Access database.
+Back up and protect it as identity data; do not put it in a shared temp folder.
+
+The web BFF must place the session token only in a cookie configured with
+`Secure`, `HttpOnly`, and `SameSite=Lax` (or stricter where compatible),
+set a narrow `Path`, and never expose it to JavaScript. Require the separate
+CSRF token on state-changing browser requests, validate `Origin`/CSRF policy
+at the HTTP boundary, and clear the cookie on logout. Native clients must
+store the opaque token in OS-protected credential storage. Never put session
+tokens in URLs, logs, analytics, crash reports, or model context.
+
+This component is not an HTTP server or a complete BFF. It does not implement
+browser callback routes, cookie emission, device binding, idle timeout,
+refresh-token exchange, federated logout, global sign-out, or role/permission
+assignment. A successful session lookup authenticates a principal and tenant;
+every operation must still pass Agent OS authorization and delegation policy.
