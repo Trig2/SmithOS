@@ -89,6 +89,22 @@ class IdentityAuthorizationTests(unittest.TestCase):
         with self.assertRaises(IdentityAuthorizationError):
             denied.register_principal(self.admin, "issuer|mallory")
 
+    def test_permission_revocation_is_immediate(self):
+        self.service.revoke_permission(self.admin, "reader", "documents.read")
+        result = self.service.authorize(
+            tenant_id="tenant-a", principal_id="issuer|alice", permission="documents.read"
+        )
+        self.assertFalse(result.allowed)
+
+    def test_disabling_principal_revokes_assignments_permanently(self):
+        self.service.set_principal_status(self.admin, "issuer|alice", "disabled")
+        self.service.set_principal_status(self.admin, "issuer|alice", "active")
+        result = self.service.authorize(
+            tenant_id="tenant-a", principal_id="issuer|alice", permission="documents.read"
+        )
+        self.assertFalse(result.allowed)
+        self.assertEqual(self.service.list_roles(tenant_id="tenant-a", principal_id="issuer|alice"), ())
+
     def test_management_fails_closed_when_authorizer_errors(self):
         unavailable = IdentityAuthorizationService(
             Path(self.temp.name) / "unavailable.sqlite3",
