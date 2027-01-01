@@ -246,23 +246,27 @@ class SCIMCredentialStore:
         )
         return event_id
 
-    def claim_role_reconciliation(self, *, lease_seconds=60):
+    def claim_role_reconciliation(self, tenant_id, *, lease_seconds=60):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("invalid_outbox_lease")
         now = int(self.clock())
         with self._connect() as db:
             row = db.execute(
                 """SELECT * FROM scim_role_outbox
-                WHERE (status='pending' AND available_at<=?)
-                   OR (status='processing' AND lease_until<=?)
+                WHERE tenant_id=? AND ((status='pending' AND available_at<=?)
+                   OR (status='processing' AND lease_until<=?))
                 ORDER BY created_at,event_id LIMIT 1""",
-                (now, now),
+                (tenant_id, now, now),
             ).fetchone()
             if row is None:
                 return None
             changed = db.execute(
                 """UPDATE scim_role_outbox SET status='processing',lease_until=?
-                WHERE event_id=? AND ((status='pending' AND available_at<=?)
+                WHERE event_id=? AND tenant_id=? AND ((status='pending' AND available_at<=?)
                   OR (status='processing' AND lease_until<=?))""",
-                (now + lease_seconds, row["event_id"], now, now),
+                (now + lease_seconds, row["event_id"], tenant_id, now, now),
             ).rowcount
             if changed != 1:
                 return None
@@ -598,7 +602,7 @@ class SCIMRoleReconciliationWorker:
     def run_once(self, context, *, limit=25):
         processed = 0
         for _ in range(limit):
-            event = self.store.claim_role_reconciliation()
+            event = self.store.claim_role_reconciliation(context.tenant_id)
             if event is None:
                 break
             try:
