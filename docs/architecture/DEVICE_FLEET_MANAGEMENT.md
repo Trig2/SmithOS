@@ -483,6 +483,13 @@ request body. This rejects ambiguous framing and non-JSON submissions before
 parsing. Duplicate JSON keys, unknown fields, and unsupported methods remain
 rejected.
 
+The authority also persists a minimal security event journal for
+challenge creation, rejected proofs, exhausted challenges, and successful
+certificate delivery. Events contain device/challenge identifiers, event
+type, and timestamp only; they do not contain nonces, signatures, or
+certificate private material. This journal is an internal persistence
+primitive, not yet a separately authorized administrative audit API.
+
 These controls constrain replay and per-challenge guessing. They do not
 provide source-address throttling, distributed rate limiting, edge request
 quotas, or production monitoring; those remain deployment requirements. The
