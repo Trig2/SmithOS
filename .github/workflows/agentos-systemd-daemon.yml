@@ -38,4 +38,4 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y systemd
-          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access.service
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service
