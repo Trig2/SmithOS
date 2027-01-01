@@ -18,7 +18,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
-from .certificates import DEVICE_URI_PREFIX, _spki_thumbprint
+from .certificates import DEVICE_URI_PREFIX, _spki_thumbprint, _verify_signature
 
 
 class EnrollmentAgentError(Exception):
@@ -58,7 +58,7 @@ class DeviceEnrollmentAgent:
 
     def __init__(self, key_provider: DeviceKeyProvider,
                  transport: EnrollmentTransport, *, platform: str,
-                 agent_version: str):
+                 agent_version: str, trusted_issuer: x509.Certificate | None = None):
         if platform not in {"smithos-linux", "windows", "macos", "android"}:
             raise ValueError("unsupported SmithOS device platform")
         if not isinstance(agent_version, str) or not 1 <= len(agent_version) <= 64:
@@ -67,6 +67,7 @@ class DeviceEnrollmentAgent:
         self.transport = transport
         self.platform = platform
         self.agent_version = agent_version
+        self.trusted_issuer = trusted_issuer
 
     @staticmethod
     def _challenge(response: dict) -> tuple[str, bytes, str]:
@@ -164,7 +165,10 @@ class DeviceEnrollmentAgent:
             eku = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
             sans = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
             now = clock().astimezone(timezone.utc)
-            if (constraints.ca or not usage.digital_signature
+            if self.trusted_issuer is None:
+                raise ValueError("trusted issuer certificate is not configured")
+            if (certificate.issuer != self.trusted_issuer.subject
+                    or constraints.ca or not usage.digital_signature or usage.key_cert_sign
                     or ExtendedKeyUsageOID.CLIENT_AUTH not in eku
                     or DEVICE_URI_PREFIX + device_uuid not in
                        sans.get_values_for_type(x509.UniformResourceIdentifier)
@@ -173,6 +177,7 @@ class DeviceEnrollmentAgent:
                     or certificate.not_valid_before.replace(tzinfo=timezone.utc) > now
                     or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now):
                 raise ValueError("certificate binding invalid")
+            _verify_signature(certificate, self.trusted_issuer.public_key())
         except (ValueError, TypeError, UnicodeError, x509.ExtensionNotFound) as exc:
             raise EnrollmentProtocolError("device_certificate_binding_invalid") from exc
         self.key_provider.install_certificate(certificate_pem)
