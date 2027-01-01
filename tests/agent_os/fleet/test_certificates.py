@@ -1,0 +1,116 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.x509.oid import NameOID
+
+from agent_os_fleet.certificates import (
+    CertificateDenied, CertificateInvalid, DeviceCertificateAuthority,
+)
+from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
+
+
+class TestSigner:
+    def __init__(self):
+        self.key = ed25519.Ed25519PrivateKey.generate()
+        now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "SmithOS Test Root")])
+        self._certificate = (
+            x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before((now - timedelta(days=1)).replace(tzinfo=None))
+            .not_valid_after((now + timedelta(days=3650)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False, key_encipherment=False,
+                data_encipherment=False, key_agreement=False, key_cert_sign=True,
+                crl_sign=True, encipher_only=None, decipher_only=None,
+            ), critical=True)
+            .sign(self.key, algorithm=None)
+        )
+
+    @property
+    def issuer_certificate(self):
+        return self._certificate
+
+    def sign(self, builder):
+        return builder.sign(self.key, algorithm=None)
+
+
+class DeviceCertificateAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.now = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+        root = Path(self.temp.name)
+        self.fleet = DeviceFleetService(root / "fleet.sqlite3", clock=lambda: self.now)
+        self.admin = FleetAdminContext("admin:alice", "tenant-a", True, True)
+        self.key = ed25519.Ed25519PrivateKey.generate()
+        self.csr = x509.CertificateSigningRequestBuilder().subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "device")])
+        ).sign(self.key, algorithm=None).public_bytes(serialization.Encoding.PEM).decode()
+        token = self.fleet.create_enrollment_grant(self.admin, platform="smithos-linux")
+        challenge = self.fleet.begin_enrollment(
+            token, platform="smithos-linux", csr_pem=self.csr, agent_version="0.1.0"
+        )
+        import base64, hashlib
+        message = ("SmithOS-Device-Enroll-v1:" + challenge["challenge_id"] + ":"
+                   + hashlib.sha256(base64.urlsafe_b64decode(
+                       challenge["challenge"] + "=" * (-len(challenge["challenge"]) % 4)
+                   )).hexdigest() + ":" + challenge["csr_thumbprint"]).encode()
+        signature = base64.urlsafe_b64encode(self.key.sign(message)).rstrip(b"=").decode()
+        self.device = self.fleet.complete_enrollment(
+            token, challenge_id=challenge["challenge_id"], signature=signature
+        )
+        self.signer = TestSigner()
+        self.ca = DeviceCertificateAuthority(
+            root / "certificates.sqlite3", self.fleet, self.signer,
+            clock=lambda: self.now,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_issue_pending_device_then_authenticate_only_when_active(self):
+        cert = self.ca.issue(self.device["device_id"])
+        with self.assertRaises(CertificateDenied):
+            self.ca.authenticate(cert.certificate_pem)
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        context = self.ca.authenticate(cert.certificate_pem)
+        self.assertEqual(context.device_id, self.device["device_id"])
+        self.assertEqual(context.tenant_id, "tenant-a")
+        self.assertTrue(context.certificate_valid)
+
+    def test_renewal_supersedes_old_certificate(self):
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        first = self.ca.issue(self.device["device_id"])
+        second = self.ca.renew(self.device["device_id"], first.fingerprint_sha256)
+        with self.assertRaises(CertificateDenied):
+            self.ca.authenticate(first.certificate_pem)
+        self.assertEqual(self.ca.authenticate(second.certificate_pem).device_id,
+                         self.device["device_id"])
+        statuses = self.ca.list_status(self.device["device_id"])
+        self.assertEqual({row["status"] for row in statuses}, {"active", "superseded"})
+
+    def test_revocation_blocks_authentication(self):
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        cert = self.ca.issue(self.device["device_id"])
+        self.ca.revoke(cert.fingerprint_sha256, reason="key_compromise")
+        with self.assertRaises(CertificateDenied):
+            self.ca.authenticate(cert.certificate_pem)
+
+    def test_rejects_unbounded_ttl(self):
+        with self.assertRaises(CertificateInvalid):
+            self.ca.issue(self.device["device_id"], ttl=timedelta(days=31))
+
+    def test_second_initial_certificate_is_rejected(self):
+        self.ca.issue(self.device["device_id"])
+        with self.assertRaises(CertificateDenied):
+            self.ca.issue(self.device["device_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
