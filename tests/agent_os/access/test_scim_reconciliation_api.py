@@ -110,6 +110,24 @@ class SCIMReconciliationAPITests(unittest.TestCase):
         self.assertEqual(body_b["metrics"]["pending"], 1)
         self.assertNotEqual(body["metrics"], body_b["metrics"])
 
+    def test_metrics_health_degrades_for_expired_processing_lease(self):
+        now = int(time.time())
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE scim_role_outbox SET status='processing',lease_until=? WHERE event_id=?",
+                (now - 1, self.event_a),
+            )
+        self.store.record_reconciliation_worker_run(
+            "tenant-a", started_at=now - 1, finished_at=now,
+            attempted_count=0, succeeded_count=0, failed_count=0,
+        )
+        response, body = self._request(
+            "tenant-a", path=SCIMReconciliationAPI.METRICS_PATH,
+        )
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(body["health"], "degraded")
+        self.assertEqual(body["metrics"]["stale_processing"], 1)
+
     def test_other_tenant_cannot_observe_or_requeue_event(self):
         response, body = self._request("tenant-b", "POST", {"event_id": self.event_a})
         self.assertEqual(response["status"], 409)
