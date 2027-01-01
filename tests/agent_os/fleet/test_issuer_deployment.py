@@ -100,6 +100,16 @@ class IssuerDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(DeploymentError, "stale_rollout_generation"):
             self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
 
+    def test_same_signed_generation_repairs_locally_altered_bundle(self):
+        rollout = self.controller.create_rollout(self.bundle_path)
+        target = self.root / "nginx" / "device-issuer-bundle.pem"
+        with patch("agent_os.fleet.agent_os_fleet.issuer_bundle_agent.subprocess.run"):
+            self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
+            target.write_bytes(b"tampered local bundle")
+            repaired = self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
+        self.assertEqual(repaired["status"], "installed")
+        self.assertEqual(target.read_bytes(), self.bundle)
+
     def test_failed_reload_restores_previous_bundle_and_does_not_ack(self):
         old = b"previous trusted bundle"
         target = self.root / "nginx" / "device-issuer-bundle.pem"
