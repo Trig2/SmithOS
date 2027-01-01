@@ -13,6 +13,7 @@ from agent_os_fleet.certificates import (
 )
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
+from agent_os_fleet.issuer_trust import IssuerTrustStore, issuer_fingerprint
 
 
 class TestSigner:
@@ -145,6 +146,57 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_multi_issuer_rotation_issues_with_active_and_authenticates_overlap(self):
+        old = self.ca.issue(self.device["device_id"])
+        old_fp = issuer_fingerprint(self.signer.issuer_certificate)
+        replacement = TestSigner()
+        replacement_fp = issuer_fingerprint(replacement.issuer_certificate)
+        trust = IssuerTrustStore(
+            Path(self.temp.name) / "issuer-trust.sqlite3",
+            initial_issuer=self.signer.issuer_certificate,
+            clock=lambda: self.now,
+        )
+        staged_fp = trust.stage(
+            replacement.issuer_certificate, actor="security-admin",
+            reason="planned CA rotation",
+        )
+        self.assertEqual(staged_fp, replacement_fp)
+        trust.activate(
+            replacement_fp, actor="security-admin",
+            reason="activate replacement issuer",
+        )
+        rotated_authority = DeviceCertificateAuthority(
+            self.ca.database, self.fleet, self.signer,
+            clock=lambda: self.now, issuer_trust_store=trust,
+            issuer_signers={old_fp: self.signer, replacement_fp: replacement},
+        )
+        new = rotated_authority.renew(
+            self.device["device_id"], old.fingerprint_sha256
+        )
+        self.assertEqual(
+            x509.load_pem_x509_certificate(new.certificate_pem.encode()).issuer,
+            replacement.issuer_certificate.subject,
+        )
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        self.assertEqual(
+            rotated_authority.authenticate(old.certificate_pem).device_id,
+            self.device["device_id"],
+        )
+        self.assertEqual(
+            rotated_authority.authenticate(new.certificate_pem).device_id,
+            self.device["device_id"],
+        )
+        trust.compromise(
+            old_fp, actor="incident-commander",
+            reason="old issuer key compromised",
+        )
+        with self.assertRaises(CertificateDenied):
+            rotated_authority.authenticate(old.certificate_pem)
+        self.assertEqual(
+            rotated_authority.authenticate(new.certificate_pem).device_id,
+            self.device["device_id"],
+        )
 
     def test_issue_pending_device_then_authenticate_only_when_active(self):
         cert = self.ca.issue(self.device["device_id"])
