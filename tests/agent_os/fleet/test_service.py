@@ -149,6 +149,7 @@ class DeviceFleetServiceTests(unittest.TestCase):
 
     def test_inventory_rejects_secret_fields(self):
         _, _, device = self.enrollment(approval=False)
+        self.service.transition_device(self.admin, device["device_id"], "active")
         auth = DeviceAuthContext(
             device["device_id"], "tenant-a", device["key_thumbprint"], True
         )
