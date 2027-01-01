@@ -28,7 +28,7 @@ class SCIMAuditAPITests(unittest.TestCase):
             self.api,
             self.sessions,
             self.identity,
-            {("GET", SCIMAuditAPI.PATH): "scim.audit.read"},
+            {(method, SCIMAuditAPI.PATH): "scim.audit.read" for method in ("GET", "POST", "PUT", "PATCH", "DELETE")},
         )
         self.credentials = {}
         for tenant, principal in (("tenant-a", "admin-a"), ("tenant-b", "admin-b")):
