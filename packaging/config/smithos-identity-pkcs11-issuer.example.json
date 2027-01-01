@@ -1,0 +1,6 @@
+{
+  "openssl": "/usr/bin/openssl",
+  "provider_path": "/usr/lib/x86_64-linux-gnu/ossl-modules",
+  "openssl_config": "/etc/smithos-identity/openssl-pkcs11.cnf",
+  "key_uri": "pkcs11:token=SmithOS-Issuer;object=device-ca;type=private"
+}
