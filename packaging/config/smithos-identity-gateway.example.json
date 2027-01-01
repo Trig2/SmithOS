@@ -8,7 +8,8 @@
   "tenant_map": "/etc/smithos-identity/tenant-map.json",
   "fleet": {
     "enabled": false,
-    "certificate_authority_certificate": "/etc/smithos-identity/device-ca.pem"
+    "certificate_authority_certificate": "/etc/smithos-identity/device-ca.pem",
+    "pkcs11_issuer_config": null
   },
   "scim": {
     "enabled": false,
