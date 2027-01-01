@@ -123,3 +123,28 @@ This is an explicit interim limitation, not the final administration design.
 A production implementation must move administration onto a separately
 authenticated local IPC endpoint and eliminate direct concurrent database
 access. The CLI and configuration replacement flow remain experimental.
+
+
+## Root-authenticated administrative IPC
+
+The daemon now exposes a second, separately permissioned Unix socket at
+`/run/agent-os/access-admin.sock`. It is activated by
+`agent-os-access-admin.socket`, owned by root, and mode `0600`. The regular
+workload socket remains group-scoped and uses the workload peer resolver.
+Both descriptors are passed to the same unprivileged daemon using systemd
+socket activation and named descriptor metadata; the daemon rejects any
+unexpected descriptor count or names.
+
+The administrative protocol authenticates the connecting process with Linux
+`SO_PEERCRED` and currently accepts only UID 0. It supports delegation
+revocation and tenant-filtered audit inspection. The `agent-os-admin` CLI
+routes those operations through this socket, so neither requires stopping the
+Access service or opening its SQLite database directly.
+
+Workload provisioning, delegation issuance and policy replacement remain
+offline maintenance operations in this iteration. They still require both
+socket and service units to be stopped. In particular, the current admin IPC
+does not pretend that a caller-supplied human principal is an authenticated
+human identity. Delegation issuance over IPC is deferred until a trusted
+identity-provider adapter can establish that principal. The administrative
+socket is local-only and must never be exposed over TCP.
