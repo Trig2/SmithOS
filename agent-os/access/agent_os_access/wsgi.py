@@ -17,6 +17,7 @@ from .lifecycle import IdentityLifecycleService
 from .oidc import OIDCClient, OIDCConfig
 from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserAPI
 from .scim_audit_api import SCIMAuditAPI
+from .scim_reconciliation_api import SCIMReconciliationAPI
 from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
 
@@ -138,7 +139,12 @@ def create_application():
         service_principal_id=service_principal_id,
     )
     audit_api = SCIMAuditAPI(scim_store)
-    mounted = SCIMMountedApplication(gateway, SCIMDiscoveryAPI(), users, groups, audit_api)
+    reconciliation_api = SCIMReconciliationAPI(
+        scim_store, sessions, public_origin=config["public_origin"],
+    )
+    mounted = SCIMMountedApplication(
+        gateway, SCIMDiscoveryAPI(), users, groups, audit_api, reconciliation_api,
+    )
     return IdentityAuthorizationMiddleware(
         mounted,
         sessions,
@@ -146,6 +152,9 @@ def create_application():
         {
             (method, SCIMAuditAPI.PATH): "scim.audit.read"
             for method in ("GET", "POST", "PUT", "PATCH", "DELETE")
+        } | {
+            ("GET", SCIMReconciliationAPI.PATH): "scim.reconciliation.read",
+            ("POST", SCIMReconciliationAPI.PATH): "scim.reconciliation.manage",
         },
     )
 
