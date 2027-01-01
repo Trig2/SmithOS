@@ -39,6 +39,8 @@ test -f "$provider_module"
 softhsm2-util --init-token --free --label SmithOS --so-pin 12345678 --pin 123456
 pkcs11-tool --module "$softhsm_module" --token-label SmithOS --login --pin 123456 \
   --keypairgen --key-type EC:prime256v1 --id 01 --label smithos-device
+pkcs11-tool --module "$softhsm_module" --token-label SmithOS --login --pin 123456 \
+  --keypairgen --key-type EC:prime256v1 --id 02 --label smithos-ca
 
 printf '%s' '123456' > "$tmp/credentials/pkcs11-pin"
 chmod 600 "$tmp/credentials/pkcs11-pin"
