@@ -527,3 +527,57 @@ This is a local service-layer integration, not yet a remote administrator API,
 SCIM endpoint, or directory synchronization agent. Only trusted server-side
 administration code may call it; never expose the operation directly to
 browser-controlled request data.
+
+
+## Enterprise identity management API (experimental WSGI adapter)
+
+The `agent_os_access.management.IdentityManagementAPI` module provides a
+session-authenticated JSON management surface at
+`/admin/identity/v1`. It derives the administrator principal and tenant
+exclusively from the opaque server-side SmithOS session. It does not accept
+client-supplied tenant IDs, administrator IDs, roles, or permission claims.
+
+The adapter exposes these operations:
+
+| Request | Operation | Required SmithOS permission |
+|---|---|---|
+| GET `?resource=principals` | List tenant principals | `identity.principals.read` |
+| GET `?resource=roles` | List tenant roles and exact grants | `identity.roles.read` |
+| GET `?resource=audit` | Read tenant identity audit | `identity.audit.read` |
+| POST `principal.register` | Enroll principal in current tenant | `identity.principals.manage` |
+| POST `principal.status` | Activate/disable principal | `identity.principals.manage` |
+| POST `role.create` | Create tenant role | `identity.roles.manage` |
+| POST `role.permission.grant` / `role.permission.revoke` | Change exact permission grants | `identity.roles.manage` |
+| POST `role.assign` / `role.revoke` | Assign/revoke tenant role | `identity.assignments.manage` |
+
+Every POST requires the exact configured HTTPS Origin and the session's
+CSRF token in `X-CSRF-Token`. Request bodies are bounded to 16 KiB, must be
+JSON objects, reject duplicate keys, and reject unexpected fields. Responses
+are non-cacheable and use generic authorization errors. The adapter delegates
+each management operation to the identity service, which performs its own
+trusted administrator authorization and tenant-scoped audit.
+
+Example construction:
+
+```python
+from agent_os_access.management import IdentityManagementAPI
+from agent_os_access.lifecycle import IdentityLifecycleService
+
+management_api = IdentityManagementAPI(
+    sessions=session_service,
+    identity=identity_service,
+    lifecycle=IdentityLifecycleService(identity_service, session_service),
+    public_origin="https://console.example.com",
+)
+```
+
+Mount this WSGI application only behind the trusted TLS-terminating reverse
+proxy and the same secure session-cookie boundary as the browser gateway.
+The injected `identity_service.admin_authorizer` is the final permission
+authority and must be backed by trusted server-side policy; it must not
+authorize an administrator based on identity-provider role claims or request
+body values. The example API is a reference adapter and is not yet mounted by
+the packaged gateway service or exposed by a production management console.
+Production deployment still requires an explicit administrator bootstrap,
+step-up/MFA policy for sensitive changes, rate limits, operational monitoring,
+audit export/sealing, and external security review.

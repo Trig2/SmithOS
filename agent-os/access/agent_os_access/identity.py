@@ -357,6 +357,43 @@ class IdentityAuthorizationService:
             ).fetchall()
         return tuple(row["role_id"] for row in rows)
 
+    def list_principals(self, context: AdminContext, *, limit: int = 100) -> tuple[dict, ...]:
+        """List principals in the administrator's tenant only."""
+        self._admin(context, "identity.principals.read")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise IdentityAuthorizationError("invalid_principal_limit")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT principal_id,status,created_at,updated_at
+                FROM identity_principals WHERE tenant_id=?
+                ORDER BY principal_id LIMIT ?""",
+                (context.tenant_id, limit),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def list_role_definitions(self, context: AdminContext, *, limit: int = 100) -> tuple[dict, ...]:
+        """List tenant-local roles and their exact permission grants."""
+        self._admin(context, "identity.roles.read")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise IdentityAuthorizationError("invalid_role_limit")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT role_id,display_name,description,created_at,created_by
+                FROM identity_roles WHERE tenant_id=? ORDER BY role_id LIMIT ?""",
+                (context.tenant_id, limit),
+            ).fetchall()
+            result = []
+            for row in rows:
+                permissions = db.execute(
+                    """SELECT permission FROM identity_role_permissions
+                    WHERE tenant_id=? AND role_id=? ORDER BY permission""",
+                    (context.tenant_id, row["role_id"]),
+                ).fetchall()
+                item = dict(row)
+                item["permissions"] = tuple(p["permission"] for p in permissions)
+                result.append(item)
+        return tuple(result)
+
     def audit_events(self, context: AdminContext, *, limit: int = 100) -> tuple[dict, ...]:
         self._admin(context, "identity.audit.read")
         if not isinstance(limit, int) or not 1 <= limit <= 1000:
