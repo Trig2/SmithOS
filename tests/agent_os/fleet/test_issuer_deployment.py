@@ -80,6 +80,7 @@ class IssuerDeploymentTests(unittest.TestCase):
 
     def test_signed_rollout_installs_and_records_authenticated_ack(self):
         rollout = self.controller.create_rollout(self.bundle_path)
+        rollout = self.controller.load_rollout(rollout["rollout_id"])
         transport = LocalAuthenticatedTransport("gateway-01", self.agent, self.node_cert_fp)
         with patch("agent_os_fleet.issuer_bundle_agent.subprocess.run") as run:
             result = self.controller.dispatch(rollout, transport)
