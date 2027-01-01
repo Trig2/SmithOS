@@ -1,0 +1,10 @@
+{
+  "task_text": "Run a privileged operation",
+  "client": {
+    "platform": "linux",
+    "app_version": "0.1.0"
+  },
+  "idempotency_key": "client-request-2027-000002",
+  "principal_id": "root",
+  "role": "administrator"
+}
