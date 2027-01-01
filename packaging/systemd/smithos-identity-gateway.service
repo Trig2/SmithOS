@@ -13,7 +13,7 @@ Type=simple
 User=smithos-identity
 Group=www-data
 SupplementaryGroups=smithos-identity
-ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --timeout 30 --graceful-timeout 15 --keep-alive 5 --bind unix:/run/smithos-identity/gateway.sock --umask 007 --access-logfile - --error-logfile - --capture-output agent_os_access.wsgi:application
+ExecStart=/usr/bin/python3 -m gunicorn --workers 2 --threads 4 --timeout 30 --graceful-timeout 15 --keep-alive 5 --bind unix:/run/smithos-identity/gateway.sock --umask 007 --access-logfile - --error-logfile - --capture-output agent_os_access.wsgi:application
 WorkingDirectory=/usr/lib/agent-os/access
 Environment=PYTHONPATH=/usr/lib/agent-os/access
 Environment=SMITHOS_IDENTITY_CONFIG=/etc/smithos-identity/gateway.json
