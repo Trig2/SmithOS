@@ -37,7 +37,7 @@ class DeviceCertificateDeliveryAgent:
         challenge = self.transport.post(self.CHALLENGE_PATH, {"device_id": device_uuid})
         if not isinstance(challenge, dict) or set(challenge) != {
             "schema_version", "challenge_id", "challenge", "device_id",
-            "key_thumbprint", "expires_at",
+            "certificate_fingerprint", "key_thumbprint", "expires_at",
         }:
             raise EnrollmentProtocolError("invalid_certificate_delivery_challenge")
         try:
@@ -53,6 +53,9 @@ class DeviceCertificateDeliveryAgent:
             expires = datetime.fromisoformat(challenge["expires_at"].replace("Z", "+00:00"))
             if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
                 raise ValueError("challenge expired")
+            fingerprint = challenge["certificate_fingerprint"]
+            if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+                raise ValueError("invalid certificate fingerprint")
             thumbprint = challenge["key_thumbprint"]
             if not isinstance(thumbprint, str) or not re.fullmatch(r"[0-9a-f]{64}", thumbprint):
                 raise ValueError("invalid thumbprint")
@@ -62,14 +65,9 @@ class DeviceCertificateDeliveryAgent:
             raise EnrollmentProtocolError("invalid_certificate_delivery_challenge") from exc
 
         nonce_digest = hashlib.sha256(nonce).hexdigest()
-        # The server binds the proof to the active certificate fingerprint. The
-        # client learns that fingerprint in the challenge response in v1.1;
-        # v1.0's response intentionally does not disclose it. The signed
-        # protocol therefore uses the digest and identity fields supplied by
-        # the challenge service in a canonical v1 client message.
         message = (
-            "SmithOS-Device-Cert-Delivery-Client-v1:" + challenge_id + ":"
-            + nonce_digest + ":" + device_uuid + ":" + thumbprint
+            "SmithOS-Device-Cert-Delivery-v1:" + challenge_id + ":"
+            + nonce_digest + ":" + device_uuid + ":" + fingerprint + ":" + thumbprint
         ).encode("ascii")
         signature = base64.urlsafe_b64encode(
             self.key_provider.sign(message)
