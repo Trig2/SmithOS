@@ -154,6 +154,18 @@ class IssuerBundleRolloutStore:
             self._event(db, rollout_id, gateway, old, new, digest, "gateway:" + gateway, now)
         return self.get_target(rollout_id, gateway)
 
+    def list_pending_targets(self, gateway_identity, *, limit=20):
+        """Return bounded active rollout assignments for one authenticated gateway."""
+        gateway = self._identity(gateway_identity)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise IssuerBundleRolloutError("rollout_query_limit_invalid")
+        with self._connect() as db:
+            rows = db.execute("""SELECT r.rollout_id,r.bundle_sha256,t.state
+                FROM issuer_bundle_targets t JOIN issuer_bundle_rollouts r USING (rollout_id)
+                WHERE t.gateway_identity=? AND t.state IN ('pending','installed')
+                ORDER BY r.created_at,r.rollout_id LIMIT ?""", (gateway, limit)).fetchall()
+        return [dict(row) for row in rows]
+
     def get_target(self, rollout_id, gateway_identity):
         gateway = self._identity(gateway_identity)
         try:
