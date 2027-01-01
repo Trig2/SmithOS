@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "bootstrap/**"
+      - "fix/**"
   pull_request:
   workflow_dispatch:
 
@@ -72,6 +73,7 @@ jobs:
             .build/live-amd64/config-diagnostics.txt
             .build/live-amd64/configure.log
             .build/live-amd64/build.log
-            .build/qemu-boot.log
+            .build/qemu-console.log
+            .build/qemu-serial.log
           if-no-files-found: warn
           retention-days: 14
