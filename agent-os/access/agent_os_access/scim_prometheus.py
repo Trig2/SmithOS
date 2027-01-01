@@ -102,16 +102,16 @@ class SCIMPrometheusMetricsAPI:
             "# TYPE smithos_scim_reconciliation_worker_up gauge",
             f"smithos_scim_reconciliation_worker_up {worker_up}",
         ])
+        lines.extend([
+            "# HELP smithos_scim_reconciliation_worker_events_total Cumulative worker event results.",
+            "# TYPE smithos_scim_reconciliation_worker_events_total counter",
+        ])
         for result, key in (
             ("attempted", "worker_events_attempted_total"),
             ("succeeded", "worker_events_succeeded_total"),
             ("failed", "worker_events_failed_total"),
         ):
-            if key.endswith("_total"):
-                pass
-            lines.extend([
-                f"# HELP smithos_scim_reconciliation_worker_events_total Cumulative worker event results.",
-                f"# TYPE smithos_scim_reconciliation_worker_events_total counter",
-                f'smithos_scim_reconciliation_worker_events_total{{result="{result}"}} {metrics[key]}',
-            ])
+            lines.append(
+                f'smithos_scim_reconciliation_worker_events_total{{result="{result}"}} {metrics[key]}'
+            )
         return self._respond(start_response, HTTPStatus.OK, "\n".join(lines) + "\n")
