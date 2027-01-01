@@ -47,15 +47,28 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                 if method == "POST" and resource == "/Users":
                     return {"id": user_id}
                 if method == "GET" and resource == "/Users/" + user_id:
-                    return {"userName": next(
-                        call[3]["userName"] for call in self.calls
+                    created = next(
+                        call[3] for call in self.calls
                         if call[0] == "POST" and call[1] == "/Users"
-                    )}
+                    )
+                    return {
+                        "userName": created["userName"],
+                        "name": created["name"],
+                        "emails": created["emails"],
+                    }
                 if method == "PATCH" and resource == "/Users/" + user_id:
-                    operation = body["Operations"][0]
-                    if operation["path"] == "active":
-                        return {"active": operation["value"]}
-                    return {"displayName": operation["value"]}
+                    operations = body["Operations"]
+                    if operations[0]["path"] == "active":
+                        return {"active": operations[0]["value"]}
+                    if operations[0]["path"] == "name.givenName":
+                        return {
+                            "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
+                            "emails": [
+                                {"value": "smithos-updated@example.test", "type": "work", "primary": True},
+                                {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                            ],
+                        }
+                    return {"displayName": operations[0]["value"]}
                 if method == "POST" and resource == "/Groups":
                     return {"id": group_id, "members": body["members"]}
                 if method == "GET" and resource == "/Groups/" + group_id:
@@ -68,7 +81,17 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
         fake = FakeProbe()
         run_probe(fake, "entra")
         methods = [(method, resource) for method, resource, _, _ in fake.calls]
-        self.assertIn(("PATCH", "/Users/12345678-1234-1234-1234-123456789abc"), methods)
+        user_patches = [
+            call[3] for call in fake.calls
+            if call[0] == "PATCH" and call[1] == "/Users/12345678-1234-1234-1234-123456789abc"
+        ]
+        self.assertEqual(len(user_patches), 3)
+        profile_ops = user_patches[0]["Operations"]
+        self.assertEqual(profile_ops[0]["path"], "name.givenName")
+        self.assertEqual(profile_ops[1]["path"], 'emails[type eq "work"].value')
+        created_user = next(call[3] for call in fake.calls if call[0] == "POST" and call[1] == "/Users")
+        self.assertEqual(created_user["name"]["familyName"], "Interop Probe")
+        self.assertEqual(len(created_user["emails"]), 2)
         self.assertIn(("PATCH", "/Groups/abcdefab-cdef-abcd-efab-cdefabcdefab"), methods)
         self.assertIn(("DELETE", "/Groups/abcdefab-cdef-abcd-efab-cdefabcdefab"), methods)
         self.assertIn(("DELETE", "/Users/12345678-1234-1234-1234-123456789abc"), methods)
@@ -88,7 +111,14 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                     self.user_name = body["userName"]
                     return {"id": "12345678-1234-1234-1234-123456789abc"}
                 if method == "GET" and resource.startswith("/Users/"):
-                    return {"userName": self.user_name}
+                    return {
+                        "userName": self.user_name,
+                        "name": {"givenName": "SmithOS", "familyName": "Interop Probe"},
+                        "emails": [
+                            {"value": "smithos-probe@example.test", "type": "work", "primary": True},
+                            {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                        ],
+                    }
                 if method == "POST" and resource == "/Groups":
                     raise ProbeError("simulated group failure")
                 if method == "DELETE":
@@ -97,6 +127,14 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                     operation = body["Operations"][0]
                     if operation["path"] == "active":
                         return {"active": operation["value"]}
+                    if operation["path"] == "name.givenName":
+                        return {
+                            "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
+                            "emails": [
+                                {"value": "smithos-updated@example.test", "type": "work", "primary": True},
+                                {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                            ],
+                        }
                     return {"displayName": operation["value"]}
                 return None
 
