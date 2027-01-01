@@ -2,6 +2,8 @@
 
 from .signing import CertificateExtensionSpec, CertificateSigningAdapter, CertificateSigningRequest
 from .issuer_trust import IssuerTrustStore, issuer_fingerprint
+from .issuer_deployment import DeploymentError, IssuerDeploymentController, HTTPSIssuerDeploymentTransport
+from .issuer_bundle_agent import IssuerBundleAgent, IssuerBundleDeploymentAPI
 from .certificates import (
     CertificateDenied, CertificateInvalid, CertificateResult,
     CertificateSigner, DeviceCertificateAuthority, DeviceCertificateVerifier,
@@ -20,6 +22,8 @@ from .service import (
 __all__ = [
     "CertificateDenied", "CertificateInvalid", "CertificateResult",
     "IssuerTrustStore", "issuer_fingerprint",
+    "DeploymentError", "IssuerDeploymentController", "HTTPSIssuerDeploymentTransport",
+    "IssuerBundleAgent", "IssuerBundleDeploymentAPI",
     "CertificateExtensionSpec", "CertificateSigningAdapter", "CertificateSigningRequest",
     "CertificateSigner", "DeviceCertificateAuthority", "DeviceCertificateVerifier", "DeviceAuthContext",
     "DeviceEnrollmentAgent", "DeviceCertificateDeliveryAgent", "DeviceCertificateDeliveryAPI", "DeviceKeyProvider", "EnrollmentAgentError", "EnrollmentProtocolError", "EnrollmentResult",
