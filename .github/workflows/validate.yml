@@ -54,9 +54,20 @@ jobs:
           package="../smithos-issuer-rollout-agent_0.1.0-1_all.deb"
           test -s "$package"
           dpkg-deb --info "$package"
-          dpkg-deb --contents "$package" | grep -q 'smithos-issuer-bundle-agent.service'
-          dpkg-deb --contents "$package" | grep -q 'smithos-issuer-trust-snapshot.timer'
-          dpkg-deb --contents "$package" | grep -q 'smithos-device-agent.conf'
+          contents=$(dpkg-deb --contents "$package")
+          for artifact in \
+            smithos-issuer-trust-snapshot.service \
+            smithos-issuer-trust-snapshot.timer \
+            smithos-issuer-bundle-installer.socket \
+            smithos-issuer-bundle-installer.service \
+            smithos-issuer-bundle-agent.service \
+            smithos-issuer-bundle-agent.timer \
+            smithos-device-agent.conf \
+            smithos-issuer-bundle-agent.example.json \
+            smithos-issuer-installer.example.json \
+            issuer_bundle_privilege.py; do
+            printf '%s\\n' "$contents" | grep -q "$artifact"
+          done
   build-image:
     name: Build and boot-test Debian live image
     # This job runs only on pushes to repository branches, not on fork PR code.
