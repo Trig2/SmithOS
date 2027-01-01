@@ -153,6 +153,31 @@ class FleetInventoryAPITests(unittest.TestCase):
         response["body"]=b"".join(self.rollout_api(environ,start))
         return response
 
+    def pending_request(self, *, verified="SUCCESS", certificate=None, method="GET"):
+        environ={"REQUEST_METHOD":method,
+            "PATH_INFO":IssuerBundleRolloutAPI.PREFIX+"pending",
+            "HTTP_X_SMITHOS_CLIENT_VERIFY":verified}
+        if certificate is not None:
+            environ["HTTP_X_SMITHOS_CLIENT_CERT"]=quote(certificate,safe="")
+        response={}
+        def start(status,headers):
+            response["status"]=int(status.split()[0])
+            response["headers"]=dict(headers)
+        response["body"]=b"".join(self.rollout_api(environ,start))
+        return response
+
+    def test_pending_rollout_list_is_mtls_authenticated_and_device_scoped(self):
+        digest="d"*64
+        rollout=self.rollout_store.create(digest,[self.device["device_id"],"another-device"],actor="security-admin")
+        denied=self.pending_request(verified="NONE",certificate=self.certificate.certificate_pem)
+        self.assertEqual(denied["status"],403)
+        response=self.pending_request(certificate=self.certificate.certificate_pem)
+        self.assertEqual(response["status"],200)
+        payload=json.loads(response["body"])
+        self.assertEqual(len(payload["assignments"]),1)
+        self.assertEqual(payload["assignments"][0]["rollout_id"],rollout)
+        self.assertEqual(payload["assignments"][0]["bundle_sha256"],digest)
+
     def delivery_request(self, rollout_id, *, verified="SUCCESS", certificate=None, method="GET"):
         environ={"REQUEST_METHOD":method,
             "PATH_INFO":IssuerBundleRolloutAPI.PREFIX+rollout_id+"/bundle",
