@@ -1,0 +1,7 @@
+{
+  "openssl": "/usr/bin/openssl",
+  "provider_path": "/usr/lib/x86_64-linux-gnu/ossl-modules",
+  "openssl_config": "/etc/smithos-device-agent/openssl-pkcs11.cnf",
+  "key_uri": "pkcs11:token=SmithOS;object=smithos-device;type=private",
+  "certificate_path": "/var/lib/smithos-device-agent/device.crt"
+}
