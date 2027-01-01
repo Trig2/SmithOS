@@ -10,6 +10,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 from agent_os_fleet.certificates import (
     CertificateDenied, CertificateInvalid, DeviceCertificateAuthority,
+    DeviceCertificateVerifier,
 )
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
@@ -209,14 +210,33 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             rotated_authority.authenticate(new.certificate_pem).device_id,
             second_device["device_id"],
         )
+        # The ingress verifier has no signer and opens certificate state read-only.
+        verifier = DeviceCertificateVerifier(
+            self.ca.database, self.fleet,
+            issuer_trust_store=trust, clock=lambda: self.now,
+        )
+        self.assertEqual(
+            verifier.authenticate(old.certificate_pem).device_id,
+            self.device["device_id"],
+        )
+        self.assertEqual(
+            verifier.authenticate(new.certificate_pem).device_id,
+            second_device["device_id"],
+        )
         trust.compromise(
             old_fp, actor="incident-commander",
             reason="old issuer key compromised",
         )
         with self.assertRaises(CertificateDenied):
             rotated_authority.authenticate(old.certificate_pem)
+        with self.assertRaises(CertificateDenied):
+            verifier.authenticate(old.certificate_pem)
         self.assertEqual(
             rotated_authority.authenticate(new.certificate_pem).device_id,
+            second_device["device_id"],
+        )
+        self.assertEqual(
+            verifier.authenticate(new.certificate_pem).device_id,
             second_device["device_id"],
         )
 
