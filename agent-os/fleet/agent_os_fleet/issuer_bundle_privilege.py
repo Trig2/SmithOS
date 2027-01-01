@@ -81,7 +81,7 @@ def _trusted_fingerprints(database: str) -> set[str]:
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o022):
         raise IssuerBundlePrivilegeError("issuer_database_permissions")
-    uri = "file:" + str(resolved) + "?mode=ro"
+    uri = resolved.as_uri() + "?mode=ro"
     try:
         with sqlite3.connect(uri, uri=True, timeout=5) as db:
             rows = db.execute(
