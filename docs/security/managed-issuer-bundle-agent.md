@@ -47,6 +47,8 @@ Install the four unit files under /etc/systemd/system, ensure the smithos-device
 
 ```sh
 systemctl daemon-reload
+systemctl enable --now smithos-issuer-trust-snapshot.timer
+systemctl start smithos-issuer-trust-snapshot.service
 systemctl enable --now smithos-issuer-bundle-installer.socket
 systemctl enable --now smithos-issuer-bundle-agent.timer
 ```
@@ -60,4 +62,4 @@ The timer invokes the one-shot agent; it does not run a persistent polling daemo
 - The helper re-reads active/retiring issuer state from the root-owned trust snapshot on every installation.
 - The helper writes only the configured bundle destination and invokes only nginx -t and systemctl reload nginx with fixed argument vectors.
 - The gateway's report remains a signed-in device's assertion of local reload success. This mechanism is not remote attestation.
-- The root-owned trust snapshot publisher and freshness enforcement are outstanding prerequisites. The example path is not populated automatically. This document does not claim that an ISO or gateway image already ships these units or credentials.
+- The root-owned snapshot service is a trusted policy bridge; protect the authoritative issuer database and administrative API. These unit files are not yet claimed to be installed or enabled by the live ISO.
