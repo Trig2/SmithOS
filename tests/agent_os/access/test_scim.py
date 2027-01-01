@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -163,6 +165,30 @@ class SCIMUserAPITests(unittest.TestCase):
         self.assertEqual(patched["status"], 400)
         fetched = self.request("GET", path="/scim/v2/Users/" + resource_id)
         self.assertEqual(fetched["body"]["displayName"], "patch-atomic-user")
+
+    def test_existing_scim_database_migrates_profile_columns(self):
+        legacy_path = Path(self.temp.name) / "legacy-scim.sqlite3"
+        db = sqlite3.connect(legacy_path)
+        db.execute("""
+            CREATE TABLE scim_users (
+                resource_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+                external_id TEXT NOT NULL, user_name TEXT NOT NULL,
+                display_name TEXT NOT NULL, active INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+            )
+        """)
+        db.execute(
+            "INSERT INTO scim_users VALUES (?,?,?,?,?,?,?,?)",
+            ("12345678-1234-1234-1234-123456789abc", "tenant-a", "legacy-ext",
+             "legacy-user", "Legacy User", 1, 100, 100),
+        )
+        db.commit()
+        db.close()
+        os.chmod(legacy_path, 0o600)
+        migrated = SCIMCredentialStore(legacy_path, clock=self.clock)
+        row = migrated.get_user("tenant-a", "12345678-1234-1234-1234-123456789abc")
+        self.assertEqual(row["name_json"], "{}")
+        self.assertEqual(row["emails_json"], "[]")
 
     def test_user_name_and_emails_round_trip(self):
         created = self.request("POST", body={
