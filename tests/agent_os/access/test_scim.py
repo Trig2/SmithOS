@@ -731,3 +731,38 @@ class SCIMGroupTransactionalAuditTests(SCIMGroupAPITests):
         self.assertEqual(sorted(event["operation"] for event in group_events),
                          ["create", "delete", "patch"])
         self.assertTrue(all(event["outcome"] == "success" for event in group_events))
+
+
+class SCIMFailureAuditTests(SCIMUserAPITests):
+    def test_invalid_authenticated_mutation_is_audited_and_correlated(self):
+        result = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "failure-audit", "userName": "invalid user",
+        })
+        self.assertEqual(result["status"], 400)
+        correlation_id = result["headers"].get("X-Correlation-ID")
+        self.assertRegex(correlation_id or "", r"^[0-9a-f-]{36}$")
+        events, total = self.credentials.list_audit_events("tenant-a")
+        self.assertEqual(total, 1)
+        event = events[0]
+        self.assertEqual(event["operation"], "create")
+        self.assertEqual(event["outcome"], "invalid")
+        self.assertEqual(event["http_status"], 400)
+        self.assertEqual(event["correlation_id"], correlation_id)
+        self.assertIsNone(event["resource_id"])
+
+    def test_failed_audit_write_fails_closed_for_invalid_mutation(self):
+        db = sqlite3.connect(self.credentials.database)
+        db.execute("""
+            CREATE TRIGGER reject_failed_scim_audit BEFORE INSERT ON scim_audit_events
+            BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END
+        """)
+        db.commit()
+        db.close()
+        result = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "failure-audit-2", "userName": "invalid user",
+        })
+        self.assertEqual(result["status"], 503)
+        users, total = self.credentials.list_users("tenant-a", 1, 100)
+        self.assertEqual(total, 0)
