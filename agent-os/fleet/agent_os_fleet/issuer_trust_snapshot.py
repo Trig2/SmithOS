@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -113,12 +114,33 @@ def publish_snapshot(source: str | Path, destination: str | Path, *,
         raise
 
 
+def _source_from_gateway_config(config_path: Path) -> Path:
+    resolved = config_path.resolve(strict=True)
+    if config_path.absolute() != resolved:
+        raise IssuerTrustSnapshotError("gateway_config_symlink")
+    info = resolved.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise IssuerTrustSnapshotError("gateway_config_permissions")
+    raw = resolved.read_bytes()
+    if not 1 <= len(raw) <= 65536:
+        raise IssuerTrustSnapshotError("gateway_config_size")
+    try:
+        config = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise IssuerTrustSnapshotError("gateway_config_invalid") from exc
+    state_directory = config.get("state_directory") if isinstance(config, dict) else None
+    if not isinstance(state_directory, str) or not state_directory.startswith("/"):
+        raise IssuerTrustSnapshotError("gateway_state_directory_invalid")
+    return Path(state_directory) / "issuer-trust.sqlite3"
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", required=True)
+    parser.add_argument("--gateway-config", required=True)
     parser.add_argument("--destination", required=True)
     args = parser.parse_args()
-    print(publish_snapshot(args.source, args.destination))
+    source = _source_from_gateway_config(Path(args.gateway_config))
+    print(publish_snapshot(source, args.destination))
 
 
 if __name__ == "__main__":
