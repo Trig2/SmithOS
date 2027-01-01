@@ -2,11 +2,12 @@ import io
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from agent_os_access.identity import IdentityAuthorizationService
 from agent_os_access.lifecycle import IdentityLifecycleService
-from agent_os_access.sessions import SessionService
+from agent_os_access.sessions import SessionError, SessionService
 from agent_os_access.scim import SCIMCredentialStore, SCIMUserAPI
 
 
@@ -81,11 +82,18 @@ class SCIMUserAPITests(unittest.TestCase):
             "externalId": "okta-1", "userName": "okta-user",
         })
         resource_id = created["body"]["id"]
+        session = self.sessions.create(SimpleNamespace(
+            principal_id="okta-user", tenant_id="tenant-a",
+            issuer="https://id.example", subject="okta-user",
+            authenticated_at=int(self.clock()),
+        ))
         deleted = self.request("DELETE", path="/scim/v2/Users/" + resource_id)
         self.assertEqual(deleted["status"], 204)
         self.assertEqual(self.identity.authorize(
             tenant_id="tenant-a", principal_id="okta-user", permission="identity.roles.read"
         ).reason, "principal_disabled")
+        with self.assertRaises(SessionError):
+            self.sessions.authenticate(session.session_token)
         self.assertTrue(self.credentials.revoke(self.token))
         self.assertEqual(self.request("GET")["status"], 401)
 
