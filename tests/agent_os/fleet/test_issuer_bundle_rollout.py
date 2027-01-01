@@ -48,6 +48,19 @@ class IssuerBundleRolloutTests(unittest.TestCase):
         with self.assertRaisesRegex(IssuerBundleRolloutError, "digest"):
             self.store.create("bad", ["gateway-c"], actor="admin")
 
+    def test_pending_assignments_are_scoped_and_terminal_targets_are_excluded(self):
+        first = self.store.list_pending_targets("gateway-a")
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["rollout_id"], self.rollout)
+        self.store.report(self.rollout, gateway_identity="gateway-a",
+                          observed_sha256=self.digest, nginx_reloaded=True)
+        self.assertEqual(self.store.list_pending_targets("gateway-a"), [])
+        self.assertEqual(len(self.store.list_pending_targets("gateway-b")), 1)
+
+    def test_pending_assignment_limit_is_bounded(self):
+        with self.assertRaisesRegex(IssuerBundleRolloutError, "limit"):
+            self.store.list_pending_targets("gateway-a", limit=0)
+
     def test_convergence_requires_every_gateway_reload(self):
         for gateway in ("gateway-a", "gateway-b"):
             self.store.report(self.rollout, gateway_identity=gateway,
