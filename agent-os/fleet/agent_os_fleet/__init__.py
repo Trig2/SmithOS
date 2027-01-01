@@ -5,6 +5,7 @@ from .certificates import (
 )
 from .agent import DeviceEnrollmentAgent, DeviceKeyProvider, EnrollmentAgentError, EnrollmentProtocolError, EnrollmentResult
 from .certificate_delivery import DeviceCertificateDeliveryAgent
+from .certificate_delivery_api import DeviceCertificateDeliveryAPI
 from .transport import EnrollmentTransportError, HTTPSJSONTransport
 from .mtls_transport import MTLSJSONTransportError, OpenSSLMTLSJSONTransport
 from .inventory_api import FleetInventoryAPI
@@ -16,7 +17,7 @@ from .service import (
 __all__ = [
     "CertificateDenied", "CertificateInvalid", "CertificateResult",
     "CertificateSigner", "DeviceCertificateAuthority", "DeviceCertificateVerifier", "DeviceAuthContext",
-    "DeviceEnrollmentAgent", "DeviceCertificateDeliveryAgent", "DeviceKeyProvider", "EnrollmentAgentError", "EnrollmentProtocolError", "EnrollmentResult",
+    "DeviceEnrollmentAgent", "DeviceCertificateDeliveryAgent", "DeviceCertificateDeliveryAPI", "DeviceKeyProvider", "EnrollmentAgentError", "EnrollmentProtocolError", "EnrollmentResult",
     "EnrollmentTransportError", "HTTPSJSONTransport",
     "MTLSJSONTransportError", "OpenSSLMTLSJSONTransport",
     "DeviceFleetService", "FleetInventoryAPI", "FleetAdminContext", "FleetDenied", "FleetError",
