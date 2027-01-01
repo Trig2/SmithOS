@@ -185,6 +185,14 @@ class SCIMCredentialStore:
              resource_id, operation, outcome, http_status, correlation_id),
         )
 
+    def record_failed_mutation(self, tenant_id, credential_id, resource_type, resource_id, operation, correlation_id, status):
+        outcome = "denied" if status in (401, 403) else "conflict" if status == 409 else "invalid" if 400 <= status < 500 else "error"
+        with self._connect() as db:
+            self._insert_audit(
+                db, tenant_id, credential_id, resource_type, resource_id,
+                operation, correlation_id, outcome=outcome, http_status=status,
+            )
+
     def list_audit_events(self, tenant_id, *, start=1, count=100):
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
@@ -646,6 +654,17 @@ class SCIMUserAPI:
             tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
             correlation_id = str(uuid.uuid4())
             audit = {"credential_id": credential_id, "correlation_id": correlation_id}
+            resource_type = "User"
+            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
+            resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Users" else None
+            original_start_response = start_response
+            def correlated_start_response(status, headers, exc_info=None):
+                response_headers = list(headers)
+                response_headers.append(("X-Correlation-ID", correlation_id))
+                if exc_info is None:
+                    return original_start_response(status, response_headers)
+                return original_start_response(status, response_headers, exc_info)
+            start_response = correlated_start_response
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Users" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""), strict_parsing=False)
@@ -787,12 +806,40 @@ class SCIMUserAPI:
                 return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
             return self._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
+            if "tenant" in locals() and "audit" in locals() and operation in {"create", "replace", "patch", "delete"}:
+                try:
+                    self.credentials.record_failed_mutation(
+                        tenant, credential_id, resource_type, resource_id, operation,
+                        correlation_id, exc.status,
+                    )
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    exc = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
             return self._error(start_response, exc)
         except (ValueError, TypeError):
-            return self._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
+            error = SCIMError(400, "invalidValue", "Invalid SCIM request")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 400)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return self._error(start_response, error)
         except IdentityAuthorizationError:
-            return self._error(start_response, SCIMError(403, "forbidden", "SCIM provisioning is not authorized"))
+            error = SCIMError(403, "forbidden", "SCIM provisioning is not authorized")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 403)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return self._error(start_response, error)
         except Exception:
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 500)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
             return self._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 
 
@@ -919,6 +966,17 @@ class SCIMGroupAPI:
             tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
             correlation_id = str(uuid.uuid4())
             audit = {"credential_id": credential_id, "correlation_id": correlation_id}
+            resource_type = "Group"
+            operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
+            resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Groups" else None
+            original_start_response = start_response
+            def correlated_start_response(status, headers, exc_info=None):
+                response_headers = list(headers)
+                response_headers.append(("X-Correlation-ID", correlation_id))
+                if exc_info is None:
+                    return original_start_response(status, response_headers)
+                return original_start_response(status, response_headers, exc_info)
+            start_response = correlated_start_response
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Groups" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""))
@@ -1053,12 +1111,37 @@ class SCIMGroupAPI:
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
+            if "tenant" in locals() and "audit" in locals() and operation in {"create", "replace", "patch", "delete"}:
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, exc.status)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    exc = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
             return SCIMUserAPI._error(start_response, exc)
         except (ValueError, TypeError):
-            return SCIMUserAPI._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
+            error = SCIMError(400, "invalidValue", "Invalid SCIM request")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 400)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return SCIMUserAPI._error(start_response, error)
         except IdentityAuthorizationError:
-            return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
+            error = SCIMError(403, "forbidden", "SCIM group mapping is not authorized")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 403)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return SCIMUserAPI._error(start_response, error)
         except Exception:
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 500)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
             _LOG.exception("SCIM Group request failed")
             return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 
