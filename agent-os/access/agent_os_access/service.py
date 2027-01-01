@@ -280,6 +280,7 @@ class AccessService:
                         task_id=task_id, decision="deny", reason_code="policy_denied",
                         operation=operation,
                     )
+                    db.commit()
                     raise AccessDenied("delegation_policy_denied")
 
             now = _utcnow()
@@ -339,6 +340,7 @@ class AccessService:
                     request_id=request_id, decision="deny", reason_code="grant_expired",
                     operation=operation,
                 )
+                    db.commit()
                 raise AccessDenied("delegation_expired")
             if grant["workload_subject"] != workload.subject:
                 raise AccessDenied("workload_binding_mismatch")
@@ -371,6 +373,7 @@ class AccessService:
                     request_id=request_id, decision="deny", reason_code="scope_mismatch",
                     operation=operation,
                 )
+                    db.commit()
                 raise AccessDenied("operation_outside_delegation_scope")
             if grant["max_operations"] is not None and grant["operation_count"] >= grant["max_operations"]:
                 raise AccessDenied("delegation_operation_limit_reached")
@@ -384,6 +387,7 @@ class AccessService:
                     request_id=request_id, decision="deny", reason_code="policy_denied",
                     operation=operation,
                 )
+                    db.commit()
                 raise AccessDenied("execution_policy_denied")
 
             try:
