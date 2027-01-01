@@ -1,0 +1,40 @@
+[Unit]
+Description=SmithOS Linux Device Enrollment Agent (one-shot)
+Documentation=https://github.com/Trig2/SmithOS
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/smithos-device-agent/agent.json
+ConditionPathExists=/etc/credstore.encrypted/smithos-device-enrollment
+
+[Service]
+Type=oneshot
+User=smithos-device-agent
+Group=smithos-device-agent
+ExecStart=/usr/bin/python3 -m agent_os_fleet.agent_service enroll
+WorkingDirectory=/usr/lib/agent-os/fleet
+Environment=PYTHONPATH=/usr/lib/agent-os/fleet
+LoadCredentialEncrypted=enrollment-grant:/etc/credstore.encrypted/smithos-device-enrollment
+StateDirectory=smithos-device-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/smithos-device-agent
+TimeoutStartSec=60s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target
