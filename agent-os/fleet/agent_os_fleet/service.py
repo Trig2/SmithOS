@@ -138,12 +138,14 @@ class DeviceFleetService:
 
     def __init__(self, database: str | Path, *, clock: Callable[[], datetime] = _now,
                  grant_ttl: timedelta = timedelta(minutes=15),
-                 challenge_ttl: timedelta = timedelta(minutes=5)):
+                 challenge_ttl: timedelta = timedelta(minutes=5),
+                 certificate_database: str | Path | None = None):
         if not timedelta(seconds=30) <= grant_ttl <= timedelta(hours=24):
             raise ValueError("grant_ttl must be between 30 seconds and 24 hours")
         if not timedelta(seconds=15) <= challenge_ttl <= timedelta(minutes=10):
             raise ValueError("challenge_ttl must be between 15 seconds and 10 minutes")
         self.database = _private_database(database)
+        self.certificate_database = (str(Path(certificate_database)) if certificate_database is not None else str(Path(self.database).with_name("certificates.sqlite3")))
         self.clock = clock
         self.grant_ttl = grant_ttl
         self.challenge_ttl = challenge_ttl
@@ -323,6 +325,24 @@ class DeviceFleetService:
                 "lifecycle_state": "pending", "key_thumbprint": row["key_thumbprint"],
                 "certificate_issuance": "not_configured"}
 
+    def _has_active_certificate(self, device_id: str) -> bool:
+        certificate_path = Path(self.certificate_database)
+        if certificate_path.is_symlink() or not certificate_path.is_file():
+            return False
+        info = certificate_path.stat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077):
+            return False
+        try:
+            with sqlite3.connect(f"file:{certificate_path}?mode=ro", uri=True, timeout=2) as db:
+                row = db.execute(
+                    "SELECT 1 FROM device_certificates WHERE device_id=? AND status='active' AND not_after>? LIMIT 1",
+                    (device_id, _stamp(self.clock())),
+                ).fetchone()
+                return row is not None
+        except sqlite3.Error:
+            return False
+
     def transition_device(self, admin: FleetAdminContext, device_id: str,
                           target_state: str) -> None:
         self._admin(admin)
@@ -342,6 +362,8 @@ class DeviceFleetService:
             }
             if target_state not in allowed[current]:
                 raise FleetDenied("device_lifecycle_transition_denied")
+            if current == "pending" and target_state == "active" and not self._has_active_certificate(device_id):
+                raise FleetDenied("active_device_certificate_required")
             now = _stamp(self.clock())
             db.execute("UPDATE fleet_devices SET lifecycle_state=?,updated_at=? WHERE device_id=?",
                        (target_state, now, device_id))
