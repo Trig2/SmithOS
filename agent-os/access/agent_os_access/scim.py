@@ -154,6 +154,12 @@ class SCIMCredentialStore:
                 if row["tenant_id"] != tenant_id or row["scopes"] != scope_value or row["revoked_at"] is not None:
                     raise ValueError("scim_credential_conflict")
                 return
+            # The packaged gateway currently accepts one deployment-managed
+            # credential per configured tenant. Replacing it revokes the old one.
+            db.execute(
+                "UPDATE scim_credentials SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
+                (int(self.clock()), tenant_id),
+            )
             db.execute(
                 "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
                 (digest, tenant_id, scope_value, int(self.clock())),
