@@ -7,7 +7,8 @@
   "state_directory": "/var/lib/smithos-identity",
   "tenant_map": "/etc/smithos-identity/tenant-map.json",
   "fleet": {
-    "enabled": false
+    "enabled": false,
+    "certificate_authority_certificate": "/etc/smithos-identity/device-ca.pem"
   },
   "scim": {
     "enabled": false,
