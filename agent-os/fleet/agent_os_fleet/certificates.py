@@ -390,8 +390,11 @@ class DeviceCertificateAuthority:
         now = self.clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise CertificateInvalid("timezone_aware_clock_required")
-        not_before = now.astimezone(timezone.utc) - timedelta(seconds=30)
-        not_after = now.astimezone(timezone.utc) + ttl
+        # X.509 Time values are encoded to whole-second precision. Normalize
+        # before building either legacy or immutable-contract certificates so
+        # the authority validates exactly the validity interval that is signed.
+        not_before = (now.astimezone(timezone.utc) - timedelta(seconds=30)).replace(microsecond=0)
+        not_after = (now.astimezone(timezone.utc) + ttl).replace(microsecond=0)
         issuer = self._ensure_issuer_current()
         serial = x509.random_serial_number()
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
