@@ -706,3 +706,28 @@ class SCIMTransactionalAuditTests(SCIMUserAPITests):
         events, total = self.credentials.list_audit_events("tenant-a")
         self.assertEqual(total, 1)
         self.assertEqual(events[0]["operation"], "create")
+
+
+class SCIMGroupTransactionalAuditTests(SCIMGroupAPITests):
+    def test_group_create_patch_delete_are_audited_transactionally(self):
+        user_id = self._create_user("group-audit-external", "group.audit.user")
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "group-audit-external", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(created["status"], 201)
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        patched = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "displayName", "value": "engineering"}],
+        })
+        self.assertEqual(patched["status"], 200)
+        deleted = self.group_request("DELETE", path=group_path)
+        self.assertEqual(deleted["status"], 204)
+        events, total = self.credentials.list_audit_events("tenant-a")
+        group_events = [event for event in events if event["resource_type"] == "Group"]
+        self.assertEqual(total, 4)  # User create plus Group create, patch and delete.
+        self.assertEqual(sorted(event["operation"] for event in group_events),
+                         ["create", "delete", "patch"])
+        self.assertTrue(all(event["outcome"] == "success" for event in group_events))
