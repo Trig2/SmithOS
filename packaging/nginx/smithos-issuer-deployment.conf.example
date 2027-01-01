@@ -1,0 +1,33 @@
+# Dedicated Gateway-only endpoint for signed issuer-bundle rollouts.
+# Deploy as a separate TLS virtual host; never add this location to the browser
+# or device-ingestion virtual hosts.
+server {
+    listen 9444 ssl;
+    server_name gateway-issuer-deploy.internal;
+
+    ssl_certificate     /etc/smithos-identity/deployment-server.crt;
+    ssl_certificate_key /etc/smithos-identity/deployment-server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_client_certificate /etc/smithos-identity/controller-client-ca.pem;
+    ssl_verify_client on;
+    ssl_verify_depth 2;
+
+    client_max_body_size 1400k;
+    client_body_timeout 10s;
+
+    location = /internal/v1/issuer-bundle {
+        limit_except POST { deny all; }
+        access_log off;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # These values are overwritten by Nginx after successful mTLS
+        # verification. The WSGI agent additionally pins the controller cert.
+        proxy_set_header X-SSL-Client-Verify $ssl_client_verify;
+        proxy_set_header X-SSL-Client-Cert $ssl_client_escaped_cert;
+        proxy_pass http://unix:/run/smithos-issuer-deploy/agent.sock:;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 25s;
+        proxy_send_timeout 25s;
+        proxy_buffering off;
+    }
+}

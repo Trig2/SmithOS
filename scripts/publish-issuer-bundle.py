@@ -59,7 +59,7 @@ def build_issuer_bundle(database: str | Path, *, now=None) -> bytes:
             raise ValueError("issuer_fingerprint_mismatch")
         seen.add(actual)
         certificates.append(certificate.public_bytes(serialization.Encoding.PEM))
-    return b"".join(cert if cert.endswith(b"\\n") else cert + b"\\n"
+    return b"".join(cert if cert.endswith(b"\n") else cert + b"\n"
                     for cert in certificates)
 
 
