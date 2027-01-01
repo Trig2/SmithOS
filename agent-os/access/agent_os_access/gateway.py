@@ -178,6 +178,7 @@ class IdentityGateway:
                 return self._logout(environ, start_response)
             return self._respond(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
         except (GatewayError, OIDCError, SessionError, ValueError, TypeError):
+            self._audit("request", "denied")
             return self._respond(start_response, HTTPStatus.UNAUTHORIZED, {"error": "authentication_failed"})
 
     def _audit(self, event: str, outcome: str) -> None:
