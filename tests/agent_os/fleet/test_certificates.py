@@ -125,6 +125,7 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         issued = authority.issue(self.device["device_id"])
         certificate = x509.load_pem_x509_certificate(issued.certificate_pem.encode("ascii"))
         self.assertEqual(len(certificate.extensions), 7)
+        self.fleet.certificate_database = authority.database
         self.fleet.transition_device(self.admin, self.device["device_id"], "active")
         self.assertEqual(
             authority.authenticate(issued.certificate_pem).device_id,
