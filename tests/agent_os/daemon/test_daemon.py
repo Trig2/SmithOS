@@ -97,7 +97,7 @@ class DaemonActivationTests(unittest.TestCase):
              "workload_type": "tool_runner", "runtime_instance_id": "runtime-b"}
         ], "policy": []}))
         with self.assertRaises(ValueError):
-            _load_config(path)
+            self.load_config_as_root(path)
 
     def test_unknown_peer_uid_is_not_mapped(self):
         path = self.root / "config.json"
