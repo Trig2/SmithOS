@@ -14,6 +14,7 @@ import stat
 import sys
 
 from .ipc import UnixAccessServer
+from .admin_ipc import UnixAdminServer
 from .service import AccessService, WorkloadIdentity
 
 LOG = logging.getLogger("agent-os-access")
@@ -75,20 +76,24 @@ def _policy_evaluator(path: Path):
     return evaluate
 
 
-def _systemd_listener() -> socket.socket:
+def _systemd_listeners() -> tuple[socket.socket, socket.socket]:
     try:
         listen_pid = int(os.environ["LISTEN_PID"])
         listen_fds = int(os.environ["LISTEN_FDS"])
+        names = os.environ.get("LISTEN_FDNAMES", "").split(":")
     except (KeyError, ValueError) as exc:
         raise RuntimeError("must be started by systemd socket activation") from exc
-    if listen_pid != os.getpid() or listen_fds != 1:
-        raise RuntimeError("expected exactly one socket-activated descriptor for this process")
-    listener = socket.fromfd(3, socket.AF_UNIX, socket.SOCK_STREAM)
-    os.set_inheritable(3, False)
-    if listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 1:
-        listener.close()
-        raise RuntimeError("inherited descriptor is not a listening socket")
-    return listener
+    if listen_pid != os.getpid() or listen_fds != 2 or set(names) != {"access", "admin"}:
+        raise RuntimeError("expected named access and admin socket descriptors from systemd")
+    descriptors = {}
+    for offset, name in enumerate(names):
+        listener = socket.fromfd(3 + offset, socket.AF_UNIX, socket.SOCK_STREAM)
+        if listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 1:
+            listener.close()
+            raise RuntimeError(f"{name} descriptor is not a listening socket")
+        descriptors[name] = listener
+        os.set_inheritable(3 + offset, False)
+    return descriptors["access"], descriptors["admin"]
 
 
 def main() -> int:
@@ -100,19 +105,29 @@ def main() -> int:
     os.chmod(state_dir, 0o700)
     database = state_dir / "access.db"
     service = AccessService(database, _policy_evaluator(policy_file))
-    listener = _systemd_listener()
+    access_listener, admin_listener = _systemd_listeners()
     server = UnixAccessServer(
         "/run/agent-os/access.sock", service, _peer_resolver(peer_map),
-        listening_socket=listener,
+        listening_socket=access_listener,
     )
-    LOG.info("Agent OS Access IPC service started")
+    admin_server = UnixAdminServer(admin_listener, service)
+    import threading
+    admin_thread = threading.Thread(
+        target=admin_server.serve_forever, kwargs={"poll_interval": 0.5},
+        name="agent-os-admin-ipc", daemon=True,
+    )
+    admin_thread.start()
+    LOG.info("Agent OS Access and administrative IPC services started")
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
+        admin_server.shutdown()
+        admin_server.server_close()
+        admin_thread.join(timeout=5)
         server.server_close()
-        LOG.info("Agent OS Access IPC service stopped")
+        LOG.info("Agent OS Access services stopped")
     return 0
 
 
