@@ -45,7 +45,10 @@ class PrivilegeHelperTests(unittest.TestCase):
         fp=cert.fingerprint(hashes.SHA256()).hex()
         with sqlite3.connect(self.db) as db:
             db.execute("CREATE TABLE ca_issuers (fingerprint TEXT, certificate_pem TEXT, state TEXT)")
+            db.execute("CREATE TABLE snapshot_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("INSERT INTO ca_issuers VALUES (?,?,?)",(fp,pem,"active"))
+            db.execute("INSERT INTO snapshot_metadata VALUES ('generated_at',?)",
+                       (datetime.now(timezone.utc).isoformat().replace("+00:00","Z"),))
         self.db.chmod(0o600)
         self.bundle=cert.public_bytes(serialization.Encoding.PEM)
 
@@ -58,6 +61,13 @@ class PrivilegeHelperTests(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             db.execute("UPDATE ca_issuers SET state='compromised'")
         with self.assertRaisesRegex(IssuerBundlePrivilegeError,"empty"):
+            validate_bundle_against_registry(self.bundle,str(self.db))
+
+    def test_rejects_stale_trust_snapshot(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE snapshot_metadata SET value=? WHERE key='generated_at'",
+                ((datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat().replace("+00:00","Z"),))
+        with self.assertRaisesRegex(IssuerBundlePrivilegeError,"stale"):
             validate_bundle_against_registry(self.bundle,str(self.db))
 
     def test_rejects_database_symlink(self):
