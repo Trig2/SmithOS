@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import uuid
+from typing import Protocol
 
 from cryptography import x509
 from cryptography.x509.oid import ObjectIdentifier
@@ -88,12 +89,13 @@ class CertificateSigningRequest:
         oids = [item.oid for item in self.extensions]
         if len(oids) != len(set(oids)):
             raise ValueError("duplicate_certificate_extension_oid")
-        # Force parsing here so malformed or trailing DER cannot be deferred to
-        # an external signer implementation.
-        for item in self.extensions:
-            try:
-                x509.Extension.from_cryptography if False else None
-            except Exception as exc:  # pragma: no cover - defensive sentinel
-                raise ValueError("invalid_certificate_extension_der") from exc
         if issuer.subject != issuer.issuer:
             raise ValueError("issuer_certificate_must_be_self_issued")
+
+
+class CertificateSigningAdapter(Protocol):
+    """Opaque-key signer contract; implementations return a complete DER cert."""
+
+    def sign(self, request: CertificateSigningRequest) -> bytes:
+        """Sign the exact requested TBSCertificate without exposing issuer key bytes."""
+        ...
