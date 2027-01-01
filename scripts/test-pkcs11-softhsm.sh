@@ -83,7 +83,7 @@ if [ "$request_status" -ne 0 ]; then
   echo "CSR provider diagnostic (PIN value omitted):"
   sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/request-diagnostic.log"
 fi
-PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
+PYTHONPATH=agent-os/fleet:agent-os/access python3 - "$tmp" "$provider_module" <<'PY'
 import json
 import ssl
 import subprocess
@@ -315,6 +315,63 @@ class TokenIssuer:
         return self.adapter.sign_request(request)
 
 issuer_adapter = PKCS11CertificateSigningAdapter(ca_certificate, ca_provider)
+
+# Exercise the production gateway factory with the real SoftHSM CA object.
+# Its configuration is root-owned, while the PIN is supplied as a systemd
+# credential file and never appears in the JSON or process environment.
+from agent_os_access.pkcs11_issuer_factory import (
+    create_pkcs11_issuer_signer, PKCS11IssuerConfigurationError,
+)
+factory_credentials = root / "credentials/issuer"
+factory_credentials.mkdir(mode=0o700)
+factory_pin = factory_credentials / "pkcs11-issuer-pin"
+factory_pin.write_text("123456", encoding="ascii")
+factory_pin.chmod(0o600)
+factory_state = root / "state/factory-issuer"
+factory_config = root / "issuer-config.json"
+
+def write_factory_config(uri):
+    factory_config.write_text(json.dumps({
+        "openssl": "/usr/bin/openssl",
+        "provider_path": str(provider_module.parent),
+        "openssl_config": str(root / "openssl-pkcs11.cnf"),
+        "key_uri": uri,
+    }), encoding="utf-8")
+    factory_config.chmod(0o600)
+
+write_factory_config(ca_key_uri)
+factory_signer = create_pkcs11_issuer_signer(
+    config_path=factory_config, pin_path=factory_pin,
+    state_directory=factory_state, issuer_certificate=ca_certificate,
+)
+assert factory_signer.issuer_certificate.fingerprint(hashes.SHA256()) == ca_certificate.fingerprint(hashes.SHA256())
+# The configured device key is valid but is not the CA key; factory startup
+# must reject it before the service can accept enrollment requests.
+write_factory_config("pkcs11:token=SmithOS;object=smithos-device;type=private")
+try:
+    create_pkcs11_issuer_signer(
+        config_path=factory_config, pin_path=factory_pin,
+        state_directory=factory_state, issuer_certificate=ca_certificate,
+    )
+    raise AssertionError("factory accepted a non-issuer token key")
+except PKCS11IssuerConfigurationError:
+    pass
+# A wrong PIN must fail during factory key/certificate binding, not later
+# during the first issuance request.
+write_factory_config(ca_key_uri)
+factory_pin.write_text("999999", encoding="ascii")
+factory_pin.chmod(0o600)
+try:
+    create_pkcs11_issuer_signer(
+        config_path=factory_config, pin_path=factory_pin,
+        state_directory=factory_state, issuer_certificate=ca_certificate,
+    )
+    raise AssertionError("factory accepted an invalid token PIN")
+except PKCS11IssuerConfigurationError:
+    pass
+factory_pin.write_text("123456", encoding="ascii")
+factory_pin.chmod(0o600)
+print("Production PKCS#11 issuer factory, opaque CA key binding, wrong-key and wrong-PIN rejection passed")
 # A valid PKCS#11 key is not sufficient: it must be the key whose public
 # component is certified by this exact issuer certificate.
 try:
