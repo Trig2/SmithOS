@@ -4,7 +4,7 @@ Documentation=https://github.com/Trig2/SmithOS
 Wants=network-online.target
 After=network-online.target
 ConditionPathExists=/etc/smithos-device-agent/agent.json
-ConditionPathExists=/etc/credstore.encrypted/smithos-device-enrollment
+ConditionPathExists=/etc/credstore.encrypted/smithos-device-enrollment\nConditionPathExists=/etc/credstore.encrypted/smithos-device-pkcs11-pin
 
 [Service]
 Type=oneshot
@@ -13,7 +13,7 @@ Group=smithos-device-agent
 ExecStart=/usr/bin/python3 -m agent_os_fleet.agent_service enroll
 WorkingDirectory=/usr/lib/agent-os/fleet
 Environment=PYTHONPATH=/usr/lib/agent-os/fleet
-LoadCredentialEncrypted=enrollment-grant:/etc/credstore.encrypted/smithos-device-enrollment
+LoadCredentialEncrypted=enrollment-grant:/etc/credstore.encrypted/smithos-device-enrollment\nLoadCredentialEncrypted=pkcs11-pin:/etc/credstore.encrypted/smithos-device-pkcs11-pin
 StateDirectory=smithos-device-agent
 StateDirectoryMode=0700
 UMask=0077
