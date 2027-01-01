@@ -1,8 +1,7 @@
-"""Tenant-scoped SCIM 2.0 User provisioning adapter.
+"""Tenant-scoped SCIM 2.0 User and Group provisioning adapters.
 
-This adapter intentionally supports the SCIM User resource only. SCIM credentials
-are opaque bearer secrets stored as SHA-256 digests; group-to-role mapping is not
-implicit and is handled by a separately configured policy integration.
+SCIM credentials are opaque bearer secrets stored as SHA-256 digests. Group-to-role
+mapping is deployment-owned and never inferred from untrusted SCIM resource payloads.
 """
 from __future__ import annotations
 
