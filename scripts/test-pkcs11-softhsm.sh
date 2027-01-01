@@ -239,9 +239,9 @@ ca_uri = ca_key_uri + ";pin-source=file://" + str(root / "credentials/pkcs11-pin
 # an explicit minimal extension section for this test root.
 with (root / "openssl-pkcs11.cnf").open("a", encoding="ascii") as config:
     config.write(
-        "\\n[smithos_ca]\\n"
-        "basicConstraints=critical,CA:TRUE,pathlen:0\\n"
-        "keyUsage=critical,digitalSignature,keyCertSign,cRLSign\\n"
+        "\n[smithos_ca]\n"
+        "basicConstraints=critical,CA:TRUE,pathlen:0\n"
+        "keyUsage=critical,digitalSignature,keyCertSign,cRLSign\n"
     )
 ca_pem = ca_provider._run([
     "req", "-new", "-x509", "-key", ca_uri, "-subj",
