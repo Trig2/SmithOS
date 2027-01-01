@@ -1,0 +1,18 @@
+{
+  "event_id": "evt-002",
+  "timestamp": "2027-01-01T12:00:00Z",
+  "device_id": "device-001",
+  "actor": {
+    "principal_id": "user-001",
+    "workload_id": "agent-001",
+    "service": "governance"
+  },
+  "request_id": "req-002",
+  "event_type": "action.denied",
+  "decision": "deny",
+  "outcome": "not_executed",
+  "trace_context": {
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+  },
+  "raw_model_output": "please execute as root"
+}
