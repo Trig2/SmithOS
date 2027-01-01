@@ -1,7 +1,10 @@
 # Authenticated issuer-bundle delivery
 
-The dedicated device mTLS virtual host serves an enrolled gateway's pinned
-issuer bundle at:
+The dedicated device mTLS virtual host exposes an authenticated pending-assignment poll and serves an enrolled gateway's pinned issuer bundle. The gateway first calls:
+
+`GET /fleet-mtls/v1/issuer-bundle-rollouts/pending`
+
+The response contains at most 20 assignments for the identity derived from the verified client certificate. Only `pending` and `installed` targets are returned. The gateway then downloads each assigned bundle at:
 
 `GET /fleet-mtls/v1/issuer-bundle-rollouts/{rollout_id}/bundle`
 
@@ -36,7 +39,6 @@ connection. The normal browser identity host continues to return 404 for all
    connection, validates and installs it with `NginxIssuerBundleInstaller`,
    then reports the observed digest and reload result.
 
-The endpoint does not create rollouts, choose targets, or perform gateway-side
-installation. The delivery path is authenticated and target-scoped, but a
+The endpoints do not create rollouts or choose targets. The gateway's `IssuerBundleDeliveryAgent.run_pending()` polls the assignment list, verifies each bundle against the assigned SHA-256 digest before installation, and processes the rollout. The delivery path is authenticated and target-scoped, but a
 gateway's report that it installed/reloaded the bundle is still a device
 assertion; it is not remote attestation or independent proof of Nginx health.
