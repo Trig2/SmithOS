@@ -85,6 +85,7 @@ PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import subprocess
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -95,6 +96,18 @@ from smithos_device_keystore_pkcs11 import PKCS11DeviceKeyProvider
 
 root = Path(sys.argv[1])
 provider_module = Path(sys.argv[2])
+
+def diagnostic_runner(argv, **kwargs):
+    # Preserve the production adapter's minimal environment and arguments,
+    # but capture stderr in CI so a failing OpenSSL operation is diagnosable.
+    kwargs["stderr"] = subprocess.PIPE
+    result = subprocess.run(argv, **kwargs)
+    if result.returncode:
+        print("OpenSSL adapter command failed:", " ".join(argv[:8]), file=sys.stderr)
+        diagnostic = result.stderr.decode("utf-8", "replace") if result.stderr else ""
+        print(diagnostic[:4096], file=sys.stderr)
+    return result
+
 provider = PKCS11DeviceKeyProvider(
     openssl=Path("/usr/bin/openssl"),
     provider_path=provider_module.parent,
@@ -102,6 +115,7 @@ provider = PKCS11DeviceKeyProvider(
     key_uri="pkcs11:token=SmithOS;object=smithos-device;type=private",
     certificate_path=root / "state/device.crt",
     pin_path=root / "credentials/pkcs11-pin",
+    runner=diagnostic_runner,
 )
 
 csr_pem = provider.create_csr(device_label="softhsm-ci")
