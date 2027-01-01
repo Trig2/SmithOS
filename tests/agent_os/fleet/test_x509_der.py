@@ -21,16 +21,16 @@ class X509DEREncodingTests(unittest.TestCase):
         self.name = bytes.fromhex("300c310a300806035504030c0178")
         self.algorithm = bytes.fromhex("300506032b6570")
         self.now = datetime(2027, 1, 1, tzinfo=timezone.utc)
-        self.extension = CertificateExtensionSpec("1.2.3.4", False, b"\\x04\\x01x")
+        self.extension = CertificateExtensionSpec("1.2.3.4", False, b"\x04\x01x")
 
     def test_der_length_boundaries(self):
-        self.assertEqual(encode_length(127), b"\\x7f")
-        self.assertEqual(encode_length(128), b"\\x81\\x80")
-        self.assertEqual(encode_length(256), b"\\x82\\x01\\x00")
+        self.assertEqual(encode_length(127), b"\x7f")
+        self.assertEqual(encode_length(128), b"\x81\x80")
+        self.assertEqual(encode_length(256), b"\x82\x01\x00")
 
     def test_integer_is_positive_and_minimal(self):
-        self.assertEqual(encode_integer(127), b"\\x02\\x01\\x7f")
-        self.assertEqual(encode_integer(128), b"\\x02\\x02\\x00\\x80")
+        self.assertEqual(encode_integer(127), b"\x02\x01\x7f")
+        self.assertEqual(encode_integer(128), b"\x02\x02\x00\x80")
         with self.assertRaises(DEREncodingError):
             encode_integer(-1)
 
@@ -41,10 +41,10 @@ class X509DEREncodingTests(unittest.TestCase):
             encode_oid("1.02.3")
 
     def test_bit_string_unused_bits_are_zero(self):
-        self.assertEqual(encode_bit_string(b"\\x80", unused_bits=7),
-                         b"\\x03\\x02\\x07\\x80")
+        self.assertEqual(encode_bit_string(b"\x80", unused_bits=7),
+                         b"\x03\x02\x07\x80")
         with self.assertRaises(DEREncodingError):
-            encode_bit_string(b"\\x81", unused_bits=7)
+            encode_bit_string(b"\x81", unused_bits=7)
 
     def test_tbs_certificate_is_parseable_and_preserves_exact_tbs_bytes(self):
         not_after = datetime(2027, 1, 8, tzinfo=timezone.utc)
@@ -59,7 +59,7 @@ class X509DEREncodingTests(unittest.TestCase):
             extensions=(self.extension,),
         )
         certificate_der = encode_sequence(
-            tbs, self.algorithm, encode_bit_string(b"\\x00" * 64),
+            tbs, self.algorithm, encode_bit_string(b"\x00" * 64),
         )
         certificate = x509.load_der_x509_certificate(certificate_der)
         self.assertEqual(certificate.tbs_certificate_bytes, tbs)
@@ -70,7 +70,7 @@ class X509DEREncodingTests(unittest.TestCase):
     def test_rejects_non_sequence_algorithm_and_name_inputs(self):
         with self.assertRaisesRegex(DEREncodingError, "signature_algorithm_must_be_der_sequence"):
             encode_tbs_certificate(
-                serial_number=1, signature_algorithm_der=b"\\x05\\x00",
+                serial_number=1, signature_algorithm_der=b"\x05\x00",
                 issuer_name_der=self.name, not_before=self.now,
                 not_after=datetime(2027, 1, 2, tzinfo=timezone.utc),
                 subject_name_der=self.name, subject_public_key_info_der=self.spki,
