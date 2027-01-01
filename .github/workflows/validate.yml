@@ -66,7 +66,7 @@ jobs:
             smithos-issuer-bundle-agent.example.json \
             smithos-issuer-installer.example.json \
             issuer_bundle_privilege.py; do
-            printf '%s\\n' "$contents" | grep -q "$artifact"
+            printf '%s\n' "$contents" | grep -q "$artifact"
           done
   build-image:
     name: Build and boot-test Debian live image
