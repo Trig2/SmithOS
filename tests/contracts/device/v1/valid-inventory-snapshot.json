@@ -1,0 +1,11 @@
+{
+  "schema_version":"1.0",
+  "device_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "sequence":1,
+  "collected_at":"2027-01-01T12:00:00Z",
+  "agent_version":"0.1.0",
+  "platform":"smithos-linux",
+  "hardware":{"architecture":"x86_64","logical_cpu_count":8,"memory_bytes":17179869184,"storage_capacity_bytes":512110190592},
+  "software":{"os_release":"SmithOS 0.1","os_build":"2027.01","installed_packages":[{"name":"agent-os","version":"0.1.0"}]},
+  "health":{"agent_status":"healthy","last_boot_at":"2027-01-01T08:00:00Z","reported_capabilities":["inventory.read","policy.receive"]}
+}
