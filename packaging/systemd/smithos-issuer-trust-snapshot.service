@@ -27,5 +27,4 @@ RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadOnlyPaths=/etc/smithos-identity/gateway.json /var/lib/smithos-identity
 ReadWritePaths=/etc/smithos-device-agent
