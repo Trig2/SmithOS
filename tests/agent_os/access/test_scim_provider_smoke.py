@@ -61,11 +61,16 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                     if operations[0]["path"] == "active":
                         return {"active": operations[0]["value"]}
                     if operations[0]["path"] == "name.givenName":
+                        created = next(
+                            call[3] for call in self.calls
+                            if call[0] == "POST" and call[1] == "/Users"
+                        )
+                        work_update = operations[1]["value"]
                         return {
                             "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
                             "emails": [
-                                {"value": "smithos-updated@example.test", "type": "work", "primary": True},
-                                {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                                {"value": work_update, "type": "work", "primary": True},
+                                created["emails"][1],
                             ],
                         }
                     return {"displayName": operations[0]["value"]}
@@ -128,11 +133,12 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
                     if operation["path"] == "active":
                         return {"active": operation["value"]}
                     if operation["path"] == "name.givenName":
+                        created_email = "smithos-probe-" + self.user_name.rsplit("-", 1)[-1] + "@example.test"
                         return {
                             "name": {"givenName": "SmithOS Updated", "familyName": "Interop Probe"},
                             "emails": [
-                                {"value": "smithos-updated@example.test", "type": "work", "primary": True},
-                                {"value": "smithos-home@example.test", "type": "home", "primary": False},
+                                {"value": operations[1]["value"], "type": "work", "primary": True},
+                                {"value": "smithos-home-" + self.user_name.rsplit("-", 1)[-1] + "@example.test", "type": "home", "primary": False},
                             ],
                         }
                     return {"displayName": operation["value"]}
@@ -141,6 +147,7 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
         fake = FailingProbe()
         with self.assertRaises(ProbeError):
             run_probe(fake, "entra")
+        self.assertIn(("POST", "/Groups"), fake.calls)
         self.assertIn(("DELETE", "/Users/12345678-1234-1234-1234-123456789abc"), fake.calls)
 
     def test_probe_rejects_invalid_timeout(self):
