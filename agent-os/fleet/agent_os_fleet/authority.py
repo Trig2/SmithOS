@@ -127,6 +127,22 @@ class DeviceCertificateAuthority:
     def issue_for_active_device(
         self, admin: FleetAdminContext, fleet: DeviceFleetService, device_id: str
     ) -> dict:
+        return self._issue_for_active_device(admin, fleet, device_id)
+
+    def rotate_for_active_device(
+        self, admin: FleetAdminContext, fleet: DeviceFleetService,
+        device_id: str, *, supersedes_serial: str,
+    ) -> dict:
+        if not isinstance(supersedes_serial, str) or not supersedes_serial.isalnum():
+            raise FleetInvalid("invalid_certificate_serial")
+        return self._issue_for_active_device(
+            admin, fleet, device_id, supersedes_serial=supersedes_serial.lower()
+        )
+
+    def _issue_for_active_device(
+        self, admin: FleetAdminContext, fleet: DeviceFleetService, device_id: str,
+        *, supersedes_serial: str | None = None,
+    ) -> dict:
         self._admin(admin)
         if not isinstance(fleet, DeviceFleetService):
             raise FleetInvalid("fleet_service_required")
@@ -186,6 +202,16 @@ class DeviceCertificateAuthority:
         pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
         serial_hex = format(serial, "x")
         with self._connect() as db:
+            if supersedes_serial is not None:
+                old = db.execute("""SELECT 1 FROM device_certificates
+                    WHERE serial_hex=? AND tenant_id=? AND device_id=? AND revoked_at IS NULL""",
+                    (supersedes_serial, admin.tenant_id, device_id)).fetchone()
+                if not old:
+                    raise FleetDenied("certificate_to_rotate_not_found")
+                db.execute("""UPDATE device_certificates SET revoked_at=?,
+                    revocation_reason='superseded'
+                    WHERE serial_hex=? AND tenant_id=? AND device_id=? AND revoked_at IS NULL""",
+                    (_stamp(now), supersedes_serial, admin.tenant_id, device_id))
             db.execute("""INSERT INTO device_certificates
                 VALUES (?,?,?,?,?,?,NULL,NULL)""",
                 (serial_hex, admin.tenant_id, device_id, thumbprint,
@@ -196,6 +222,7 @@ class DeviceCertificateAuthority:
             "key_thumbprint": thumbprint,
             "not_after": _stamp(not_after),
             "issuer": self.ca_certificate.subject.rfc4514_string(),
+            "supersedes_serial": supersedes_serial,
         }
 
     def revoke_device(self, admin: FleetAdminContext, fleet: DeviceFleetService,
