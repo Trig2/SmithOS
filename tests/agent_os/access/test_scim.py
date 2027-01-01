@@ -639,7 +639,7 @@ class SCIMFilteredEmailPatchTests(SCIMUserAPITests):
             "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
             "Operations": [{
                 "op": "replace", "path": 'emails[type eq "work"].value',
-                "value": "bad\\nemail@example.test",
+                "value": "bad\nemail@example.test",
             }],
         })
         self.assertEqual(invalid["status"], 400)
