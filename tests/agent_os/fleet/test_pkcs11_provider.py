@@ -41,7 +41,8 @@ class PKCS11ProviderTests(unittest.TestCase):
         self.temp.cleanup()
 
     def fake_runner(self, argv, **kwargs):
-        command_index = next(i for i, value in enumerate(argv) if value in {"pkey", "req", "dgst"})\n        command = argv[command_index:]
+        command_index = next(i for i, value in enumerate(argv) if value in {"pkey", "req", "dgst"})
+        command = argv[command_index:]
         if command[0] == "pkey":
             return SimpleNamespace(returncode=0, stdout=self.public_der)
         if command[0] == "req":
