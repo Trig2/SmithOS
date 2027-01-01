@@ -92,9 +92,9 @@ class OpenSSLMTLSJSONTransport:
             raise ValueError("invalid expected content type")
         host_header = self.hostname if self.port == 443 else f"{self.hostname}:{self.port}"
         request = (
-            f"GET {path} HTTP/1.1\\r\\nHost: {host_header}\\r\\n"
-            f"Accept: {content_type}\\r\\nCache-Control: no-store\\r\\n"
-            "Connection: close\\r\\n\\r\\n"
+            f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\n"
+            f"Accept: {content_type}\r\nCache-Control: no-store\r\n"
+            "Connection: close\r\n\r\n"
         ).encode("ascii")
         uri = self.key_uri + ";pin-source=" + quote(self.pin_path.as_uri(), safe="/:")
         argv = [
@@ -121,12 +121,12 @@ class OpenSSLMTLSJSONTransport:
             raise MTLSJSONTransportError("mtls_transport_failed")
         if len(raw) > maximum_bytes + 8192:
             raise MTLSJSONTransportError("mtls_response_too_large")
-        head, separator, body = raw.partition(b"\\r\\n\\r\\n")
+        head, separator, body = raw.partition(b"\r\n\r\n")
         if not separator:
             raise MTLSJSONTransportError("mtls_http_response_invalid")
         try:
-            lines = head.decode("iso-8859-1").split("\\r\\n")
-            status = re.fullmatch(r"HTTP/1\\.[01] ([0-9]{3})(?: .*)?", lines[0])
+            lines = head.decode("iso-8859-1").split("\r\n")
+            status = re.fullmatch(r"HTTP/1\.[01] ([0-9]{3})(?: .*)?", lines[0])
             if not status or int(status.group(1)) != 200:
                 raise ValueError("status")
             headers = {}
