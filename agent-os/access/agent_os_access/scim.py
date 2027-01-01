@@ -1111,9 +1111,9 @@ class SCIMGroupAPI:
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
-            if "tenant" in locals() and "audit" in locals() and operation in {"create", "replace", "patch", "delete"}:
+            if "tenant" in locals() and "audit" in locals() and audit_operation in {"create", "replace", "patch", "delete"}:
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, exc.status)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, exc.status)
                 except Exception:
                     _LOG.error("SCIM Group failure audit write failed")
                     exc = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
@@ -1122,7 +1122,7 @@ class SCIMGroupAPI:
             error = SCIMError(400, "invalidValue", "Invalid SCIM request")
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 400)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 400)
                 except Exception:
                     _LOG.error("SCIM Group failure audit write failed")
                     error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
@@ -1131,7 +1131,7 @@ class SCIMGroupAPI:
             error = SCIMError(403, "forbidden", "SCIM group mapping is not authorized")
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 403)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 403)
                 except Exception:
                     _LOG.error("SCIM Group failure audit write failed")
                     error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
@@ -1139,7 +1139,7 @@ class SCIMGroupAPI:
         except Exception:
             if "tenant" in locals() and "audit" in locals():
                 try:
-                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, operation, correlation_id, 500)
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 500)
                 except Exception:
                     _LOG.error("SCIM Group failure audit write failed")
             _LOG.exception("SCIM Group request failed")
