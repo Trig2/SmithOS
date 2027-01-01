@@ -18,6 +18,7 @@ from .oidc import OIDCClient, OIDCConfig
 from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserAPI
 from .scim_audit_api import SCIMAuditAPI
 from .scim_reconciliation_api import SCIMReconciliationAPI
+from .scim_prometheus import SCIMPrometheusMetricsAPI
 from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
 
@@ -142,8 +143,14 @@ def create_application():
     reconciliation_api = SCIMReconciliationAPI(
         scim_store, sessions, public_origin=config["public_origin"],
     )
+    metrics_secret = _read_credential("scim-metrics-token", required=False)
+    metrics_api = (
+        SCIMPrometheusMetricsAPI(scim_store, tenant_id, metrics_secret.decode("ascii"))
+        if metrics_secret else None
+    )
     mounted = SCIMMountedApplication(
-        gateway, SCIMDiscoveryAPI(), users, groups, audit_api, reconciliation_api,
+        gateway, SCIMDiscoveryAPI(), users, groups, audit_api,
+        reconciliation_api, metrics_api,
     )
     return IdentityAuthorizationMiddleware(
         mounted,
