@@ -128,6 +128,23 @@ class CertificateDeliveryAgentTests(unittest.TestCase):
             agent.retrieve_and_install(self.device_id)
         self.assertIsNone(self.provider.installed)
 
+    def test_certificate_must_match_fingerprint_bound_into_challenge(self):
+        class SubstitutedCertificateTransport(DeliveryTransport):
+            def post(self, path, payload):
+                result = super().post(path, payload)
+                if path.endswith("/challenge"):
+                    result["certificate_fingerprint"] = "0" * 64
+                return result
+        transport = SubstitutedCertificateTransport(
+            self.provider, self.issuer, self.transport.issuer_key, self.device_id
+        )
+        agent = DeviceCertificateDeliveryAgent(
+            self.provider, transport, trusted_issuer=self.issuer
+        )
+        with self.assertRaises(EnrollmentProtocolError):
+            agent.retrieve_and_install(self.device_id)
+        self.assertIsNone(self.provider.installed)
+
 
 if __name__ == "__main__":
     unittest.main()
