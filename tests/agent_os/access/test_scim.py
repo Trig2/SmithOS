@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agent_os_access.identity import IdentityAuthorizationService
 from agent_os_access.lifecycle import IdentityLifecycleService
+from agent_os_access.sessions import SessionService
 from agent_os_access.scim import SCIMCredentialStore, SCIMUserAPI
 
 
@@ -22,7 +23,8 @@ class SCIMUserAPITests(unittest.TestCase):
             ),
             clock=self.clock,
         )
-        self.lifecycle = IdentityLifecycleService(self.identity, _NoSessions())
+        self.sessions = SessionService(root / "sessions.sqlite3", clock=self.clock)
+        self.lifecycle = IdentityLifecycleService(self.identity, self.sessions)
         self.credentials = SCIMCredentialStore(root / "scim.sqlite3", clock=self.clock)
         self.token = self.credentials.issue("tenant-a")
         self.api = SCIMUserAPI(self.credentials, self.identity, self.lifecycle)
@@ -118,11 +120,6 @@ class SCIMUserAPITests(unittest.TestCase):
             "Operations": [{"op": "add", "path": "roles", "value": ["admin"]}],
         })
         self.assertEqual(response["status"], 400)
-
-
-class _NoSessions:
-    def revoke_principal(self, tenant_id, principal_id):
-        return 0
 
 
 if __name__ == "__main__":
