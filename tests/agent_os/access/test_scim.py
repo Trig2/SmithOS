@@ -645,3 +645,64 @@ class SCIMFilteredEmailPatchTests(SCIMUserAPITests):
         self.assertEqual(invalid["status"], 400)
         fetched = self.request("GET", path=path)
         self.assertEqual(fetched["body"]["emails"][0]["value"], "work@example.test")
+
+
+
+class SCIMTransactionalAuditTests(SCIMUserAPITests):
+    def test_successful_user_mutations_create_pii_minimizing_events(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "audit-external-secret", "userName": "audit.user",
+            "displayName": "Private Example",
+            "emails": [{"value": "private@example.test", "type": "work"}],
+        })
+        self.assertEqual(created["status"], 201)
+        resource_id = created["body"]["id"]
+        patched = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "displayName", "value": "Changed Private"}],
+        })
+        self.assertEqual(patched["status"], 200)
+        events, total = self.credentials.list_audit_events("tenant-a")
+        self.assertEqual(total, 2)
+        self.assertEqual([event["operation"] for event in events], ["create", "patch"])
+        self.assertTrue(all(event["outcome"] == "success" for event in events))
+        self.assertTrue(all(event["resource_type"] == "User" for event in events))
+        self.assertTrue(all(event["credential_id"] for event in events))
+        serialized = json.dumps(events)
+        for sensitive in ("private@example.test", "Private Example", "Changed Private",
+                          "audit-external-secret", self.token):
+            self.assertNotIn(sensitive, serialized)
+        other, other_total = self.credentials.list_audit_events("tenant-b")
+        self.assertEqual(other, ())
+        self.assertEqual(other_total, 0)
+
+    def test_audit_insert_failure_rolls_back_resource_update(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "audit-rollback", "userName": "audit.rollback",
+        })
+        resource_id = created["body"]["id"]
+        original = self.credentials.get_user("tenant-a", resource_id)
+        credential_id = self.credentials.authenticate_with_id(self.token, "scim.write")[1]
+        db = sqlite3.connect(self.credentials.database)
+        db.execute("""
+            CREATE TRIGGER reject_scim_audit BEFORE INSERT ON scim_audit_events
+            BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END
+        """)
+        db.commit()
+        db.close()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.credentials.update_user(
+                "tenant-a", resource_id, original["user_name"], "Must Roll Back",
+                True, {}, [], audit={
+                    "credential_id": credential_id,
+                    "correlation_id": "12345678-1234-4234-8234-123456789abc",
+                    "operation": "replace",
+                },
+            )
+        after = self.credentials.get_user("tenant-a", resource_id)
+        self.assertEqual(after["display_name"], original["display_name"])
+        events, total = self.credentials.list_audit_events("tenant-a")
+        self.assertEqual(total, 1)
+        self.assertEqual(events[0]["operation"], "create")
