@@ -120,6 +120,28 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         with self.assertRaises(FleetDenied):
             self.ca.issue_for_active_device(other, self.fleet, self.device["device_id"])
 
+
+    def test_rotation_revokes_old_certificate_atomically(self):
+        old = self.ca.issue_for_active_device(self.admin, self.fleet, self.device["device_id"])
+        new = self.ca.rotate_for_active_device(
+            self.admin, self.fleet, self.device["device_id"],
+            supersedes_serial=old["serial_number"],
+        )
+        self.assertEqual(new["supersedes_serial"], old["serial_number"])
+        with self.assertRaises(FleetDenied):
+            self.ca.verify_device_certificate(old["certificate_pem"], self.fleet)
+        self.assertEqual(
+            self.ca.verify_device_certificate(new["certificate_pem"], self.fleet).device_id,
+            self.device["device_id"],
+        )
+
+    def test_rotation_cannot_revoke_another_devices_certificate(self):
+        with self.assertRaises(FleetDenied):
+            self.ca.rotate_for_active_device(
+                self.admin, self.fleet, self.device["device_id"],
+                supersedes_serial="deadbeef",
+            )
+
     def test_wrong_ca_password_fails_closed(self):
         with self.assertRaises(Exception):
             DeviceCertificateAuthority(
