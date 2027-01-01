@@ -274,6 +274,70 @@ class DeviceCertificateAuthority:
         return DeviceAuthContext(row["device_id"], device["tenant_id"],
                                  device_key_thumbprint, True)
 
+    @staticmethod
+    def _validate_issued_certificate(certificate: x509.Certificate, *,
+                                     issuer: x509.Certificate,
+                                     subject: x509.Name,
+                                     public_key,
+                                     serial: int,
+                                     not_before: datetime,
+                                     not_after: datetime,
+                                     device_id: str) -> None:
+        """Reject signer output that differs from the exact SmithOS leaf profile."""
+        if (certificate.issuer != issuer.subject
+                or certificate.subject != subject
+                or certificate.serial_number != serial
+                or _spki_thumbprint(certificate.public_key()) != _spki_thumbprint(public_key)):
+            raise CertificateDenied("signer_returned_unexpected_certificate")
+        issued_before = certificate.not_valid_before.replace(tzinfo=timezone.utc)
+        issued_after = certificate.not_valid_after.replace(tzinfo=timezone.utc)
+        if (issued_before != not_before.replace(microsecond=0)
+                or issued_after != not_after.replace(microsecond=0)):
+            raise CertificateDenied("signer_returned_unexpected_validity")
+        try:
+            extensions = {item.oid: item for item in certificate.extensions}
+            constraints = extensions[x509.ExtensionOID.BASIC_CONSTRAINTS]
+            usage = extensions[x509.ExtensionOID.KEY_USAGE]
+            eku = extensions[x509.ExtensionOID.EXTENDED_KEY_USAGE]
+            sans = extensions[x509.ExtensionOID.SUBJECT_ALTERNATIVE_NAME]
+            ski = extensions[x509.ExtensionOID.SUBJECT_KEY_IDENTIFIER]
+            aki = extensions[x509.ExtensionOID.AUTHORITY_KEY_IDENTIFIER]
+            device_extension = extensions[DEVICE_ID_OID]
+        except (KeyError, x509.ExtensionNotFound) as exc:
+            raise CertificateDenied("signer_returned_incomplete_certificate_profile") from exc
+        expected_oids = {
+            x509.ExtensionOID.BASIC_CONSTRAINTS,
+            x509.ExtensionOID.KEY_USAGE,
+            x509.ExtensionOID.EXTENDED_KEY_USAGE,
+            x509.ExtensionOID.SUBJECT_ALTERNATIVE_NAME,
+            x509.ExtensionOID.SUBJECT_KEY_IDENTIFIER,
+            x509.ExtensionOID.AUTHORITY_KEY_IDENTIFIER,
+            DEVICE_ID_OID,
+        }
+        if set(extensions) != expected_oids:
+            raise CertificateDenied("signer_returned_unexpected_certificate_extensions")
+        key_usage = usage.value
+        expected_uri = DEVICE_URI_PREFIX + device_id
+        expected_aki = x509.AuthorityKeyIdentifier.from_issuer_public_key(
+            issuer.public_key()
+        ).key_identifier
+        if (not constraints.critical or constraints.value.ca
+                or constraints.value.path_length is not None
+                or not usage.critical or not key_usage.digital_signature
+                or key_usage.content_commitment or key_usage.key_encipherment
+                or key_usage.data_encipherment or key_usage.key_agreement
+                or key_usage.key_cert_sign or key_usage.crl_sign
+                or eku.critical or list(eku.value) != [ExtendedKeyUsageOID.CLIENT_AUTH]
+                or sans.critical
+                or sans.value.get_values_for_type(x509.UniformResourceIdentifier) != [expected_uri]
+                or ski.critical
+                or ski.value.digest != x509.SubjectKeyIdentifier.from_public_key(public_key).digest
+                or aki.critical or aki.value.key_identifier != expected_aki
+                or device_extension.critical
+                or not isinstance(device_extension.value, x509.UnrecognizedExtension)
+                or device_extension.value.value != device_id.encode("ascii")):
+            raise CertificateDenied("signer_returned_unexpected_certificate_profile")
+
     def issue(self, device_id: str, *, ttl: timedelta | None = None,
               _replacing: str | None = None) -> CertificateResult:
         """Issue a certificate; _replacing is reserved for atomic renewal."""
@@ -316,11 +380,14 @@ class DeviceCertificateAuthority:
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
             .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, device_uuid.encode("ascii")), critical=False))
         certificate = self.signer.sign(builder)
-        if certificate.issuer != issuer.subject or certificate.subject != subject:
-            raise CertificateDenied("signer_returned_unexpected_certificate")
+        if not isinstance(certificate, x509.Certificate):
+            raise CertificateDenied("signer_returned_invalid_certificate")
+        self._validate_issued_certificate(
+            certificate, issuer=issuer, subject=subject, public_key=public_key,
+            serial=serial, not_before=not_before, not_after=not_after,
+            device_id=device_uuid,
+        )
         _verify_signature(certificate, issuer.public_key())
-        if _spki_thumbprint(certificate.public_key()) != device["key_thumbprint"]:
-            raise CertificateDenied("signer_changed_device_public_key")
         pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
         fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
         with self._connect() as db:
