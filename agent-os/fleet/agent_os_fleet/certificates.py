@@ -111,9 +111,10 @@ def _verify_signature(cert: x509.Certificate, public_key) -> None:
 class DeviceCertificateAuthority:
     """Issue, renew, revoke, and authenticate device client certificates.
 
-    A single self-signed root is supported by this first reference adapter.
+    Single-root operation remains the default. An optional IssuerTrustStore
+    plus fingerprint-keyed signer map enables explicit multi-root overlap.
     Chain building, CRL/OCSP publication, external CA protocols, and hardware
-    key custody are deployment integrations and are not claimed here.
+    key custody remain deployment integrations and are not claimed here.
     """
 
     def __init__(self, database: str | Path, fleet: DeviceFleetService,
