@@ -1,8 +1,4 @@
-"""Linux Unix-domain IPC server authenticated with SO_PEERCRED.
-
-The protocol deliberately contains no caller identity fields. The kernel supplies
-peer PID/UID/GID; a trusted resolver maps the peer UID to a registered workload.
-"""
+"""Linux Unix-domain IPC server authenticated with SO_PEERCRED."""
 from __future__ import annotations
 
 import json
@@ -20,7 +16,6 @@ from .service import AccessDenied, AccessService, Operation, WorkloadIdentity
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 4096
 SO_PEERCRED = getattr(socket, "SO_PEERCRED", None)
-
 PeerResolver = Callable[[int, int, int], WorkloadIdentity]
 
 
@@ -42,14 +37,11 @@ def _reject_constant(_value):
 
 
 def _strict_request(raw: bytes) -> dict:
-    if not raw or len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\n"):
+    if not raw or len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\\n"):
         raise IPCProtocolError("invalid_request_frame")
     try:
-        value = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-        )
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                           parse_constant=_reject_constant)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise IPCProtocolError("invalid_json") from exc
     if not isinstance(value, dict):
@@ -57,24 +49,21 @@ def _strict_request(raw: bytes) -> dict:
     expected = {"version", "request_id", "delegation_id", "audience", "operation"}
     if set(value) != expected:
         raise IPCProtocolError("unexpected_or_missing_request_fields")
-    if value["version"] != 1:
+    if type(value["version"]) is not int or value["version"] != 1:
         raise IPCProtocolError("unsupported_protocol_version")
-    if not isinstance(value["request_id"], str) or not 1 <= len(value["request_id"]) <= 128:
-        raise IPCProtocolError("invalid_request_id")
-    if not isinstance(value["delegation_id"], str) or not 1 <= len(value["delegation_id"]) <= 256:
-        raise IPCProtocolError("invalid_delegation_id")
-    if not isinstance(value["audience"], str) or not 1 <= len(value["audience"]) <= 256:
-        raise IPCProtocolError("invalid_audience")
+    for field, limit in (("request_id", 128), ("delegation_id", 256), ("audience", 256)):
+        item = value[field]
+        if not isinstance(item, str) or not 1 <= len(item) <= limit:
+            raise IPCProtocolError("invalid_" + field)
     operation = value["operation"]
     if not isinstance(operation, dict) or set(operation) != {"action", "resource"}:
         raise IPCProtocolError("invalid_operation")
     resource = operation["resource"]
     if not isinstance(resource, dict) or set(resource) != {"type", "id"}:
         raise IPCProtocolError("invalid_resource")
-    if not all(isinstance(item, str) for item in (
-        operation["action"], resource["type"], resource["id"]
-    )):
-        raise IPCProtocolError("operation_fields_must_be_strings")
+    if not all(isinstance(item, str) and item for item in
+               (operation["action"], resource["type"], resource["id"])):
+        raise IPCProtocolError("operation_fields_must_be_nonempty_strings")
     return value
 
 
@@ -93,56 +82,60 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             workload = self.server.peer_resolver(pid, uid, gid)
             if not isinstance(workload, WorkloadIdentity):
                 raise AccessDenied("peer_identity_unresolved")
-            operation_data = request["operation"]
-            resource = operation_data["resource"]
+            op = request["operation"]
+            resource = op["resource"]
             decision = self.server.access_service.authorize_execution(
-                workload,
-                delegation_id=request["delegation_id"],
-                audience=request["audience"],
-                request_id=request["request_id"],
-                operation=Operation(
-                    operation_data["action"], resource["type"], resource["id"]
-                ),
+                workload, delegation_id=request["delegation_id"],
+                audience=request["audience"], request_id=request["request_id"],
+                operation=Operation(op["action"], resource["type"], resource["id"]),
             )
-            response = {
-                "version": 1, "request_id": request["request_id"],
-                "allowed": decision.allowed, "reason": decision.reason,
-            }
+            response = {"version": 1, "request_id": request["request_id"],
+                        "allowed": decision.allowed, "reason": decision.reason}
         except IPCProtocolError as exc:
             response = {"version": 1, "error": str(exc)}
         except AccessDenied:
-            # Do not disclose whether a grant, workload, or resource exists.
             response = {"version": 1, "error": "access_denied"}
         except Exception:
-            # Fail closed; implementation details stay in service logs, not on IPC.
             response = {"version": 1, "error": "internal_error"}
-        encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
+        encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\\n").encode()
         if len(encoded) <= MAX_RESPONSE_BYTES:
             self.wfile.write(encoded)
             self.wfile.flush()
 
 
 class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
-    """Threaded Linux-only IPC endpoint with kernel-authenticated peers."""
+    """Linux IPC server; supports either self-bound or systemd-activated sockets."""
 
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(
-        self,
-        socket_path: str | Path,
-        access_service: AccessService,
-        peer_resolver: PeerResolver,
-        *,
-        socket_mode: int = 0o660,
-    ) -> None:
-        if not hasattr(socket, "SO_PEERCRED") or SO_PEERCRED is None:
+    def __init__(self, socket_path: str | Path, access_service: AccessService,
+                 peer_resolver: PeerResolver, *, socket_mode: int = 0o660,
+                 inherited_socket: socket.socket | None = None) -> None:
+        if SO_PEERCRED is None:
             raise RuntimeError("Linux SO_PEERCRED is required")
         if not callable(peer_resolver):
             raise ValueError("peer_resolver is required")
         path = Path(socket_path)
         if len(os.fsencode(path)) >= 104:
             raise ValueError("Unix socket path is too long")
+        self.socket_path = path
+        self.access_service = access_service
+        self.peer_resolver = peer_resolver
+        self.socket_mode = socket_mode
+        self._socket_identity = None
+        if inherited_socket is not None:
+            if inherited_socket.family != socket.AF_UNIX or inherited_socket.type & socket.SOCK_STREAM != socket.SOCK_STREAM:
+                raise ValueError("systemd activation requires an AF_UNIX stream socket")
+            if not inherited_socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
+                raise ValueError("inherited systemd socket is not listening")
+            if str(inherited_socket.getsockname()) != str(path):
+                raise ValueError("inherited socket path does not match configured path")
+            socketserver.BaseServer.__init__(self, str(path), _RequestHandler)
+            self.socket = inherited_socket
+            self.server_address = str(path)
+            return
+
         parent = path.parent
         parent_stat = parent.stat()
         if not stat.S_ISDIR(parent_stat.st_mode) or parent.is_symlink():
@@ -153,11 +146,6 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
             raise PermissionError("socket parent must not be group- or world-writable")
         if path.exists() or path.is_symlink():
             raise FileExistsError("refusing to replace an existing socket path")
-        self.socket_path = path
-        self.access_service = access_service
-        self.peer_resolver = peer_resolver
-        self.socket_mode = socket_mode
-        self._socket_identity = None
         super().__init__(str(path), _RequestHandler, bind_and_activate=True)
         os.chmod(path, socket_mode)
         current = path.stat()
@@ -165,16 +153,19 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
 
     def server_close(self) -> None:
         super().server_close()
+        if self._socket_identity is None:
+            return
         try:
             current = self.socket_path.lstat()
-            if self._socket_identity == (current.st_dev, current.st_ino) and stat.S_ISSOCK(current.st_mode):
+            if (self._socket_identity == (current.st_dev, current.st_ino)
+                    and stat.S_ISSOCK(current.st_mode)):
                 self.socket_path.unlink()
         except FileNotFoundError:
             pass
 
 
 def serve_in_thread(server: UnixAccessServer) -> threading.Thread:
-    """Start a server in a daemon thread; useful for embedding and integration tests."""
-    thread = threading.Thread(target=server.serve_forever, name="agent-os-access-ipc", daemon=True)
+    thread = threading.Thread(target=server.serve_forever,
+                              name="agent-os-access-ipc", daemon=True)
     thread.start()
     return thread
