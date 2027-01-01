@@ -147,9 +147,40 @@ class DeviceCertificateAuthority:
                     issued_at TEXT NOT NULL,
                     not_after TEXT NOT NULL,
                     revoked_at TEXT,
-                    revocation_reason TEXT
+                    revocation_reason TEXT,
+                    issuer_fingerprint TEXT
                 )
             """)
+            certificate_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(device_certificates)"
+            )}
+            if "issuer_fingerprint" not in certificate_columns:
+                db.execute("ALTER TABLE device_certificates ADD COLUMN issuer_fingerprint TEXT")
+            # Backfill only from the explicitly configured legacy issuer. Every
+            # stored certificate must cryptographically verify before migration.
+            legacy_rows = db.execute(
+                "SELECT fingerprint,certificate_pem FROM device_certificates "
+                "WHERE issuer_fingerprint IS NULL"
+            ).fetchall()
+            configured_issuer = signer.issuer_certificate
+            configured_issuer_fingerprint = configured_issuer.fingerprint(hashes.SHA256()).hex()
+            for legacy_row in legacy_rows:
+                try:
+                    legacy_certificate = x509.load_pem_x509_certificate(
+                        legacy_row["certificate_pem"].encode("ascii")
+                    )
+                    if legacy_certificate.issuer != configured_issuer.subject:
+                        raise CertificateInvalid("legacy_certificate_issuer_migration_failed")
+                    _verify_signature(legacy_certificate, configured_issuer.public_key())
+                except CertificateInvalid:
+                    raise
+                except Exception as exc:
+                    raise CertificateInvalid("legacy_certificate_issuer_migration_failed") from exc
+                db.execute(
+                    "UPDATE device_certificates SET issuer_fingerprint=? "
+                    "WHERE fingerprint=? AND issuer_fingerprint IS NULL",
+                    (configured_issuer_fingerprint, legacy_row["fingerprint"]),
+                )
             db.execute("CREATE INDEX IF NOT EXISTS idx_device_certificates_device ON device_certificates(device_id,status)")
             db.execute("""CREATE TABLE IF NOT EXISTS certificate_delivery_challenges (
                 challenge_id TEXT PRIMARY KEY,
@@ -330,7 +361,9 @@ class DeviceCertificateAuthority:
         if certificate.not_valid_before.replace(tzinfo=timezone.utc) > now or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now:
             raise CertificateDenied("device_certificate_expired_or_not_yet_valid")
         issuer = self._ensure_issuer_current()
-        if certificate.issuer != issuer.subject:
+        issuer_fingerprint = issuer.fingerprint(hashes.SHA256()).hex()
+        if (certificate.issuer != issuer.subject
+                or row["issuer_fingerprint"] != issuer_fingerprint):
             raise CertificateDenied("device_certificate_issuer_mismatch")
         _verify_signature(certificate, issuer.public_key())
         expected_subject = x509.Name([
@@ -548,9 +581,15 @@ class DeviceCertificateAuthority:
                     raise CertificateDenied("current_device_certificate_not_active")
                 db.execute("UPDATE device_certificates SET status='superseded',revoked_at=?,revocation_reason='superseded' WHERE fingerprint=?",
                            (_stamp(now), _replacing))
-            db.execute("INSERT INTO device_certificates VALUES (?,?,?,?,?,'active',?,?,NULL,NULL)",
-                       (fingerprint, format(serial, "x"), device_uuid, device["key_thumbprint"],
-                        pem, _stamp(now), _stamp(not_after)))
+            issuer_fingerprint = issuer.fingerprint(hashes.SHA256()).hex()
+            db.execute(
+                "INSERT INTO device_certificates "
+                "(fingerprint,serial_number,device_id,key_thumbprint,certificate_pem,status,"
+                "issued_at,not_after,revoked_at,revocation_reason,issuer_fingerprint) "
+                "VALUES (?,?,?,?,?,'active',?,?,NULL,NULL,?)",
+                (fingerprint, format(serial, "x"), device_uuid, device["key_thumbprint"],
+                 pem, _stamp(now), _stamp(not_after), issuer_fingerprint),
+            )
         return CertificateResult(device_uuid, pem, fingerprint, format(serial, "x"),
                                  _stamp(not_before), _stamp(not_after))
 

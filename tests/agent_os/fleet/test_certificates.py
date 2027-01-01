@@ -449,6 +449,63 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         with self.assertRaises(CertificateInvalid):
             self.ca.revocation_events(limit=501)
 
+    def test_issued_certificate_persists_issuer_fingerprint(self):
+        issued = self.ca.issue(self.device["device_id"])
+        import sqlite3
+        with sqlite3.connect(self.ca.database) as db:
+            row = db.execute(
+                "SELECT issuer_fingerprint FROM device_certificates WHERE fingerprint=?",
+                (issued.fingerprint_sha256,),
+            ).fetchone()
+        expected = self.signer.issuer_certificate.fingerprint(hashes.SHA256()).hex()
+        self.assertEqual(row[0], expected)
+
+    def test_legacy_certificate_rows_are_backfilled_only_after_signature_verification(self):
+        import os
+        import sqlite3
+
+        issued = self.ca.issue(self.device["device_id"])
+        with sqlite3.connect(self.ca.database) as source:
+            row = source.execute(
+                "SELECT fingerprint,serial_number,device_id,key_thumbprint,certificate_pem,"
+                "status,issued_at,not_after,revoked_at,revocation_reason "
+                "FROM device_certificates WHERE fingerprint=?",
+                (issued.fingerprint_sha256,),
+            ).fetchone()
+
+        legacy_database = Path(self.temp.name) / "legacy-certificates.sqlite3"
+        with sqlite3.connect(legacy_database) as db:
+            db.execute("""
+                CREATE TABLE device_certificates (
+                    fingerprint TEXT PRIMARY KEY,
+                    serial_number TEXT NOT NULL UNIQUE,
+                    device_id TEXT NOT NULL,
+                    key_thumbprint TEXT NOT NULL,
+                    certificate_pem TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('active','revoked','superseded')),
+                    issued_at TEXT NOT NULL,
+                    not_after TEXT NOT NULL,
+                    revoked_at TEXT,
+                    revocation_reason TEXT
+                )
+            """)
+            db.execute("INSERT INTO device_certificates VALUES (?,?,?,?,?,?,?,?,?,?)", row)
+        os.chmod(legacy_database, 0o600)
+
+        migrated = DeviceCertificateAuthority(
+            legacy_database, self.fleet, self.signer, clock=lambda: self.now
+        )
+        with sqlite3.connect(migrated.database) as db:
+            columns = {item[1] for item in db.execute("PRAGMA table_info(device_certificates)")}
+            issuer_fp = db.execute(
+                "SELECT issuer_fingerprint FROM device_certificates WHERE fingerprint=?",
+                (issued.fingerprint_sha256,),
+            ).fetchone()[0]
+        self.assertIn("issuer_fingerprint", columns)
+        self.assertEqual(
+            issuer_fp, self.signer.issuer_certificate.fingerprint(hashes.SHA256()).hex()
+        )
+
     def test_rejects_unbounded_ttl(self):
         with self.assertRaises(CertificateInvalid):
             self.ca.issue(self.device["device_id"], ttl=timedelta(days=31))
