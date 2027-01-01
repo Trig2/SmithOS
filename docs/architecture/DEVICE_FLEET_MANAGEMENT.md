@@ -350,3 +350,34 @@ mTLS client transport using the opaque key handle remain required before
 fleet deployment. The current enrollment API also still reports
 `certificate_issuance: not_configured`; server-side certificate delivery
 and renewal are not yet wired to this endpoint provider.
+
+
+## 15. PKCS#11-backed mutual-TLS transport
+
+`agent-os/fleet/agent_os_fleet/mtls_transport.py` adds
+`OpenSSLMTLSJSONTransport`, a Linux transport that uses OpenSSL 3
+`s_client` with the device certificate and the opaque PKCS#11 key URI.
+The private key remains in the token; the adapter does not export it or
+materialize a PEM private-key file. The PIN is supplied only through a
+`pin-source` credential file reference.
+
+The transport pins the HTTPS origin and API path shape, sends POST-only JSON,
+uses SNI and hostname verification, requires successful chain verification
+against an explicitly configured server CA file, and presents the installed
+device certificate for client authentication. It rejects redirects, duplicate
+HTTP headers, transfer-encoded responses, missing or inconsistent content
+lengths, duplicate JSON keys, non-JSON responses, and oversized messages.
+OpenSSL is invoked without a shell and with a minimal environment; failures
+are returned as stable non-secret errors.
+
+This is a transport primitive and provider factory, not yet an end-to-end
+fleet reporting workflow. The enrollment API still does not deliver a device
+certificate, and the Linux one-shot service still uses ordinary server-
+authenticated HTTPS for initial grant/challenge enrollment. A subsequent
+milestone must add server-side certificate issuance/delivery, then a
+certificate-aware inventory reporter and service lifecycle that only uses
+mTLS after certificate installation. The SoftHSM CI test validates PKCS#11
+provider interoperability with a software token; it does not establish TPM
+hardware custody, PCR policy, or production CA interoperability. The mTLS
+transport's live TLS handshake against the dedicated Fleet ingress remains
+an integration acceptance gate.

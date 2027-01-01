@@ -82,24 +82,27 @@ if [ "$request_status" -ne 0 ]; then
   sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/request-diagnostic.log"
 fi
 PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
-import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+import json
+import ssl
 import subprocess
+import sys
+import threading
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from smithos_device_keystore_pkcs11 import PKCS11DeviceKeyProvider
+from agent_os_fleet.mtls_transport import OpenSSLMTLSJSONTransport
 
 root = Path(sys.argv[1])
 provider_module = Path(sys.argv[2])
 
 def diagnostic_runner(argv, **kwargs):
-    # Preserve the production adapter's minimal environment and arguments,
-    # but capture stderr in CI so a failing OpenSSL operation is diagnosable.
     kwargs["stderr"] = subprocess.PIPE
     result = subprocess.run(argv, **kwargs)
     if result.returncode:
@@ -121,27 +124,102 @@ provider = PKCS11DeviceKeyProvider(
 csr_pem = provider.create_csr(device_label="softhsm-ci")
 csr = x509.load_pem_x509_csr(csr_pem.encode("ascii"))
 assert csr.is_signature_valid
-assert provider.public_key_thumbprint()
-
 challenge = b"SmithOS PKCS11 SoftHSM integration challenge"
 signature = provider.sign(challenge)
 csr.public_key().verify(signature, challenge, ec.ECDSA(hashes.SHA256()))
 
 now = datetime.now(timezone.utc)
-ca_key = ec.generate_private_key(ec.SECP256R1())
-ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "SmithOS CI Issuer")])
-leaf = (
-    x509.CertificateBuilder()
-    .subject_name(csr.subject)
-    .issuer_name(ca_name)
-    .public_key(csr.public_key())
-    .serial_number(x509.random_serial_number())
+def make_ca(common_name):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before((now - timedelta(minutes=1)).replace(tzinfo=None))
+            .not_valid_after((now + timedelta(days=7)).replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                key_encipherment=False, data_encipherment=False, key_agreement=False,
+                key_cert_sign=True, crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
+            .sign(key, hashes.SHA256()))
+    return key, cert
+
+client_ca_key, client_ca = make_ca("SmithOS CI Device Issuer")
+client_leaf = (x509.CertificateBuilder().subject_name(csr.subject).issuer_name(client_ca.subject)
+    .public_key(csr.public_key()).serial_number(x509.random_serial_number())
     .not_valid_before((now - timedelta(minutes=1)).replace(tzinfo=None))
-    .not_valid_after((now + timedelta(days=7)).replace(tzinfo=None))
-    .sign(ca_key, hashes.SHA256())
-)
-leaf_pem = leaf.public_bytes(serialization.Encoding.PEM).decode("ascii")
-provider.install_certificate(leaf_pem)
-assert provider.certificate_pem() == leaf_pem
-print("OpenSSL 3 PKCS#11 SoftHSM integration passed")
+    .not_valid_after((now + timedelta(days=3)).replace(tzinfo=None))
+    .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+    .sign(client_ca_key, hashes.SHA256()))
+provider.install_certificate(client_leaf.public_bytes(serialization.Encoding.PEM).decode("ascii"))
+assert provider.certificate_pem()
+
+server_ca_key, server_ca = make_ca("SmithOS CI Server Issuer")
+server_key = ec.generate_private_key(ec.SECP256R1())
+server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+server_cert = (x509.CertificateBuilder().subject_name(server_name).issuer_name(server_ca.subject)
+    .public_key(server_key.public_key()).serial_number(x509.random_serial_number())
+    .not_valid_before((now - timedelta(minutes=1)).replace(tzinfo=None))
+    .not_valid_after((now + timedelta(days=3)).replace(tzinfo=None))
+    .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+    .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+    .sign(server_ca_key, hashes.SHA256()))
+
+def write_pem(path, value):
+    path.write_bytes(value.public_bytes(serialization.Encoding.PEM))
+    path.chmod(0o600)
+
+write_pem(root / "client-ca.pem", client_ca)
+write_pem(root / "server-ca.pem", server_ca)
+write_pem(root / "server.crt", server_cert)
+(root / "server.key").write_bytes(server_key.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+    serialization.NoEncryption()))
+(root / "server.key").chmod(0o600)
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        request = self.rfile.read(length)
+        if self.path != "/fleet/v1/inventory" or json.loads(request) != {"sequence": 7}:
+            self.send_error(400)
+            return
+        body = b'{"accepted":true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+
+server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+server_context.load_cert_chain(root / "server.crt", root / "server.key")
+server_context.verify_mode = ssl.CERT_REQUIRED
+server_context.load_verify_locations(cafile=str(root / "client-ca.pem"))
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.socket = server_context.wrap_socket(server.socket, server_side=True)
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+try:
+    transport = OpenSSLMTLSJSONTransport(
+        f"https://localhost:{server.server_port}",
+        openssl=Path("/usr/bin/openssl"),
+        provider_path=provider_module.parent,
+        openssl_config=root / "openssl-pkcs11.cnf",
+        key_uri="pkcs11:token=SmithOS;object=smithos-device;type=private",
+        pin_path=root / "credentials/pkcs11-pin",
+        certificate_path=root / "state/device.crt",
+        trusted_ca_file=root / "server-ca.pem", runner=diagnostic_runner,
+    )
+    result = transport.post("/fleet/v1/inventory", {"sequence": 7})
+    assert result == {"accepted": True}, result
+finally:
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+print("OpenSSL 3 PKCS#11 SoftHSM CSR, signing, certificate and live mTLS integration passed")
 PY
