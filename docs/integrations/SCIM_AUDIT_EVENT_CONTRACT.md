@@ -2,7 +2,7 @@
 
 **Status: partially implemented; production acceptance remains pending.**
 
-The SCIM SQLite store now writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Tests cover successful User create/PATCH, PII minimization, tenant isolation, and rollback when an audit insert fails. Authenticated provisioning failures now produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. An independently authorized HTTP audit retrieval API and durable cross-database reconciliation are not yet implemented.
+The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. Durable cross-database reconciliation remains outstanding.
 
 This document defines the audit requirements for the SmithOS SCIM 2.0 provisioning gateway. It is a design contract, not a claim that the current SCIM implementation already emits these events.
 
@@ -53,7 +53,7 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 5. Cross-database effects, especially Group-to-RBAC role reconciliation, are not atomic with the SCIM database today. Record SCIM transaction outcome separately from downstream reconciliation status, and add a durable outbox/reconciliation mechanism before claiming end-to-end atomic provisioning.
 6. Audit reads must be tenant-filtered, independently authorized, bounded and paginated.
 
-## Integrity, retention and operations
+## Audit retrieval API\n\nThe audit API is deliberately outside `/scim/v2` and is not authenticated with the SCIM provisioning bearer token. The identity authorization middleware protects `/api/admin/scim/audit` with the exact `scim.audit.read` permission. The tenant ID is taken only from the authenticated server-side session; query parameters are limited to `start` and `count` (maximum 200 records per page). Unknown parameters, duplicate parameters and invalid pagination are rejected. The API is read-only and emits no-store responses. Deployments must grant `scim.audit.read` only to designated enterprise audit roles.\n\n## Integrity, retention and operations
 
 - Restrict the audit database and backups to the dedicated service identity.
 - Make events append-only through the application API. Database administrators can still alter SQLite files; this is not tamper-evident storage.
@@ -75,4 +75,4 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 
 ## Implementation sequencing
 
-Implement the event table and transaction-aware mutation methods in the SCIM SQLite store first. Then add tenant-authorized audit retrieval, correlation headers, failure-path coverage, and a durable outbox for cross-database role reconciliation. Keep current SCIM API behavior unchanged until these invariants are covered by tests.
+Implement the event table and transaction-aware mutation methods in the SCIM SQLite store first. Then complete correlation/failure-path acceptance coverage and implement a durable outbox for cross-database role reconciliation. Keep current SCIM API behavior unchanged until these invariants are covered by tests.
