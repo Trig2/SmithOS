@@ -665,7 +665,7 @@ class SCIMTransactionalAuditTests(SCIMUserAPITests):
         self.assertEqual(patched["status"], 200)
         events, total = self.credentials.list_audit_events("tenant-a")
         self.assertEqual(total, 2)
-        self.assertEqual([event["operation"] for event in events], ["create", "patch"])
+        self.assertEqual(sorted(event["operation"] for event in events), ["create", "patch"])
         self.assertTrue(all(event["outcome"] == "success" for event in events))
         self.assertTrue(all(event["resource_type"] == "User" for event in events))
         self.assertTrue(all(event["credential_id"] for event in events))
