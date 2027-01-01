@@ -1,0 +1,14 @@
+[Unit]
+Description=Run SmithOS SCIM-to-RBAC reconciliation periodically
+Documentation=https://github.com/Trig2/SmithOS
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+RandomizedDelaySec=5s
+Persistent=true
+Unit=smithos-scim-reconcile.service
+
+[Install]
+WantedBy=timers.target
