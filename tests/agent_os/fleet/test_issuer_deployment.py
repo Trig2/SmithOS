@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 from urllib.parse import quote
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
@@ -114,7 +116,7 @@ class IssuerDeploymentTests(unittest.TestCase):
         api = IssuerBundleDeploymentAPI(
             self.agent,
             controller_certificate_sha256=controller_certificate.fingerprint(
-                __import__("cryptography").hazmat.primitives.hashes.SHA256()
+                hashes.SHA256()
             ).hex(),
         )
         rollout = self.controller.create_rollout(self.bundle_path)
@@ -130,7 +132,7 @@ class IssuerDeploymentTests(unittest.TestCase):
                 controller_certificate.public_bytes(serialization.Encoding.PEM).decode("ascii"),
                 safe="",
             ),
-            "CONTENT_LENGTH": str(len(body)), "wsgi.input": __import__("io").BytesIO(body),
+            "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body),
             "smithos.gateway_node_id": "gateway-01",
         }
         response = {}
