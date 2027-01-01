@@ -407,6 +407,7 @@ class SCIMCredentialStore:
             "oldest_pending_age_seconds": max(0, now - oldest) if oldest is not None else 0,
             "last_worker_run": run,
             "worker_heartbeat_age_seconds": max(0, now - run["finished_at"]) if run else None,
+            "last_run_duration_seconds": max(0, run["finished_at"] - run["started_at"]) if run else None,
         }
 
     def requeue_role_reconciliation(self, tenant_id, event_id, actor_id):
