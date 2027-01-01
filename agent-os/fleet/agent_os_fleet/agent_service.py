@@ -34,9 +34,14 @@ class AgentConfigurationError(Exception):
 
 def _trusted_file(path: Path, *, maximum: int) -> bytes:
     try:
-        if path.is_symlink():
+        resolved = path.resolve(strict=True)
+        if path.absolute() != resolved:
             raise AgentConfigurationError("trusted_file_must_not_be_symlink")
-        info = path.stat()
+        for parent in (resolved.parent, *resolved.parents):
+            parent_info = parent.stat()
+            if parent_info.st_uid != 0 or parent_info.st_mode & 0o022:
+                raise AgentConfigurationError("trusted_path_parent_permissions_invalid")
+        info = resolved.stat()
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
                 or info.st_mode & 0o022 or info.st_size < 1
                 or info.st_size > maximum):
@@ -88,13 +93,24 @@ def load_provider(module_name: str):
         if spec is None or not spec.origin:
             raise AgentConfigurationError("keystore_provider_unavailable")
         module_path = Path(spec.origin).resolve(strict=True)
-        if not any(module_path.is_relative_to(root) for root in PROVIDER_ROOTS):
+        trusted_roots = tuple(root.resolve() for root in PROVIDER_ROOTS)
+        trusted_root = next((root for root in trusted_roots
+                             if module_path.is_relative_to(root)), None)
+        if trusted_root is None:
             raise AgentConfigurationError("keystore_provider_outside_system_paths")
+        for parent in (module_path.parent, *module_path.parents):
+            if parent == trusted_root.parent:
+                break
+            parent_info = parent.stat()
+            if parent_info.st_uid != 0 or parent_info.st_mode & 0o022:
+                raise AgentConfigurationError("keystore_provider_path_permissions_invalid")
         info = module_path.stat()
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
                 or info.st_mode & 0o022):
             raise AgentConfigurationError("keystore_provider_permissions_invalid")
         module = importlib.import_module(module_name)
+        if Path(module.__file__).resolve(strict=True) != module_path:
+            raise AgentConfigurationError("keystore_provider_module_origin_mismatch")
         factory = getattr(module, "create_provider", None)
         if not callable(factory):
             raise AgentConfigurationError("keystore_provider_factory_missing")
@@ -155,6 +171,10 @@ def run(config_path: Path = CONFIG_PATH) -> int:
         return 0
     except (AgentConfigurationError, EnrollmentAgentError,
             EnrollmentTransportError, ValueError, OSError):
+        # No exception detail is written to the journal.
+        sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\\n")
+        return 1
+    except Exception:
         # Deliberately do not print exception details: they may originate in
         # platform plugins or transport layers and could contain credentials.
         sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\\n")
