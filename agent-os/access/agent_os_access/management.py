@@ -175,7 +175,9 @@ class IdentityManagementAPI:
             else:
                 return self._response(start_response, HTTPStatus.BAD_REQUEST, {"error": "unknown_action"})
             return self._response(start_response, HTTPStatus.OK, result)
-        except SessionError:
+        except SessionError as exc:
+            if str(exc) == "csrf_validation_failed":
+                return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "csrf_validation_failed"})
             return self._response(start_response, HTTPStatus.UNAUTHORIZED, {"error": "authentication_required"})
         except IdentityAuthorizationError:
             return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "identity_operation_denied"})
