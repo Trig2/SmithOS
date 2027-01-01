@@ -12,13 +12,16 @@ class SCIMReconciliationAPI:
     """Expose tenant-only backlog metadata and a tightly bounded manual requeue."""
 
     SESSION_ENV = "smithos.identity.session"
+    SESSION_TOKEN_ENV = "smithos.identity.session_token"
     PATH = "/api/admin/scim/reconciliation"
     _EVENT_ID = re.compile(
         r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     )
 
-    def __init__(self, store):
+    def __init__(self, store, sessions, *, public_origin):
         self.store = store
+        self.sessions = sessions
+        self.public_origin = public_origin
 
     @staticmethod
     def _respond(start_response, status, body):
@@ -68,6 +71,15 @@ class SCIMReconciliationAPI:
             })
 
         if method == "POST":
+            if environ.get("HTTP_ORIGIN") != self.public_origin:
+                return self._respond(start_response, HTTPStatus.FORBIDDEN, {"error": "origin_check_failed"})
+            try:
+                self.sessions.verify_csrf(
+                    environ.get(self.SESSION_TOKEN_ENV, ""),
+                    environ.get("HTTP_X_CSRF_TOKEN", ""),
+                )
+            except Exception:
+                return self._respond(start_response, HTTPStatus.FORBIDDEN, {"error": "csrf_validation_failed"})
             if environ.get("QUERY_STRING", ""):
                 return self._respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
             try:
