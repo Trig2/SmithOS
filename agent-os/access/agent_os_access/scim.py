@@ -1,8 +1,7 @@
-"""Tenant-scoped SCIM 2.0 User provisioning adapter.
+"""Tenant-scoped SCIM 2.0 User and Group provisioning adapters.
 
-This adapter intentionally supports the SCIM User resource only. SCIM credentials
-are opaque bearer secrets stored as SHA-256 digests; group-to-role mapping is not
-implicit and is handled by a separately configured policy integration.
+SCIM credentials are opaque bearer secrets stored as SHA-256 digests. Group-to-role
+mapping is deployment-owned and never inferred from untrusted SCIM resource payloads.
 """
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ import secrets
 import sqlite3
 import stat
 import time
+import unicodedata
 import uuid
 from typing import Callable
 from urllib.parse import parse_qs
@@ -28,6 +28,16 @@ _USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _MAX_BODY = 16 * 1024
 _LOG = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
+
+
+def _valid_display_name(value: object) -> bool:
+    """Accept human-readable Unicode labels while rejecting controls and excess length."""
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 256
+        and bool(value.strip())
+        and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in value)
+    )
 
 
 class SCIMError(Exception):
@@ -382,6 +392,37 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id, group_id),
             )
 
+    def update_group(self, tenant_id, group_id, display_name, user_ids):
+        """Atomically replace a Group display name and tenant-local membership."""
+        if len(set(user_ids)) != len(user_ids):
+            raise SCIMError(400, "uniqueness", "Duplicate group member")
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).fetchone()
+            if exists is None:
+                raise SCIMError(404, "noTarget", "Group not found")
+            for user_id in user_ids:
+                user = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if user is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "UPDATE scim_groups SET display_name=?,updated_at=? WHERE tenant_id=? AND resource_id=?",
+                (display_name, int(self.clock()), tenant_id, group_id),
+            )
+            db.execute(
+                "DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?",
+                (tenant_id, group_id),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+
     def delete_group(self, tenant_id, group_id):
         with self._connect() as db:
             changed = db.execute(
@@ -549,17 +590,38 @@ class SCIMUserAPI:
                     return self._response(start_response, 204, {})
                 if method == "PATCH":
                     body = self._body(environ)
-                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"]:
-                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema is required")
+                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"] or set(body) != {"schemas", "Operations"}:
+                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema and Operations are required")
                     operations = body.get("Operations")
-                    if not isinstance(operations, list) or len(operations) != 1:
-                        raise SCIMError(400, "invalidSyntax", "Exactly one SCIM operation is supported")
-                    op = operations[0]
-                    if not isinstance(op, dict) or set(op) != {"op", "path", "value"} or op["op"].lower() != "replace" or op["path"] != "active" or type(op["value"]) is not bool:
-                        raise SCIMError(400, "invalidSyntax", "Only replace active with a boolean is supported")
-                    active = op["value"]
+                    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
+                        raise SCIMError(400, "invalidSyntax", "Between one and twenty SCIM operations are required")
+                    active, display_name = bool(row["active"]), row["display_name"]
+                    for operation in operations:
+                        if not isinstance(operation, dict) or set(operation) not in ({"op", "path", "value"}, {"op", "path"}):
+                            raise SCIMError(400, "invalidSyntax", "Each operation requires op and path, with value except for remove")
+                        op_name, path_value = operation["op"], operation["path"]
+                        value = operation.get("value")
+                        if not isinstance(op_name, str) or not isinstance(path_value, str):
+                            raise SCIMError(400, "invalidSyntax", "Operation name and path must be strings")
+                        op_name, path_value = op_name.lower(), path_value.lower()
+                        if op_name not in {"add", "replace", "remove"} or path_value not in {"active", "displayname"}:
+                            raise SCIMError(400, "invalidPath", "Only active and displayName paths are supported")
+                        if path_value == "active":
+                            if op_name == "remove":
+                                active = True
+                            elif type(value) is bool:
+                                active = value
+                            else:
+                                raise SCIMError(400, "invalidValue", "active must be boolean")
+                        else:
+                            if op_name == "remove":
+                                display_name = row["user_name"]
+                            elif isinstance(value, str) and value.strip() and len(value) <= 256:
+                                display_name = value.strip()
+                            else:
+                                raise SCIMError(400, "invalidValue", "displayName must be a non-empty string of at most 256 characters")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], active)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active)
                     return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
                 body = self._body(environ)
                 external_id, user_name, display_name, active = self._user_fields(body)
@@ -662,7 +724,7 @@ class SCIMGroupAPI:
         self.credentials = credentials
         self.identity = identity
         self.role_mappings = dict(role_mappings or {})
-        if any(not _ID.fullmatch(name) or not _ID.fullmatch(role)
+        if any(not _valid_display_name(name) or not _ID.fullmatch(role)
                for name, role in self.role_mappings.items()):
             raise ValueError("invalid trusted SCIM role mapping")
         self.service_principal_id = service_principal_id
@@ -721,8 +783,8 @@ class SCIMGroupAPI:
                     raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
                 external_id, name = body.get("externalId"), body.get("displayName")
                 members = body.get("members", [])
-                if not isinstance(external_id, str) or not _ID.fullmatch(external_id) or not isinstance(name, str) or not _ID.fullmatch(name):
-                    raise SCIMError(400, "invalidValue", "Group identifiers are invalid")
+                if not isinstance(external_id, str) or not _ID.fullmatch(external_id) or not _valid_display_name(name):
+                    raise SCIMError(400, "invalidValue", "Group externalId or displayName is invalid")
                 if not isinstance(members, list) or len(members) > 500:
                     raise SCIMError(400, "tooLarge", "Group membership is invalid")
                 ids = []
@@ -749,25 +811,94 @@ class SCIMGroupAPI:
                     self._apply_mapping(context, old["display_name"], old["members"], ())
                     self.credentials.delete_group(tenant, group_id)
                     return SCIMUserAPI._response(start_response, 204, {})
+                if method == "PATCH":
+                    body = SCIMUserAPI._body(environ)
+                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"] or set(body) != {"schemas", "Operations"}:
+                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema and Operations are required")
+                    operations = body.get("Operations")
+                    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
+                        raise SCIMError(400, "invalidSyntax", "Between one and twenty SCIM operations are required")
+                    display_name = old["display_name"]
+                    member_ids = [member["resource_id"] for member in old["members"]]
+                    for operation in operations:
+                        if not isinstance(operation, dict) or set(operation) not in ({"op", "path", "value"}, {"op", "path"}):
+                            raise SCIMError(400, "invalidSyntax", "Each operation requires op and path, with value except for remove")
+                        op_name, path_value = operation["op"], operation["path"]
+                        if not isinstance(op_name, str) or not isinstance(path_value, str):
+                            raise SCIMError(400, "invalidSyntax", "Operation name and path must be strings")
+                        op_name, path_value = op_name.lower(), path_value
+                        if op_name not in {"add", "replace", "remove"}:
+                            raise SCIMError(400, "invalidSyntax", "Unsupported SCIM operation")
+                        if path_value.lower() == "displayname":
+                            if op_name == "remove":
+                                raise SCIMError(400, "mutability", "Group displayName is required")
+                            value = operation.get("value")
+                            if not _valid_display_name(value):
+                                raise SCIMError(400, "invalidValue", "Group displayName is invalid")
+                            display_name = value
+                            continue
+                        if path_value.lower() == "members":
+                            value = operation.get("value")
+                            if op_name == "remove":
+                                raise SCIMError(400, "invalidPath", "Removing members requires a value-filter path")
+                            if not isinstance(value, list) or len(value) > 500:
+                                raise SCIMError(400, "invalidValue", "members must be a bounded array")
+                            values = []
+                            for member in value:
+                                if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
+                                    raise SCIMError(400, "invalidValue", "Each member must contain only a user resource value")
+                                values.append(member["value"])
+                            if op_name == "replace":
+                                member_ids = values
+                            else:
+                                member_ids.extend(item for item in values if item not in member_ids)
+                            if len(member_ids) > 500:
+                                raise SCIMError(400, "tooLarge", "Group membership exceeds 500 members")
+                            continue
+                        match = re.fullmatch(r'members\[value eq "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"\]', path_value, re.IGNORECASE)
+                        if match and op_name == "remove" and "value" not in operation:
+                            target = match.group(1)
+                            member_ids = [item for item in member_ids if item != target]
+                            continue
+                        raise SCIMError(400, "invalidPath", "Only displayName and bounded members operations are supported")
+                    if len(set(member_ids)) != len(member_ids):
+                        raise SCIMError(400, "uniqueness", "Duplicate group member")
+                    self.credentials.update_group(tenant, group_id, display_name, member_ids)
+                    new = self.credentials.get_group(tenant, group_id)
+                    if old["display_name"] == new["display_name"]:
+                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    else:
+                        self._apply_mapping(context, old["display_name"], old["members"], ())
+                        self._apply_mapping(context, new["display_name"], (), new["members"])
+                    return SCIMUserAPI._response(start_response, 200, self._resource(new))
                 if method == "PUT":
                     body = SCIMUserAPI._body(environ)
                     if body.get("schemas") != ["urn:ietf:params:scim:schemas:core:2.0:Group"] or set(body) - {"schemas", "externalId", "displayName", "members"}:
                         raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
-                    if body.get("externalId") != old["external_id"] or body.get("displayName") != old["display_name"]:
-                        raise SCIMError(400, "mutability", "Group externalId and displayName are immutable")
+                    if body.get("externalId") != old["external_id"]:
+                        raise SCIMError(400, "mutability", "Group externalId is immutable")
+                    display_name = body.get("displayName")
+                    if not _valid_display_name(display_name):
+                        raise SCIMError(400, "invalidValue", "Group displayName is invalid")
                     members = body.get("members", [])
                     if not isinstance(members, list) or len(members) > 500:
                         raise SCIMError(400, "tooLarge", "Group membership is invalid")
                     ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
                     if len(ids) != len(members) or len(set(ids)) != len(ids):
                         raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
-                    self.credentials.replace_group_members(tenant, group_id, ids)
+                    self.credentials.update_group(tenant, group_id, display_name, ids)
                     new = self.credentials.get_group(tenant, group_id)
-                    self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    if old["display_name"] == new["display_name"]:
+                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    else:
+                        self._apply_mapping(context, old["display_name"], old["members"], ())
+                        self._apply_mapping(context, new["display_name"], (), new["members"])
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
             return SCIMUserAPI._error(start_response, exc)
+        except (ValueError, TypeError):
+            return SCIMUserAPI._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
         except IdentityAuthorizationError:
             return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
         except Exception:

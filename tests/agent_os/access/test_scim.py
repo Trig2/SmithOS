@@ -117,6 +117,53 @@ class SCIMUserAPITests(unittest.TestCase):
         body["userName"] = "second-user"
         self.assertEqual(self.request("POST", body=body)["status"], 409)
 
+    def test_user_patch_applies_multiple_supported_operations(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "patch-multi", "userName": "patch-multi-user",
+        })
+        resource_id = created["body"]["id"]
+        patched = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "displayName", "value": "Patched User"},
+                {"op": "replace", "path": "active", "value": False},
+            ],
+        })
+        self.assertEqual(patched["status"], 200)
+        self.assertEqual(patched["body"]["displayName"], "Patched User")
+        self.assertFalse(patched["body"]["active"])
+
+    def test_user_patch_remove_display_name_without_value(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "patch-remove", "userName": "patch-remove-user",
+            "displayName": "Custom Name",
+        })
+        patched = self.request("PATCH", path="/scim/v2/Users/" + created["body"]["id"], body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": "displayName"}],
+        })
+        self.assertEqual(patched["status"], 200)
+        self.assertEqual(patched["body"]["displayName"], "patch-remove-user")
+
+    def test_user_patch_validation_is_atomic(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "patch-atomic", "userName": "patch-atomic-user",
+        })
+        resource_id = created["body"]["id"]
+        patched = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "displayName", "value": "Should Not Persist"},
+                {"op": "replace", "path": "roles", "value": ["admin"]},
+            ],
+        })
+        self.assertEqual(patched["status"], 400)
+        fetched = self.request("GET", path="/scim/v2/Users/" + resource_id)
+        self.assertEqual(fetched["body"]["displayName"], "patch-atomic-user")
+
     def test_bad_token_and_bad_patch_rejected(self):
         self.assertEqual(self.request("GET", token="wrong")["status"], 401)
         created = self.request("POST", body={
@@ -149,11 +196,11 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         from agent_os_access.identity import AdminContext
         return AdminContext("scim-provisioner", "tenant-a", int(self.clock()))
 
-    def group_request(self, method, path="/scim/v2/Groups", body=None, token=None):
+    def group_request(self, method, path="/scim/v2/Groups", body=None, token=None, query=""):
         raw = b"" if body is None else json.dumps(body).encode()
         environ = {
-            "REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": "",
-            "CONTENT_LENGTH": str(len(raw)) if method in ("POST", "PUT") else "",
+            "REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": query,
+            "CONTENT_LENGTH": str(len(raw)) if method in ("POST", "PUT", "PATCH") else "",
             "wsgi.input": io.BytesIO(raw),
             "HTTP_AUTHORIZATION": "Bearer " + (self.token if token is None else token),
         }
@@ -223,6 +270,115 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         self.assertEqual(result["status"], 400)
         listed = self.group_request("GET", token=tenant_b)
         self.assertEqual(listed["body"]["totalResults"], 0)
+
+    def test_group_filter_and_pagination_are_bounded(self):
+        for external_id, display_name in (("filter-eng", "engineering"), ("filter-ops", "operations")):
+            created = self.group_request("POST", body={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "externalId": external_id, "displayName": display_name,
+            })
+            self.assertEqual(created["status"], 201)
+        filtered = self.group_request(
+            "GET", query='filter=displayName%20eq%20%22engineering%22&startIndex=1&count=1'
+        )
+        self.assertEqual(filtered["status"], 200)
+        self.assertEqual(filtered["body"]["totalResults"], 1)
+        self.assertEqual(filtered["body"]["Resources"][0]["displayName"], "engineering")
+        invalid = self.group_request("GET", query="startIndex=not-a-number")
+        self.assertEqual(invalid["status"], 400)
+
+    def test_group_display_name_accepts_unicode_and_spaces_on_create_patch_and_put(self):
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "display-name-test", "displayName": "Engineering Team",
+        })
+        self.assertEqual(created["status"], 201)
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        renamed = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "displayName", "value": "Équipe d’ingénierie 東京"}],
+        })
+        self.assertEqual(renamed["status"], 200)
+        self.assertEqual(renamed["body"]["displayName"], "Équipe d’ingénierie 東京")
+        replaced = self.group_request("PUT", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "display-name-test", "displayName": "Platform & Security",
+        })
+        self.assertEqual(replaced["status"], 200)
+        self.assertEqual(replaced["body"]["displayName"], "Platform & Security")
+
+    def test_group_display_name_rejects_blank_and_control_characters(self):
+        for name in ("   ", "engineering\nteam", "x" * 257):
+            result = self.group_request("POST", body={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "externalId": "invalid-name-" + str(len(name)),
+                "displayName": name,
+            })
+            self.assertEqual(result["status"], 400)
+
+    def test_group_patch_adds_and_removes_members_with_role_reconciliation(self):
+        first = self._create_user("patch-group-a", "patch-group-user-a")
+        second = self._create_user("patch-group-b", "patch-group-user-b")
+        self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "patch-group", "displayName": "engineering",
+            "members": [{"value": first}],
+        })
+        self.assertEqual(created["status"], 201)
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        added = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "add", "path": "members", "value": [{"value": second}]}],
+        })
+        self.assertEqual(added["status"], 200)
+        self.assertEqual(len(added["body"]["members"]), 2)
+        self.assertTrue(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="patch-group-user-b", permission="engineering.build"
+        ).allowed)
+        removed = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": 'members[value eq "' + first + '"]'}],
+        })
+        self.assertEqual(removed["status"], 200)
+        self.assertEqual([m["value"] for m in removed["body"]["members"]], [second])
+        self.assertEqual(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="patch-group-user-a", permission="engineering.build"
+        ).reason, "permission_not_granted")
+
+    def test_group_patch_rejects_noncanonical_member_uuid_filter(self):
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "invalid-member-filter", "displayName": "Engineering Team",
+        })
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        result = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": 'members[value eq "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz"]'}],
+        })
+        self.assertEqual(result["status"], 400)
+
+    def test_group_patch_renames_and_reconciles_old_mapping(self):
+        user_id = self._create_user("patch-rename", "patch-rename-user")
+        self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "patch-rename-group", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        self.assertTrue(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="patch-rename-user", permission="engineering.build"
+        ).allowed)
+        renamed = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "displayName", "value": "operations"}],
+        })
+        self.assertEqual(renamed["status"], 200)
+        self.assertEqual(renamed["body"]["displayName"], "operations")
+        self.assertEqual(self.identity.authorize(
+            tenant_id="tenant-a", principal_id="patch-rename-user", permission="engineering.build"
+        ).reason, "permission_not_granted")
 
     def test_group_delete_revokes_mapped_role(self):
         user_id = self._create_user("ext-delete", "delete-user")

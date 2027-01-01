@@ -732,3 +732,36 @@ Operational requirements:
 - Monitor SCIM failures and reconcile user/group state with the identity
   provider. SCIM resource writes and RBAC operations still span separate
   SQLite transactions.
+
+
+## SCIM PATCH and provider conformance boundary
+
+The SCIM User and Group adapters support bounded RFC 7644 PATCH requests
+using the PatchOp schema, with one to twenty operations per request. The
+implemented User attribute paths are `active` and `displayName`; the
+implemented Group paths are `displayName` and `members`, including
+member removal using `members[value eq "resource-id"]`. Unsupported
+attributes, path expressions, operation forms, and oversized operation lists
+are rejected rather than interpreted permissively.
+
+Group membership and display-name updates are committed atomically in the
+SCIM database after tenant-local user validation. Role reconciliation then
+uses only deployment-owned exact group-to-role mappings. If the separate RBAC
+database is unavailable after the SCIM transaction commits, the request fails
+closed and operators must reconcile the group membership and role assignment
+state. The two databases are not a distributed transaction.
+
+The regression suite covers:
+- Multiple User PATCH operations and rejection without partial User changes.
+- Group member add/remove and mapped-role reconciliation.
+- Group display-name changes and revocation of the former mapping.
+- Tenant-scoped Group equality filters and bounded pagination.
+- Malformed pagination values returning a client error.
+
+These tests establish SmithOS behavior against selected SCIM request shapes;
+they are not a certification or an interoperability claim for Microsoft Entra
+ID, Okta, or another identity provider. Provider compatibility requires
+versioned test tenants, end-to-end provisioning runs, documented attribute
+mapping, and verification of each provider's actual request sequences,
+retry behavior, and deprovisioning semantics. Do not advertise provider
+certification until those tests have been completed.
