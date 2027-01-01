@@ -148,3 +148,36 @@ does not pretend that a caller-supplied human principal is an authenticated
 human identity. Delegation issuance over IPC is deferred until a trusted
 identity-provider adapter can establish that principal. The administrative
 socket is local-only and must never be exposed over TCP.
+
+
+## OIDC human authentication (reference integration)
+
+The Access package now includes a provider-independent OIDC Authorization Code
+client in `agent_os_access.oidc`. It uses a maintained PyJWT implementation
+for signature and registered-claim validation; SmithOS does not implement JWT
+cryptography itself.
+
+The relying party must configure one exact HTTPS issuer, client ID, registered
+HTTPS redirect URI, allowed asymmetric signing algorithms, and a trusted
+server-side tenant resolver. The resolver maps the validated issuer/subject
+to a SmithOS tenant using enrollment or directory mappings; it must not treat
+an arbitrary `tenant_id`, role, group, or privilege claim as authorization.
+
+`begin_login()` creates a one-time state, nonce, and PKCE S256 verifier and
+returns an authorization URL plus a transaction object. The caller must store
+that transaction server-side, bound to the initiating browser/session, and
+supply the callback state to `complete_login()`. The module exchanges the
+authorization code with the exact configured redirect URI, validates the
+issuer, audience, signature, expiry, not-before, issued-at, nonce, and
+authorized-party conditions, and returns an issuer-qualified human subject.
+It never returns or persists access or refresh tokens.
+
+Install the verifier dependency with
+`python3 -m pip install -r agent-os/access/requirements-oidc.txt`.
+
+This is a protocol integration primitive, not a complete production login
+service. The HTTP/API layer must still provide TLS, callback routing, secure
+transaction storage, rate limiting, CSRF/session binding, logout and session
+revocation. Native clients must use system-browser redirects and platform
+credential storage; web clients should use a BFF with Secure, HttpOnly,
+SameSite cookies. Authentication does not confer SmithOS roles or permissions.
