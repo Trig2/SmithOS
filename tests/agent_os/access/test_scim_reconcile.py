@@ -23,7 +23,7 @@ class SCIMReconcileEntrypointTests(unittest.TestCase):
             )
             identity.register_principal(context, "alice")
             identity.create_role(context, "engineering", "Engineering")
-            store = SCIMCredentialStore(state / "scim.sqlite3", clock=lambda: 1_800_000_000)
+            store = SCIMCredentialStore(state / "scim.sqlite3", clock=lambda: now)
             with store._connect() as db:
                 store.enqueue_role_reconciliation(db, "tenant-a", "group-1", [{
                     "action": "assign", "principal_id": "alice", "role_id": "engineering",
