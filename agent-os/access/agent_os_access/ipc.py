@@ -135,6 +135,7 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
         peer_resolver: PeerResolver,
         *,
         socket_mode: int = 0o660,
+        listening_socket: socket.socket | None = None,
     ) -> None:
         if not hasattr(socket, "SO_PEERCRED") or SO_PEERCRED is None:
             raise RuntimeError("Linux SO_PEERCRED is required")
@@ -158,16 +159,29 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
         self.peer_resolver = peer_resolver
         self.socket_mode = socket_mode
         self._socket_identity = None
-        super().__init__(str(path), _RequestHandler, bind_and_activate=True)
-        os.chmod(path, socket_mode)
-        current = path.stat()
-        self._socket_identity = (current.st_dev, current.st_ino)
+        if listening_socket is None:
+            super().__init__(str(path), _RequestHandler, bind_and_activate=True)
+            os.chmod(path, socket_mode)
+            current = path.stat()
+            self._socket_identity = (current.st_dev, current.st_ino)
+        else:
+            # systemd owns and creates the listening socket; never bind, chmod,
+            # or unlink its pathname from the service process.
+            super().__init__(str(path), _RequestHandler, bind_and_activate=False)
+            self.socket.close()
+            if listening_socket.family != socket.AF_UNIX or listening_socket.type & socket.SOCK_STREAM != socket.SOCK_STREAM:
+                raise ValueError("systemd socket must be an AF_UNIX stream socket")
+            if listening_socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 1:
+                raise ValueError("systemd socket is not listening")
+            self.socket = listening_socket
+            self.server_address = listening_socket.getsockname()
+            self._socket_identity = None
 
     def server_close(self) -> None:
         super().server_close()
         try:
             current = self.socket_path.lstat()
-            if self._socket_identity == (current.st_dev, current.st_ino) and stat.S_ISSOCK(current.st_mode):
+            if self._socket_identity is not None and self._socket_identity == (current.st_dev, current.st_ino) and stat.S_ISSOCK(current.st_mode):
                 self.socket_path.unlink()
         except FileNotFoundError:
             pass
