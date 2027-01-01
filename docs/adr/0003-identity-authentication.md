@@ -97,6 +97,23 @@ Secrets, signing keys, token signing, and encryption keys must use a managed sec
 - Offline and hybrid operation require careful revocation and policy freshness design.
 - Fine-grained authorization introduces service-side complexity and requires a central policy model without centralizing all enforcement into one fragile dependency.
 
+## Initial SmithOS RBAC implementation
+
+The first tenant-scoped reference implementation is in
+`agent_os_access.identity.IdentityAuthorizationService`. It separates OIDC
+authentication from SmithOS-local authorization and implements enrolled
+principals, tenant-local roles, exact permission grants, expiring assignments,
+explicit revocation, principal disablement, deny-by-default checks, and
+tenant-filtered audit events. Identity-provider role and group claims do not
+populate this authorization store.
+
+Management operations require a trusted server-side administrator context
+and an injected fail-closed management authorizer. That context is not a
+credential and must never be deserialized from a client request. Resource-owning
+services must still enforce resource ownership, contextual policy, delegation,
+approval, and execution-time checks. The reference library is not yet wired
+into the browser gateway or exposed as a remote API.
+
 ## Deferred decisions
 
 - Identity provider products and supported federation profiles.
