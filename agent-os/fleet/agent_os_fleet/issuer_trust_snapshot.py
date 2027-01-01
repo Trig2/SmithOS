@@ -71,6 +71,7 @@ def publish_snapshot(source: str | Path, destination: str | Path, *,
     now = now or datetime.now(timezone.utc)
     stamp = _utc_stamp(now)
     source, destination = Path(source), Path(destination)
+    rows = _source_rows(source, now)
     parent = destination.parent.resolve(strict=True)
     if destination.parent.absolute() != parent:
         raise IssuerTrustSnapshotError("snapshot_directory_symlink")
@@ -79,7 +80,6 @@ def publish_snapshot(source: str | Path, destination: str | Path, *,
         raise IssuerTrustSnapshotError("snapshot_directory_permissions")
     if destination.is_symlink():
         raise IssuerTrustSnapshotError("snapshot_destination_symlink")
-    rows = _source_rows(source, now)
     fd, temporary = tempfile.mkstemp(prefix=".issuer-trust-", suffix=".sqlite3", dir=parent)
     try:
         os.fchmod(fd, 0o600)
