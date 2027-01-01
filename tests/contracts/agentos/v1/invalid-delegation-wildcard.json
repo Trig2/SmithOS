@@ -1,0 +1,14 @@
+{
+  "delegation_id": "dlg_0123456789abcdef",
+  "issuer": "agent-os-access",
+  "audience": "agent-os-tool-runner",
+  "tenant_id": "tenant-acme",
+  "human_subject": "user:alice",
+  "workload_subject": "workload:agent-smith-session-01",
+  "task_id": "task-2027-0001",
+  "allowed_operations": [{"action": "*", "resource": {"type": "*", "id": "*"}}],
+  "policy_version": "policy-7",
+  "issued_at": "2027-01-01T12:00:00Z",
+  "expires_at": "2027-01-01T12:05:00Z",
+  "status": "active"
+}
