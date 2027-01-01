@@ -381,3 +381,31 @@ provider interoperability with a software token; it does not establish TPM
 hardware custody, PCR policy, or production CA interoperability. The mTLS
 transport's live TLS handshake against the dedicated Fleet ingress remains
 an integration acceptance gate.
+
+
+## 16. Proof-of-possession certificate delivery
+
+The certificate authority now provides a two-step certificate retrieval
+contract for a device whose certificate has already been issued:
+
+1. The device requests a short-lived delivery challenge using its device ID.
+2. The service returns a random 256-bit nonce, challenge ID, certificate key
+   thumbprint, and expiry.
+3. The device signs the domain-separated message
+   `SmithOS-Device-Cert-Delivery-v1:<challenge-id>:<nonce-digest>:<device-id>:<certificate-fingerprint>:<key-thumbprint>`
+   with its registered private key.
+4. The service verifies the signature against the public key bound to the
+   enrolled device and returns the still-active certificate only once.
+
+Challenges are persisted in the certificate registry, expire after two minutes
+by default (configurable only within 15 seconds to five minutes), and are
+consumed atomically. The delivery check rejects revoked, superseded, expired,
+or key-mismatched certificates and devices outside pending/active lifecycle.
+The private key is never requested or transmitted.
+
+This is a certificate-authority service contract, not yet a public Gateway
+route or a complete endpoint workflow. Production wiring still requires an
+approved signer integration and explicit rate limiting/abuse controls for the
+public challenge endpoint. Certificate issuance and delivery remain separate
+from device activation; the device remains pending until a trusted
+administrator activates it after the certificate is registered.
