@@ -156,6 +156,42 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         self.assertEqual(context.tenant_id, "tenant-a")
         self.assertTrue(context.certificate_valid)
 
+    def test_authentication_accepts_legacy_raw_ascii_device_identity_extension(self):
+        issued = self.ca.issue(self.device["device_id"])
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        original = x509.load_pem_x509_certificate(issued.certificate_pem.encode("ascii"))
+        device_id = self.device["device_id"]
+        device_oid = ObjectIdentifier("1.3.6.1.4.1.55555.1.1")
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(original.subject)
+            .issuer_name(original.issuer)
+            .public_key(original.public_key())
+            .serial_number(original.serial_number)
+            .not_valid_before(original.not_valid_before)
+            .not_valid_after(original.not_valid_after)
+        )
+        for extension in original.extensions:
+            if extension.oid == device_oid:
+                builder = builder.add_extension(
+                    x509.UnrecognizedExtension(device_oid, device_id.encode("ascii")),
+                    critical=False,
+                )
+            else:
+                builder = builder.add_extension(extension.value, critical=extension.critical)
+        legacy = builder.sign(self.signer.key, algorithm=None)
+        legacy_pem = legacy.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        legacy_fingerprint = legacy.fingerprint(hashes.SHA256()).hex()
+        import sqlite3
+        with sqlite3.connect(self.ca.database) as db:
+            db.execute(
+                "UPDATE device_certificates SET fingerprint=?,certificate_pem=? WHERE fingerprint=?",
+                (legacy_fingerprint, legacy_pem, issued.fingerprint_sha256),
+            )
+        context = self.ca.authenticate(legacy_pem)
+        self.assertEqual(context.device_id, device_id)
+        self.assertEqual(context.tenant_id, "tenant-a")
+
     def test_authentication_rejects_ca_capable_certificate_in_registry(self):
         issued = self.ca.issue(self.device["device_id"])
         self.fleet.transition_device(self.admin, self.device["device_id"], "active")
