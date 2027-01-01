@@ -407,6 +407,48 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         with self.assertRaises(CertificateDenied):
             self.ca.authenticate(cert.certificate_pem)
 
+    def test_revocation_journal_is_atomic_immutable_and_cursor_paged(self):
+        import sqlite3
+
+        first = self.ca.issue(self.device["device_id"])
+        self.ca.revoke(first.fingerprint_sha256, reason="key_compromise")
+        events = self.ca.revocation_events()
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["fingerprint"], first.fingerprint_sha256)
+        self.assertEqual(event["serial_number"], first.serial_number)
+        self.assertEqual(event["device_id"], self.device["device_id"])
+        self.assertEqual(event["reason"], "key_compromise")
+        self.assertGreater(event["sequence"], 0)
+        self.assertEqual(self.ca.revocation_events(after_sequence=event["sequence"]), [])
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            with sqlite3.connect(self.ca.database) as db:
+                db.execute(
+                    "UPDATE certificate_revocation_events SET reason='unspecified' "
+                    "WHERE sequence=?",
+                    (event["sequence"],),
+                )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with sqlite3.connect(self.ca.database) as db:
+                db.execute(
+                    "DELETE FROM certificate_revocation_events WHERE sequence=?",
+                    (event["sequence"],),
+                )
+        with self.assertRaises(CertificateDenied):
+            self.ca.revoke(first.fingerprint_sha256, reason="key_compromise")
+        self.assertEqual(len(self.ca.revocation_events()), 1)
+
+    def test_revocation_feed_rejects_invalid_cursor_and_page_size(self):
+        with self.assertRaises(CertificateInvalid):
+            self.ca.revocation_events(after_sequence=-1)
+        with self.assertRaises(CertificateInvalid):
+            self.ca.revocation_events(after_sequence=True)
+        with self.assertRaises(CertificateInvalid):
+            self.ca.revocation_events(limit=0)
+        with self.assertRaises(CertificateInvalid):
+            self.ca.revocation_events(limit=501)
+
     def test_rejects_unbounded_ttl(self):
         with self.assertRaises(CertificateInvalid):
             self.ca.issue(self.device["device_id"], ttl=timedelta(days=31))
