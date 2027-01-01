@@ -587,9 +587,10 @@ class SCIMUserAPI:
                         raise SCIMError(400, "invalidSyntax", "Between one and twenty SCIM operations are required")
                     active, display_name = bool(row["active"]), row["display_name"]
                     for operation in operations:
-                        if not isinstance(operation, dict) or set(operation) != {"op", "path", "value"}:
-                            raise SCIMError(400, "invalidSyntax", "Each operation requires op, path, and value")
-                        op_name, path_value, value = operation["op"], operation["path"], operation["value"]
+                        if not isinstance(operation, dict) or set(operation) not in ({"op", "path", "value"}, {"op", "path"}):
+                            raise SCIMError(400, "invalidSyntax", "Each operation requires op and path, with value except for remove")
+                        op_name, path_value = operation["op"], operation["path"]
+                        value = operation.get("value")
                         if not isinstance(op_name, str) or not isinstance(path_value, str):
                             raise SCIMError(400, "invalidSyntax", "Operation name and path must be strings")
                         op_name, path_value = op_name.lower(), path_value.lower()
