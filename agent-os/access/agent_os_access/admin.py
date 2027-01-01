@@ -109,7 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     policy = commands.add_parser("replace-policy")
     policy.add_argument("--input", type=Path, required=True, help="JSON file containing {allow:[exact-scope entries]}")
 
-    commands.add_parser("list-audit")
+    audit = commands.add_parser("list-audit")\n    audit.add_argument("--tenant", required=True)
     return parser
 
 
@@ -178,9 +178,9 @@ def main(argv: list[str] | None = None) -> int:
             subprocess.run(["/usr/bin/systemctl", "restart", "agent-os-access.service"], check=True)
             print(json.dumps({"policy_updated": True, "service_restarted": True}))
         elif args.command == "list-audit":
-            print(json.dumps(service.list_audit_events(tenant_id="*", limit=100), default=str))
+            print(json.dumps(service.list_audit_events(tenant_id=args.tenant, limit=100), default=str))
         return 0
-    except (AccessError, OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+    except (AccessDenied, OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
         print(f"agent-os-admin: {exc}", file=sys.stderr)
         return 1
 
