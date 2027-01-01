@@ -1,0 +1,8 @@
+{
+  "schema_version":"1.0",
+  "enrollment_grant":"sos_enroll_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+  "tenant_id":"attacker-selected-tenant",
+  "platform":"smithos-linux",
+  "device_key_csr":"-----BEGIN CERTIFICATE REQUEST-----\nMIIB...\n-----END CERTIFICATE REQUEST-----",
+  "agent_version":"0.1.0"
+}
