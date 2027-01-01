@@ -101,3 +101,12 @@ Each scheduled worker execution records a tenant-scoped run record containing st
 - last worker run and heartbeat age.
 
 The session-protected `GET /api/admin/scim/reconciliation/metrics` endpoint returns JSON suitable for the SmithOS enterprise operations console. It requires `scim.reconciliation.read` and derives tenant scope from the authenticated session. Health is `unknown` before the first worker run, `degraded` when the last run failed/partially failed, its heartbeat is older than 120 seconds, any processing lease has expired, or the oldest pending event is older than 300 seconds, and `healthy` otherwise. This is an application health view, not yet a Prometheus scrape endpoint or an alerting integration. Metrics intentionally contain no usernames, email addresses, group payloads, credential material or action JSON.
+
+
+## Prometheus scraping
+
+An optional Prometheus text exposition endpoint is available at `GET /metrics/scim-reconciliation`. It is mounted only when the Gateway receives the optional systemd credential `scim-metrics-token`, provisioned from `/etc/smithos-identity/scim-metrics-token`. The token must use the `sos_metrics_` prefix followed by 32–128 URL-safe random characters. The same secret should be installed as a restricted Prometheus `bearer_token_file`; do not put it directly in scrape configuration or source control.
+
+The exporter uses constant-time bearer-token comparison, emits the Prometheus text format (0.0.4), uses fixed metric names and bounded state/result labels, and emits no tenant, principal, group, resource, or credential labels. It reports queue depth, retries, stale leases, oldest pending age, worker heartbeat, last run duration, worker health, and cumulative attempted/succeeded/failed event counters. The optional Nginx route is included in the Gateway snippet; deployments must further restrict its source network at the reverse proxy/firewall and rotate the credential when monitoring access changes.
+
+The session-protected JSON metrics endpoint remains available to the enterprise console independently of this optional exporter. Neither endpoint is a substitute for alert routing, durable log retention, or a full operational dashboard.
