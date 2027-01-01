@@ -213,3 +213,65 @@ browser callback routes, cookie emission, device binding, idle timeout,
 refresh-token exchange, federated logout, global sign-out, or role/permission
 assignment. A successful session lookup authenticates a principal and tenant;
 every operation must still pass Agent OS authorization and delegation policy.
+
+
+## Browser Identity Gateway (experimental WSGI BFF)
+
+`agent_os_access.gateway.IdentityGateway` provides a minimal WSGI browser
+backend-for-frontend. It exposes:
+
+- `GET /auth/login`: starts OIDC Authorization Code + PKCE and sets a short-lived,
+  Secure, HttpOnly, SameSite=Lax browser-binding cookie.
+- `GET /auth/callback`: consumes the one-time browser-bound transaction,
+  validates the OIDC response, creates a server-side session, and sets the
+  session and CSRF cookies before redirecting to a fixed local path.
+- `GET /auth/session`: returns only the authenticated principal, tenant and
+  session expiry.
+- `POST /auth/rotate`: requires the exact configured Origin and the CSRF
+  header, then rotates both session and CSRF credentials.
+- `POST /auth/logout`: requires the exact configured Origin and CSRF header,
+  revokes the session and clears both cookies.
+
+The transaction store encrypts the PKCE verifier and nonce using Fernet and a
+deployment-provided key; only a digest of state and browser binding are indexed.
+Transactions expire after ten minutes and are consumed once. Store the Fernet
+key in a secret manager or root-readable secret file; do not commit it or derive
+it from public configuration. Use a distinct key per deployment and plan key
+rotation with active-transaction invalidation.
+
+The WSGI app requires an HTTPS `public_origin` and a fixed local
+`post_login_path`. It emits `__Host-` cookies with Secure and Path=/; the
+session cookie is HttpOnly, while the separate CSRF cookie is intentionally
+readable by the browser so the frontend can echo it in `X-CSRF-Token`.
+The session token must never be exposed to JavaScript. The BFF does not accept
+arbitrary redirect destinations and does not implement CORS.
+
+Example construction (inject secrets from the deployment secret manager):
+
+```python
+from cryptography.fernet import Fernet
+from agent_os_access.gateway import IdentityGateway, OIDCTransactionStore
+from agent_os_access.sessions import SessionService
+
+gateway = IdentityGateway(
+    oidc_client=oidc_client,
+    sessions=SessionService("/var/lib/agent-os/identity/sessions.sqlite3"),
+    transactions=OIDCTransactionStore(
+        "/var/lib/agent-os/identity/transactions.sqlite3",
+        transaction_encryption_key,
+    ),
+    public_origin="https://console.example.com",
+    post_login_path="/console",
+)
+```
+
+Run behind a trusted TLS-terminating reverse proxy that forwards only validated
+requests. Configure proxy header handling explicitly; do not trust arbitrary
+client-supplied forwarded headers. Enforce request rate limits at the proxy,
+restrict callback access to the expected host, monitor authentication failures,
+and protect the session/transaction databases and Fernet key as identity
+secrets. The WSGI application itself does not terminate TLS or implement
+rate-limiting, account recovery, MFA enrollment, federated logout, idle timeout,
+refresh-token lifecycle, global sign-out, or role/permission assignment.
+Production rollout requires a deployment-specific threat model, reverse-proxy
+configuration review, operational monitoring, and external security testing.
