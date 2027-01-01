@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from agent_os_fleet import smithos_device_keystore_pkcs11 as provider_module
+import smithos_device_keystore_pkcs11 as provider_module
 
 
 class PKCS11ProviderTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class PKCS11ProviderTests(unittest.TestCase):
         self.temp.cleanup()
 
     def fake_runner(self, argv, **kwargs):
-        command = argv[argv.index("-provider") + 2:]
+        command_index = next(i for i, value in enumerate(argv) if value in {"pkey", "req", "dgst"})\n        command = argv[command_index:]
         if command[0] == "pkey":
             return SimpleNamespace(returncode=0, stdout=self.public_der)
         if command[0] == "req":
