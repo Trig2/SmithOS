@@ -134,6 +134,19 @@ class SCIMUserAPITests(unittest.TestCase):
         self.assertEqual(patched["body"]["displayName"], "Patched User")
         self.assertFalse(patched["body"]["active"])
 
+    def test_user_patch_remove_display_name_without_value(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "patch-remove", "userName": "patch-remove-user",
+            "displayName": "Custom Name",
+        })
+        patched = self.request("PATCH", path="/scim/v2/Users/" + created["body"]["id"], body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": "displayName"}],
+        })
+        self.assertEqual(patched["status"], 200)
+        self.assertEqual(patched["body"]["displayName"], "patch-remove-user")
+
     def test_user_patch_validation_is_atomic(self):
         created = self.request("POST", body={
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
