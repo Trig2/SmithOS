@@ -669,8 +669,8 @@ class SCIMUserAPI:
                             else:
                                 updated_name = self._normalize_name(value)
                                 name = {**name, **updated_name} if op_name == "add" else updated_name
-                        elif re.fullmatch(r'emails\\[type eq "[^"\\r\\n]{1,64}"\\]\\.value', path_value, re.IGNORECASE):
-                            selector = re.fullmatch(r'emails\\[type eq "([^"\\r\\n]{1,64})"\\]\\.value', path_value, re.IGNORECASE)
+                        elif re.fullmatch(r'emails\[type eq "[^"\r\n]{1,64}"\]\.value', path_value, re.IGNORECASE):
+                            selector = re.fullmatch(r'emails\[type eq "([^"\r\n]{1,64})"\]\.value', path_value, re.IGNORECASE)
                             email_type = selector.group(1)
                             matches = [index for index, item in enumerate(emails)
                                        if item.get("type", "").casefold() == email_type.casefold()]
