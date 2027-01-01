@@ -223,6 +223,13 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             verifier.authenticate(new.certificate_pem).device_id,
             second_device["device_id"],
         )
+        import sqlite3
+        with verifier._connect_readonly() as readonly_db:
+            with self.assertRaises(sqlite3.OperationalError):
+                readonly_db.execute(
+                    "UPDATE device_certificates SET status='revoked' WHERE fingerprint=?",
+                    (old.fingerprint_sha256,),
+                )
         trust.compromise(
             old_fp, actor="incident-commander",
             reason="old issuer key compromised",
