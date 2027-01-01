@@ -9,6 +9,7 @@ from __future__ import annotations
 from http import HTTPStatus
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ from .lifecycle import IdentityLifecycleService
 
 _USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _MAX_BODY = 16 * 1024
+_LOG = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
 
 
@@ -165,6 +167,36 @@ class SCIMCredentialStore:
                 (digest, tenant_id, scope_value, int(self.clock())),
             )
 
+    def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
+        """Register a deployment-injected bearer secret without storing it."""
+        if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
+            raise ValueError("invalid_scim_token")
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(scopes, (tuple, list)) or not scopes or any(
+            scope not in ("scim.read", "scim.write") for scope in scopes
+        ):
+            raise ValueError("invalid_scim_scopes")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        scope_value = " ".join(sorted(set(scopes)))
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT tenant_id,scopes,revoked_at FROM scim_credentials WHERE token_digest=?",
+                (digest,),
+            ).fetchone()
+            if row is not None:
+                if row["tenant_id"] != tenant_id or row["scopes"] != scope_value or row["revoked_at"] is not None:
+                    raise ValueError("scim_credential_conflict")
+                return
+            db.execute(
+                "UPDATE scim_credentials SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
+                (int(self.clock()), tenant_id),
+            )
+            db.execute(
+                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
+                (digest, tenant_id, scope_value, int(self.clock())),
+            )
+
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
@@ -257,6 +289,82 @@ class SCIMCredentialStore:
                 f"SELECT COUNT(*) FROM scim_users WHERE {clause}", tuple(params)
             ).fetchone()[0]
         return tuple(dict(row) for row in rows), total
+
+
+    def create_group(self, tenant_id, external_id, display_name):
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+        return resource_id
+
+    def get_group(self, tenant_id, resource_id):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, resource_id),
+            ).fetchone()
+            if row is None:
+                return None
+            members = db.execute(
+                """SELECT u.resource_id,u.user_name FROM scim_group_members m
+                JOIN scim_users u ON u.resource_id=m.user_id AND u.tenant_id=m.tenant_id
+                WHERE m.tenant_id=? AND m.group_id=? ORDER BY u.user_name""",
+                (tenant_id, resource_id),
+            ).fetchall()
+        result = dict(row)
+        result["members"] = tuple(dict(member) for member in members)
+        return result
+
+    def list_groups(self, tenant_id, start, count, filter_spec=None):
+        columns = {"externalid": "external_id", "displayname": "display_name"}
+        clause, params = "tenant_id=?", [tenant_id]
+        if filter_spec:
+            attribute, value = filter_spec
+            clause += " AND " + columns[attribute] + "=?"
+            params.append(value)
+        with self._connect() as db:
+            ids = db.execute(
+                f"SELECT resource_id FROM scim_groups WHERE {clause} ORDER BY display_name LIMIT ? OFFSET ?",
+                (*params, count, start - 1),
+            ).fetchall()
+            total = db.execute(
+                f"SELECT COUNT(*) FROM scim_groups WHERE {clause}", tuple(params)
+            ).fetchone()[0]
+        return tuple(self.get_group(tenant_id, row["resource_id"]) for row in ids), total
+
+    def replace_group_members(self, tenant_id, group_id, user_ids):
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?",
+                (tenant_id, group_id),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+            db.execute(
+                "UPDATE scim_groups SET updated_at=? WHERE tenant_id=? AND resource_id=?",
+                (int(self.clock()), tenant_id, group_id),
+            )
+
+    def delete_group(self, tenant_id, group_id):
+        with self._connect() as db:
+            changed = db.execute(
+                "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).rowcount
+        return changed == 1
 
 
 class SCIMUserAPI:
@@ -642,6 +750,7 @@ class SCIMGroupAPI:
         except IdentityAuthorizationError:
             return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
         except Exception:
+            _LOG.exception("SCIM Group request failed")
             return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 
 
