@@ -41,6 +41,18 @@ A device is not active merely because a client submitted an enrollment request. 
 
 The enrollment API must not accept a device ID or tenant ID as proof of identity. The server assigns the device ID and derives tenant scope from the grant. CSR and challenge payload sizes are bounded.
 
+### Reference service implementation
+
+The initial Python reference service lives in `agent-os/fleet/agent_os_fleet`. It issues digest-stored one-time grants, validates CSR signatures and supported public-key types, creates a single challenge per grant, verifies endpoint proof of possession, and persists tenant-scoped pending/active device records. It supports explicit lifecycle transitions, tenant-filtered device lookup, and bounded inventory ingestion with per-device sequence replay rejection.
+
+The endpoint signs this exact UTF-8 message:
+
+`SmithOS-Device-Enroll-v1:<challenge_id>:<hex-sha256-of-decoded-challenge-bytes>:<hex-sha256-of-DER-SPKI-public-key>`
+
+The challenge value is base64url without padding. The server stores only its SHA-256 digest. The proof signature is base64url without padding and is verified with the CSR public key (RSA-PSS/SHA-256, ECDSA/SHA-256, or EdDSA as supported by the key type).
+
+This is an in-process reference service, not yet an HTTP API or production service. The `DeviceAuthContext` must be constructed only by a trusted adapter after certificate validation; it is not safe to deserialize from a client request. Certificate issuance/rotation, CRL/OCSP or equivalent revocation distribution, hardware attestation, secure service deployment, rate limiting, and API authorization integration remain unimplemented. The response explicitly reports certificate issuance as not configured. No production-readiness or hardware-attestation claim is made.
+
 ## 5. Inventory contract
 
 Inventory is a snapshot, not a command channel. The initial allowlist includes:
@@ -74,7 +86,7 @@ All lifecycle and policy actions are audited. The server derives tenant and acto
 
 ## 9. Initial implementation boundaries
 
-This foundation establishes the architecture and versioned data contracts. It does not yet implement a production certificate authority, native agents, hardware attestation, configuration rollout, remote wipe, update orchestration, or cross-platform enrollment UI. Those require separate implementation and security reviews.
+The reference enrollment and registry service is implemented, but remains in-process and is not production deployable. It does not yet implement a production certificate authority, native agents, hardware attestation, configuration rollout, remote wipe, update orchestration, or cross-platform enrollment UI. Those require separate implementation and security reviews.
 
 ## 10. Acceptance criteria
 
