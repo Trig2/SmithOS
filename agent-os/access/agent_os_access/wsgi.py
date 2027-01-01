@@ -119,7 +119,7 @@ def create_application():
         public_origin=config["public_origin"],
         post_login_path=config["post_login_path"],
     )
-    scim_config = config.get("scim", {"enabled": False})
+    scim_config = config.get("scim", {"enabled": False, "tenant_id": "disabled", "service_principal_id": "scim-provisioner", "role_mappings": {}})
     if not isinstance(scim_config, dict) or set(scim_config) != {"enabled", "tenant_id", "service_principal_id", "role_mappings"}:
         raise RuntimeError("SCIM configuration must contain exactly enabled, tenant_id, service_principal_id, and role_mappings")
     if type(scim_config["enabled"]) is not bool:
