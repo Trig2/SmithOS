@@ -1165,9 +1165,13 @@ class SCIMGroupAPI:
                     if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
                         raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
                     ids.append(member["value"])
-                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids, audit=audit)
+                target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in ids]
+                actions = self._mapping_actions(None, (), name, target_members)
+                group_id = self.credentials.create_group_with_members(
+                    tenant, external_id, name, ids, audit=audit, reconciliation_actions=actions,
+                )
                 row = self.credentials.get_group(tenant, group_id)
-                self._apply_mapping(context, name, (), row["members"])
+                self._dispatch_reconciliation(context)
                 return SCIMUserAPI._response(start_response, 201, self._resource(row),
                     [("Location", "/scim/v2/Groups/" + group_id)])
             prefix = "/scim/v2/Groups/"
@@ -1181,8 +1185,11 @@ class SCIMGroupAPI:
                 if method == "GET":
                     return SCIMUserAPI._response(start_response, 200, self._resource(old))
                 if method == "DELETE":
-                    self._apply_mapping(context, old["display_name"], old["members"], ())
-                    self.credentials.delete_group(tenant, group_id, audit=audit)
+                    actions = self._mapping_actions(old["display_name"], old["members"], None, ())
+                    self.credentials.delete_group(
+                        tenant, group_id, audit=audit, reconciliation_actions=actions,
+                    )
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 204, {})
                 if method == "PATCH":
                     body = SCIMUserAPI._body(environ)
@@ -1236,14 +1243,14 @@ class SCIMGroupAPI:
                         raise SCIMError(400, "invalidPath", "Only displayName and bounded members operations are supported")
                     if len(set(member_ids)) != len(member_ids):
                         raise SCIMError(400, "uniqueness", "Duplicate group member")
-                    self.credentials.update_group(tenant, group_id, display_name, member_ids,
-                                                   audit={**audit, "operation": "patch"})
+                    target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in member_ids]
+                    actions = self._mapping_actions(old["display_name"], old["members"], display_name, target_members)
+                    self.credentials.update_group(
+                        tenant, group_id, display_name, member_ids,
+                        audit={**audit, "operation": "patch"}, reconciliation_actions=actions,
+                    )
                     new = self.credentials.get_group(tenant, group_id)
-                    if old["display_name"] == new["display_name"]:
-                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
-                    else:
-                        self._apply_mapping(context, old["display_name"], old["members"], ())
-                        self._apply_mapping(context, new["display_name"], (), new["members"])
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
                 if method == "PUT":
                     body = SCIMUserAPI._body(environ)
@@ -1260,14 +1267,14 @@ class SCIMGroupAPI:
                     ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
                     if len(ids) != len(members) or len(set(ids)) != len(ids):
                         raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
-                    self.credentials.update_group(tenant, group_id, display_name, ids,
-                                                   audit={**audit, "operation": "replace"})
+                    target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in ids]
+                    actions = self._mapping_actions(old["display_name"], old["members"], display_name, target_members)
+                    self.credentials.update_group(
+                        tenant, group_id, display_name, ids,
+                        audit={**audit, "operation": "replace"}, reconciliation_actions=actions,
+                    )
                     new = self.credentials.get_group(tenant, group_id)
-                    if old["display_name"] == new["display_name"]:
-                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
-                    else:
-                        self._apply_mapping(context, old["display_name"], old["members"], ())
-                        self._apply_mapping(context, new["display_name"], (), new["members"])
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
