@@ -18,6 +18,7 @@ import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .service import (
@@ -224,10 +225,21 @@ class DeviceCertificateAuthority:
                 raise FleetDenied("device_certificate_issuer_invalid")
             if now < cert.not_valid_before_utc or now >= cert.not_valid_after_utc:
                 raise FleetDenied("device_certificate_expired")
-            self.ca_certificate.public_key().verify(
-                cert.signature, cert.tbs_certificate_bytes,
-                cert.signature_hash_algorithm,
-            ) if hasattr(self.ca_certificate.public_key(), "verify") else None
+            issuer_key = self.ca_certificate.public_key()
+            if isinstance(issuer_key, rsa.RSAPublicKey):
+                issuer_key.verify(
+                    cert.signature, cert.tbs_certificate_bytes,
+                    padding.PKCS1v15(), cert.signature_hash_algorithm,
+                )
+            elif isinstance(issuer_key, ec.EllipticCurvePublicKey):
+                issuer_key.verify(
+                    cert.signature, cert.tbs_certificate_bytes,
+                    ec.ECDSA(cert.signature_hash_algorithm),
+                )
+            elif isinstance(issuer_key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+                issuer_key.verify(cert.signature, cert.tbs_certificate_bytes)
+            else:
+                raise FleetDenied("unsupported_ca_signature_key")
         except FleetDenied:
             raise
         except Exception as exc:
@@ -239,8 +251,7 @@ class DeviceCertificateAuthority:
             cn = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
             if ExtendedKeyUsageOID.CLIENT_AUTH not in eku or len(uris) != 1:
                 raise FleetDenied("device_certificate_profile_invalid")
-            prefix, tenant_id, device_id = uris[0].split(":", 4)[:3], None, None
-            parts = uris[0].split(":")
+            parts = uris[0].split(":", 4)
             if len(parts) != 5 or parts[:3] != ["urn", "smithos", "device"]:
                 raise FleetDenied("device_certificate_identity_invalid")
             tenant_id, device_id = parts[3], parts[4]
