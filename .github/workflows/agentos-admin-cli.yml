@@ -1,0 +1,30 @@
+name: Agent OS administration CLI
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/access/**'
+      - 'tests/agent_os/access/**'
+      - 'packaging/**'
+      - '.github/workflows/agentos-admin-cli.yml'
+  push:
+    branches:
+      - 'runtime/**'
+    paths:
+      - 'agent-os/access/**'
+      - 'tests/agent_os/access/**'
+      - 'packaging/**'
+      - '.github/workflows/agentos-admin-cli.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  admin-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Access Service administration tests
+        run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+      - name: Check Python syntax
+        run: python3 -m compileall -q agent-os/access/agent_os_access tests/agent_os/access
