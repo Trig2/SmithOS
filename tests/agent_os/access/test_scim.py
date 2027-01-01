@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -163,6 +165,114 @@ class SCIMUserAPITests(unittest.TestCase):
         self.assertEqual(patched["status"], 400)
         fetched = self.request("GET", path="/scim/v2/Users/" + resource_id)
         self.assertEqual(fetched["body"]["displayName"], "patch-atomic-user")
+
+    def test_existing_scim_database_migrates_profile_columns(self):
+        legacy_path = Path(self.temp.name) / "legacy-scim.sqlite3"
+        db = sqlite3.connect(legacy_path)
+        db.execute("""
+            CREATE TABLE scim_users (
+                resource_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+                external_id TEXT NOT NULL, user_name TEXT NOT NULL,
+                display_name TEXT NOT NULL, active INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+            )
+        """)
+        db.execute(
+            "INSERT INTO scim_users VALUES (?,?,?,?,?,?,?,?)",
+            ("12345678-1234-1234-1234-123456789abc", "tenant-a", "legacy-ext",
+             "legacy-user", "Legacy User", 1, 100, 100),
+        )
+        db.commit()
+        db.close()
+        os.chmod(legacy_path, 0o600)
+        migrated = SCIMCredentialStore(legacy_path, clock=self.clock)
+        row = migrated.get_user("tenant-a", "12345678-1234-1234-1234-123456789abc")
+        self.assertEqual(row["name_json"], "{}")
+        self.assertEqual(row["emails_json"], "[]")
+
+    def test_user_name_and_emails_round_trip(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "okta-profile-001", "userName": "okta.profile.001",
+            "displayName": "Okta Profile User",
+            "name": {"givenName": "Profile", "familyName": "User"},
+            "emails": [
+                {"value": "profile.user@example.test", "type": "work", "primary": True},
+                {"value": "profile.personal@example.test", "type": "home", "primary": False},
+            ],
+        })
+        self.assertEqual(created["status"], 201)
+        resource_id = created["body"]["id"]
+        self.assertEqual(created["body"]["name"]["givenName"], "Profile")
+        self.assertEqual(created["body"]["name"]["familyName"], "User")
+        self.assertEqual(created["body"]["emails"][0]["value"], "profile.user@example.test")
+        fetched = self.request("GET", path="/scim/v2/Users/" + resource_id)
+        self.assertEqual(fetched["body"]["name"], created["body"]["name"])
+        self.assertEqual(fetched["body"]["emails"], created["body"]["emails"])
+        listed = self.request("GET")
+        self.assertEqual(listed["body"]["Resources"][0]["emails"], created["body"]["emails"])
+
+    def test_user_profile_patch_updates_name_and_emails(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "okta-patch-001", "userName": "okta.patch.001",
+            "name": {"givenName": "Before", "familyName": "User"},
+            "emails": [{"value": "before@example.test", "type": "work"}],
+        })
+        resource_id = created["body"]["id"]
+        patched = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "name.givenName", "value": "After"},
+                {"op": "replace", "path": "name.familyName", "value": "Updated"},
+                {"op": "replace", "path": "emails", "value": [
+                    {"value": "after@example.test", "type": "work", "primary": True}
+                ]},
+            ],
+        })
+        self.assertEqual(patched["status"], 200)
+        self.assertEqual(patched["body"]["name"]["givenName"], "After")
+        self.assertEqual(patched["body"]["name"]["familyName"], "Updated")
+        self.assertEqual(patched["body"]["emails"], [
+            {"value": "after@example.test", "type": "work", "primary": True}
+        ])
+        appended = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "add", "path": "name", "value": {"formatted": "After Updated"}},
+                {"op": "add", "path": "emails", "value": {"value": "second@example.test", "type": "home"}},
+            ],
+        })
+        self.assertEqual(appended["status"], 200)
+        self.assertEqual(appended["body"]["name"]["givenName"], "After")
+        self.assertEqual(appended["body"]["name"]["formatted"], "After Updated")
+        self.assertEqual(len(appended["body"]["emails"]), 2)
+        removed = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": "emails"}],
+        })
+        self.assertEqual(removed["status"], 200)
+        self.assertEqual(removed["body"]["emails"], [])
+
+    def test_user_profile_validation_is_bounded_and_atomic(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "okta-invalid-001", "userName": "okta.invalid.001",
+            "name": {"givenName": "Stable", "familyName": "Profile"},
+            "emails": [{"value": "stable@example.test", "type": "work"}],
+        })
+        resource_id = created["body"]["id"]
+        invalid = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "replace", "path": "name.givenName", "value": "Must Not Persist"},
+                {"op": "replace", "path": "emails", "value": [{"value": "not-an-email"}]},
+            ],
+        })
+        self.assertEqual(invalid["status"], 400)
+        fetched = self.request("GET", path="/scim/v2/Users/" + resource_id)
+        self.assertEqual(fetched["body"]["name"]["givenName"], "Stable")
+        self.assertEqual(fetched["body"]["emails"][0]["value"], "stable@example.test")
 
     def test_bad_token_and_bad_patch_rejected(self):
         self.assertEqual(self.request("GET", token="wrong")["status"], 401)
@@ -432,6 +542,24 @@ class SCIMDiscoveryFilterTests(SCIMUserAPITests):
             payload = b"".join(api(environ, start_response))
             self.assertEqual(result["status"], 200)
             self.assertEqual(json.loads(payload)["schemas"][0], expected)
+
+    def test_discovery_advertises_okta_profile_attributes(self):
+        from agent_os_access.scim import SCIMDiscoveryAPI
+        result = {}
+        def start_response(status, headers):
+            result["status"] = int(status.split()[0])
+        environ = {"REQUEST_METHOD": "GET", "PATH_INFO": "/scim/v2/Schemas"}
+        payload = b"".join(SCIMDiscoveryAPI()(environ, start_response))
+        schemas = json.loads(payload)["Resources"]
+        user = next(item for item in schemas if item["name"] == "User")
+        attributes = {item["name"]: item for item in user["attributes"]}
+        self.assertEqual(attributes["name"]["type"], "complex")
+        self.assertEqual(attributes["emails"]["type"], "complex")
+        self.assertTrue(attributes["emails"]["multiValued"])
+        name_subattributes = {item["name"] for item in attributes["name"]["subAttributes"]}
+        email_subattributes = {item["name"] for item in attributes["emails"]["subAttributes"]}
+        self.assertTrue({"givenName", "familyName"}.issubset(name_subattributes))
+        self.assertTrue({"value", "type", "primary"}.issubset(email_subattributes))
 
     def test_discovery_rejects_non_get(self):
         from agent_os_access.scim import SCIMDiscoveryAPI

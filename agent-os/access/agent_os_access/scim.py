@@ -137,6 +137,12 @@ class SCIMCredentialStore:
                     FOREIGN KEY(user_id) REFERENCES scim_users(resource_id) ON DELETE CASCADE
                 );
             """)
+        with self._connect() as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(scim_users)")}
+            if "name_json" not in columns:
+                db.execute("ALTER TABLE scim_users ADD COLUMN name_json TEXT NOT NULL DEFAULT '{}'")
+            if "emails_json" not in columns:
+                db.execute("ALTER TABLE scim_users ADD COLUMN emails_json TEXT NOT NULL DEFAULT '[]'")
         if not existed:
             os.chmod(self.database, 0o600)
 
@@ -245,15 +251,17 @@ class SCIMCredentialStore:
             raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
         return row["tenant_id"]
 
-    def create_user(self, tenant_id, external_id, user_name, display_name, active):
+    def create_user(self, tenant_id, external_id, user_name, display_name, active, name=None, emails=None):
         now = int(self.clock())
         resource_id = str(uuid.uuid4())
         with self._connect() as db:
             db.execute(
                 """INSERT INTO scim_users
-                VALUES (?,?,?,?,?,?,?,?)""",
+                (resource_id,tenant_id,external_id,user_name,display_name,active,created_at,updated_at,name_json,emails_json)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (resource_id, tenant_id, external_id, user_name, display_name,
-                 int(active), now, now),
+                 int(active), now, now, json.dumps(name or {}, separators=(",", ":")),
+                 json.dumps(emails or [], separators=(",", ":"))),
             )
         return resource_id
 
@@ -273,12 +281,14 @@ class SCIMCredentialStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def update_user(self, tenant_id, resource_id, user_name, display_name, active):
+    def update_user(self, tenant_id, resource_id, user_name, display_name, active, name=None, emails=None):
         with self._connect() as db:
             changed = db.execute(
-                """UPDATE scim_users SET user_name=?,display_name=?,active=?,updated_at=?
+                """UPDATE scim_users SET user_name=?,display_name=?,active=?,updated_at=?,name_json=?,emails_json=?
                 WHERE tenant_id=? AND resource_id=?""",
-                (user_name, display_name, int(active), int(self.clock()), tenant_id, resource_id),
+                (user_name, display_name, int(active), int(self.clock()),
+                 json.dumps(name or {}, separators=(",", ":")),
+                 json.dumps(emails or [], separators=(",", ":")), tenant_id, resource_id),
             ).rowcount
         return changed == 1
 
@@ -499,8 +509,49 @@ class SCIMUserAPI:
         return value
 
     @staticmethod
+    def _normalize_name(value):
+        if value is None:
+            return {}
+        allowed = {"formatted", "familyName", "givenName", "middleName", "honorificPrefix", "honorificSuffix"}
+        if not isinstance(value, dict) or set(value) - allowed:
+            raise SCIMError(400, "invalidValue", "name must be a SCIM Name object")
+        normalized = {}
+        for key, item in value.items():
+            if not isinstance(item, str) or len(item) > 256 or any(unicodedata.category(c) in {"Cc", "Cs"} for c in item):
+                raise SCIMError(400, "invalidValue", "SCIM name attributes must be bounded strings")
+            normalized[key] = item
+        return normalized
+
+    @staticmethod
+    def _normalize_emails(value):
+        if value is None:
+            return []
+        if not isinstance(value, list) or len(value) > 10:
+            raise SCIMError(400, "invalidValue", "emails must be a bounded multi-valued array")
+        normalized = []
+        for item in value:
+            if not isinstance(item, dict) or set(item) - {"value", "type", "primary", "display"}:
+                raise SCIMError(400, "invalidValue", "Each email must be a SCIM email object")
+            address = item.get("value")
+            if (not isinstance(address, str) or len(address) > 320 or "@" not in address
+                    or any(c.isspace() or unicodedata.category(c) in {"Cc", "Cs"} for c in address)):
+                raise SCIMError(400, "invalidValue", "Email value is invalid")
+            entry = {"value": address}
+            for key in ("type", "display"):
+                if key in item:
+                    if not isinstance(item[key], str) or len(item[key]) > 256:
+                        raise SCIMError(400, "invalidValue", "Email metadata must be bounded strings")
+                    entry[key] = item[key]
+            if "primary" in item:
+                if type(item["primary"]) is not bool:
+                    raise SCIMError(400, "invalidValue", "Email primary must be boolean")
+                entry["primary"] = item["primary"]
+            normalized.append(entry)
+        return normalized
+
+    @staticmethod
     def _user_fields(body, *, partial=False):
-        allowed = {"schemas", "externalId", "userName", "displayName", "active", "name", "meta", "id"}
+        allowed = {"schemas", "externalId", "userName", "displayName", "active", "name", "emails", "meta", "id"}
         if set(body) - allowed:
             raise SCIMError(400, "invalidSyntax", "Unsupported SCIM User attribute")
         if not partial and body.get("schemas") != [_USER_SCHEMA]:
@@ -517,10 +568,17 @@ class SCIMUserAPI:
             raise SCIMError(400, "invalidValue", "displayName is invalid")
         if type(active) is not bool:
             raise SCIMError(400, "invalidValue", "active must be boolean")
-        return external_id, user_name, display_name.strip(), active
+        name = SCIMUserAPI._normalize_name(body.get("name"))
+        emails = SCIMUserAPI._normalize_emails(body.get("emails"))
+        return external_id, user_name, display_name.strip(), active, name, emails
 
     @staticmethod
     def _resource(row):
+        try:
+            name = json.loads(row.get("name_json") or "{}")
+            emails = json.loads(row.get("emails_json") or "[]")
+        except (TypeError, ValueError):
+            raise SCIMError(503, "invalidValue", "Stored SCIM User profile is corrupt")
         return {
             "schemas": [_USER_SCHEMA],
             "id": row["resource_id"],
@@ -528,6 +586,8 @@ class SCIMUserAPI:
             "userName": row["user_name"],
             "displayName": row["display_name"],
             "active": bool(row["active"]),
+            "name": name,
+            "emails": emails,
             "meta": {
                 "resourceType": "User",
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
@@ -563,11 +623,11 @@ class SCIMUserAPI:
                 })
             if path == "/scim/v2/Users" and method == "POST":
                 body = self._body(environ)
-                external_id, user_name, display_name, active = self._user_fields(body)
+                external_id, user_name, display_name, active, name, emails = self._user_fields(body)
                 if self.credentials.get_by_external(tenant, external_id):
                     raise SCIMError(409, "uniqueness", "A user with this externalId already exists")
                 self.identity.register_principal(context, user_name)
-                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active)
+                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active, name, emails)
                 if not active:
                     self.lifecycle.set_principal_status(context, user_name, "disabled")
                 row = self.credentials.get_user(tenant, resource_id)
@@ -586,7 +646,9 @@ class SCIMUserAPI:
                     return self._response(start_response, 200, self._resource(row))
                 if method == "DELETE":
                     self.lifecycle.set_principal_status(context, row["user_name"], "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], False)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], False,
+                                                 json.loads(row.get("name_json") or "{}"),
+                                                 json.loads(row.get("emails_json") or "[]"))
                     return self._response(start_response, 204, {})
                 if method == "PATCH":
                     body = self._body(environ)
@@ -596,6 +658,8 @@ class SCIMUserAPI:
                     if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
                         raise SCIMError(400, "invalidSyntax", "Between one and twenty SCIM operations are required")
                     active, display_name = bool(row["active"]), row["display_name"]
+                    name = json.loads(row.get("name_json") or "{}")
+                    emails = json.loads(row.get("emails_json") or "[]")
                     for operation in operations:
                         if not isinstance(operation, dict) or set(operation) not in ({"op", "path", "value"}, {"op", "path"}):
                             raise SCIMError(400, "invalidSyntax", "Each operation requires op and path, with value except for remove")
@@ -603,34 +667,60 @@ class SCIMUserAPI:
                         value = operation.get("value")
                         if not isinstance(op_name, str) or not isinstance(path_value, str):
                             raise SCIMError(400, "invalidSyntax", "Operation name and path must be strings")
-                        op_name, path_value = op_name.lower(), path_value.lower()
-                        if op_name not in {"add", "replace", "remove"} or path_value not in {"active", "displayname"}:
-                            raise SCIMError(400, "invalidPath", "Only active and displayName paths are supported")
-                        if path_value == "active":
+                        op_name, path_value = op_name.lower(), path_value
+                        if op_name not in {"add", "replace", "remove"}:
+                            raise SCIMError(400, "invalidSyntax", "Unsupported SCIM PATCH operation")
+                        normalized_path = path_value.lower()
+                        if normalized_path == "active":
                             if op_name == "remove":
                                 active = True
                             elif type(value) is bool:
                                 active = value
                             else:
                                 raise SCIMError(400, "invalidValue", "active must be boolean")
-                        else:
+                        elif normalized_path == "displayname":
                             if op_name == "remove":
                                 display_name = row["user_name"]
                             elif isinstance(value, str) and value.strip() and len(value) <= 256:
                                 display_name = value.strip()
                             else:
                                 raise SCIMError(400, "invalidValue", "displayName must be a non-empty string of at most 256 characters")
+                        elif normalized_path in {"name.givenname", "name.familyname"}:
+                            field = "givenName" if normalized_path.endswith("givenname") else "familyName"
+                            if op_name == "remove":
+                                name.pop(field, None)
+                            elif isinstance(value, str) and len(value) <= 256:
+                                name[field] = value
+                            else:
+                                raise SCIMError(400, "invalidValue", "SCIM name attribute must be a bounded string")
+                        elif normalized_path == "name":
+                            if op_name == "remove":
+                                name = {}
+                            else:
+                                updated_name = self._normalize_name(value)
+                                name = {**name, **updated_name} if op_name == "add" else updated_name
+                        elif normalized_path == "emails":
+                            if op_name == "remove":
+                                emails = []
+                            else:
+                                if isinstance(value, dict):
+                                    incoming_emails = self._normalize_emails([value])
+                                else:
+                                    incoming_emails = self._normalize_emails(value)
+                                emails = self._normalize_emails(emails + incoming_emails) if op_name == "add" else incoming_emails
+                        else:
+                            raise SCIMError(400, "invalidPath", "Unsupported SCIM User PATCH path")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active, name, emails)
                     return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
                 body = self._body(environ)
-                external_id, user_name, display_name, active = self._user_fields(body)
+                external_id, user_name, display_name, active, name, emails = self._user_fields(body)
                 if external_id != row["external_id"]:
                     raise SCIMError(400, "mutability", "externalId is immutable")
                 if user_name != row["user_name"]:
                     raise SCIMError(400, "mutability", "userName is immutable after provisioning")
                 self.lifecycle.set_principal_status(context, user_name, "active" if active else "disabled")
-                self.credentials.update_user(tenant, resource_id, user_name, display_name, active)
+                self.credentials.update_user(tenant, resource_id, user_name, display_name, active, name, emails)
                 return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
             return self._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
@@ -959,6 +1049,22 @@ class SCIMDiscoveryAPI:
                      {"name": "externalId", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
                      {"name": "userName", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
                      {"name": "displayName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                     {"name": "name", "type": "complex", "multiValued": False, "required": False, "mutability": "readWrite",
+                      "subAttributes": [
+                          {"name": "formatted", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "familyName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "givenName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "middleName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "honorificPrefix", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "honorificSuffix", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"}
+                      ]},
+                     {"name": "emails", "type": "complex", "multiValued": True, "required": False, "mutability": "readWrite",
+                      "subAttributes": [
+                          {"name": "value", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                          {"name": "type", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "primary", "type": "boolean", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "display", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"}
+                      ]},
                      {"name": "active", "type": "boolean", "multiValued": False, "required": False, "mutability": "readWrite"},
                  ]},
                 {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],

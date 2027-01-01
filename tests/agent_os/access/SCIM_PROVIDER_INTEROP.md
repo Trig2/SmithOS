@@ -41,7 +41,12 @@ will generate these requests in production.
 
 ## Provider compatibility gate
 
-Review [SCIM provider compatibility](../../../docs/integrations/SCIM_PROVIDER_COMPATIBILITY.md) before configuring a provider. In particular, the current SmithOS User schema does not implement Okta's documented minimum `name.givenName`, `name.familyName`, and `emails` attributes. Do not treat the `okta` probe profile as proof of Okta compatibility.
+Review [SCIM provider compatibility](../../../docs/integrations/SCIM_PROVIDER_COMPATIBILITY.md)
+before configuring a provider. SmithOS now persists and returns
+`name.givenName`, `name.familyName`, and multi-valued `emails`, with local
+PATCH and discovery tests. These fields are accepted when supplied but are not
+mandatory on every User create/replace request. No real Okta tenant has been
+validated; the `okta` probe profile label is not proof of compatibility.
 
 ## Current limitations
 

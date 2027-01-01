@@ -11,7 +11,7 @@ or Okta has successfully provisioned to SmithOS.
 | SCIM 2.0 discovery | ServiceProviderConfig, Schemas, ResourceTypes | Local contract tests only |
 | User identity | `externalId`, `userName`, `displayName`, `active` | Local contract tests only |
 | User lifecycle | Create, read, list/filter, PATCH, deactivate, delete | Local contract tests and opt-in endpoint probe |
-| User profile schema | Does not currently persist `name.givenName`, `name.familyName`, or `emails` | Not sufficient for the documented Okta minimum profile |
+| User profile schema | Persists and returns `name` (including `givenName` and `familyName`) and multi-valued `emails`; supports bounded PATCH updates | Local contract tests only; no Okta tenant validation |
 | Groups | Create, read, list/filter, replace, PATCH membership, delete | Local contract tests and opt-in endpoint probe |
 | Group-to-role mapping | Exact deployment-owned `displayName` → pre-created role ID mapping; unmapped groups are inert | Local contract tests only |
 | SCIM Bulk, sorting, ETags | Not supported | Explicitly advertised as unsupported where applicable |
@@ -45,24 +45,24 @@ non-privileged test role and a dedicated test tenant.
 
 ## Okta
 
-**Do not claim Okta compatibility yet.** Okta's published SCIM server guidance
-identifies `userName`, `name.givenName`, `name.familyName`, and `emails`
-as required user attributes. SmithOS currently persists and returns only
-`userName`, `displayName`, `externalId`, and `active`. The current
-implementation does not satisfy that minimum profile, even though the User
-resource supports PATCH and lifecycle operations.
+**Do not claim Okta compatibility yet.** The User model now persists and
+returns `name.givenName`, `name.familyName`, and multi-valued `emails`, and
+supports bounded PATCH updates for these attributes. Discovery advertises the
+new attributes. These capabilities have local contract tests, not real Okta
+provider validation.
 
-Before a real Okta test, implement and test:
+The profile fields are accepted when supplied but are not currently enforced
+as mandatory on every User create/replace request. For an Okta integration,
+configure and verify mappings for the documented minimum attributes. Before
+claiming compatibility:
 
-1. Persist and return `name.givenName` and `name.familyName`.
-2. Persist and return the SCIM `emails` multi-valued attribute, with bounded
-   validation and no accidental disclosure in logs.
-3. Support the corresponding PATCH paths and any observed Okta request shape.
-4. Advertise the supported attributes accurately from `/Schemas`.
-5. Add fixtures for Okta's actual create, read, profile update, deactivate,
-   group push and delete request/response sequences.
-6. Run the opt-in probe against a dedicated Okta developer/test org and record
-   the exact app template, mappings, logs, and outcomes.
+1. Confirm the Okta provisioning app sends all required profile attributes.
+2. Capture actual create, read, profile update, deactivate, group push and
+   delete request/response sequences from a dedicated Okta test org.
+3. Verify Okta's PATCH path variants and adjust the supported subset where
+   necessary.
+4. Run the opt-in probe against the dedicated org and record the app template,
+   mappings, logs, and outcomes.
 
 Okta's HTTP Header authentication mode is the intended fit for the current
 tenant-scoped bearer credential. Do not use Basic Auth or OAuth2 until those
