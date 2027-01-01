@@ -182,6 +182,30 @@ class DeviceCertificateAuthority:
                 occurred_at TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_certificate_delivery_events_device ON certificate_delivery_events(device_id,occurred_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS certificate_revocation_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT NOT NULL UNIQUE,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    serial_number TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    reason TEXT NOT NULL CHECK(reason IN (
+                        'unspecified', 'key_compromise', 'superseded', 'device_retired'
+                    )),
+                    occurred_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS certificate_revocation_events_no_update
+                BEFORE UPDATE ON certificate_revocation_events
+                BEGIN SELECT RAISE(ABORT, 'revocation_events_are_immutable'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS certificate_revocation_events_no_delete
+                BEFORE DELETE ON certificate_revocation_events
+                BEGIN SELECT RAISE(ABORT, 'revocation_events_are_immutable'); END
+            """)
+
         if not existed:
             os.chmod(self.database, 0o600)
 
@@ -251,12 +275,43 @@ class DeviceCertificateAuthority:
             raise CertificateInvalid("invalid_revocation_reason")
         now = _stamp(self.clock())
         with self._connect() as db:
-            row = db.execute("SELECT fingerprint FROM device_certificates WHERE fingerprint=? AND status='active'",
-                             (fingerprint,)).fetchone()
+            row = db.execute(
+                "SELECT fingerprint,serial_number,device_id FROM device_certificates "
+                "WHERE fingerprint=? AND status='active'",
+                (fingerprint,),
+            ).fetchone()
             if not row:
                 raise CertificateDenied("active_certificate_not_found")
-            db.execute("UPDATE device_certificates SET status='revoked',revoked_at=?,revocation_reason=? WHERE fingerprint=?",
-                       (now, reason, fingerprint))
+            db.execute(
+                "UPDATE device_certificates SET status='revoked',revoked_at=?,"
+                "revocation_reason=? WHERE fingerprint=? AND status='active'",
+                (now, reason, fingerprint),
+            )
+            db.execute(
+                "INSERT INTO certificate_revocation_events "
+                "(event_id,fingerprint,serial_number,device_id,reason,occurred_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (str(uuid.uuid4()), row["fingerprint"], row["serial_number"],
+                 row["device_id"], reason, now),
+            )
+
+    def revocation_events(self, *, after_sequence: int = 0,
+                          limit: int = 100) -> list[dict[str, object]]:
+        """Return an ordered, bounded revocation feed for trusted distribution workers."""
+        if (not isinstance(after_sequence, int) or isinstance(after_sequence, bool)
+                or after_sequence < 0):
+            raise CertificateInvalid("invalid_revocation_cursor")
+        if (not isinstance(limit, int) or isinstance(limit, bool)
+                or not 1 <= limit <= 500):
+            raise CertificateInvalid("invalid_revocation_page_size")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT sequence,event_id,fingerprint,serial_number,device_id,reason,occurred_at "
+                "FROM certificate_revocation_events WHERE sequence>? "
+                "ORDER BY sequence ASC LIMIT ?",
+                (after_sequence, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def authenticate(self, certificate_pem: str) -> DeviceAuthContext:
         if not isinstance(certificate_pem, str) or not 1 <= len(certificate_pem) <= 32768:
