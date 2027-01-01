@@ -275,3 +275,89 @@ rate-limiting, account recovery, MFA enrollment, federated logout, idle timeout,
 refresh-token lifecycle, global sign-out, or role/permission assignment.
 Production rollout requires a deployment-specific threat model, reverse-proxy
 configuration review, operational monitoring, and external security testing.
+
+
+## Packaged Identity Gateway service (experimental Debian integration)
+
+The browser gateway now has a WSGI application factory at
+`agent_os_access.wsgi:application` and a Gunicorn runtime dependency set in
+`requirements-gateway.txt`. The factory reads a root-owned JSON configuration,
+a root-owned local enrollment map, and two systemd credentials. It does not
+accept tenant, group, or role assignments from identity-provider claims.
+Tenant membership is an explicit mapping from the validated
+`issuer|subject` pair to a SmithOS tenant ID.
+
+The systemd unit is
+`packaging/systemd/smithos-identity-gateway.service`. It runs under the
+unprivileged `smithos-identity` account, uses a separate state directory
+`/var/lib/smithos-identity`, and exposes a Unix socket at
+`/run/smithos-identity/gateway.sock` for a local Nginx reverse proxy. The
+socket is group-accessible to `www-data`; do not grant that group any Agent OS
+Access-daemon or administrative socket permissions. The gateway has no Linux
+capabilities and cannot access the Agent OS Access database.
+
+### Debian installation outline
+
+Install the Python package and its dependencies into the dedicated application
+path using the repository's controlled packaging process:
+
+```sh
+install -d -o root -g root -m 0755 /usr/lib/agent-os/access
+python3 -m pip install --target /usr/lib/agent-os/access \
+  -r agent-os/access/requirements-gateway.txt
+install -d -o root -g smithos-identity -m 0750 /etc/smithos-identity
+install -o root -g smithos-identity -m 0640 \
+  packaging/config/smithos-identity-gateway.example.json \
+  /etc/smithos-identity/gateway.json
+install -o root -g smithos-identity -m 0640 \
+  packaging/config/smithos-identity-tenant-map.example.json \
+  /etc/smithos-identity/tenant-map.json
+```
+
+Edit both JSON files for the deployment. The tenant map must contain only
+subjects explicitly enrolled by the enterprise. An unmapped subject is denied.
+Register the exact redirect URI at the identity provider; it must match
+`redirect_uri` in the gateway configuration.
+
+Create secret files outside the repository. Generate a unique Fernet key with
+the installed cryptography package and obtain the confidential client secret
+from the identity provider. Store the key and client secret in
+`/etc/smithos-identity/transaction-fernet.key` and
+`/etc/smithos-identity/oidc-client-secret`, respectively, both owned by
+root:root with mode `0600`. Never place either value in the JSON files,
+environment variables, command-line arguments, source control, or logs.
+Systemd transfers them to the service through its credential mechanism.
+
+Install the service account and directory rules, then enable the service:
+
+```sh
+systemd-sysusers packaging/sysusers.d/smithos-identity.conf
+systemd-tmpfiles --create packaging/tmpfiles.d/smithos-identity.conf
+install -o root -g root -m 0644 \
+  packaging/systemd/smithos-identity-gateway.service \
+  /usr/lib/systemd/system/smithos-identity-gateway.service
+systemctl daemon-reload
+systemctl enable --now smithos-identity-gateway.service
+```
+
+Include `packaging/nginx/smithos-identity-gateway.conf` inside the exact
+TLS-enabled Nginx virtual host for the configured public origin. Configure the
+certificate, exact `server_name`, TLS policy, and request rate limits in that
+virtual host. Do not expose Gunicorn's Unix socket or replace it with a public
+TCP listener. Validate the Nginx configuration before reload. The gateway
+expects the proxy to preserve the browser's Origin header and to reject
+unexpected hostnames.
+
+The `GET /healthz` endpoint is a minimal liveness check; it does not prove that
+the IdP, database, or tenant enrollment is available. Structured JSON audit
+events for login initiation/completion, rotation, logout, and denied requests
+are written to the service journal. These events intentionally omit tokens,
+authorization codes, state, cookies, raw claims, and subject identifiers.
+
+This packaging is an integration scaffold, not a signed Debian package or a
+complete production deployment. It does not configure Nginx TLS certificates,
+automatically provision secrets, enroll tenants, provide MFA, implement
+refresh-token rotation or federated logout, or replace an enterprise secret
+manager. Production release requires a deployment-specific threat model,
+secret backup/rotation procedures, log retention and alerting, reverse-proxy
+review, and external security testing.

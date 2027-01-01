@@ -8,6 +8,7 @@ on:
       - 'packaging/sysusers.d/**'
       - 'packaging/tmpfiles.d/**'
       - 'packaging/config/**'
+      - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
   push:
@@ -19,6 +20,7 @@ on:
       - 'packaging/sysusers.d/**'
       - 'packaging/tmpfiles.d/**'
       - 'packaging/config/**'
+      - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
@@ -30,12 +32,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install OIDC verification dependency
-        run: python3 -m pip install -r agent-os/access/requirements-oidc.txt
+      - name: Install Identity Gateway runtime dependencies
+        run: python3 -m pip install -r agent-os/access/requirements-gateway.txt
       - name: Run Access Service and IPC tests
         run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
       - name: Validate systemd units
         run: |
           sudo apt-get update
           sudo apt-get install -y systemd
-          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service
+          python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
+          python3 -m json.tool packaging/config/smithos-identity-tenant-map.example.json >/dev/null
+      - name: Validate Nginx reverse-proxy snippet
+        run: |
+          sudo apt-get install -y nginx
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/nginx.conf" <<EOF
+          pid $tmp/nginx.pid;
+          error_log stderr;
+          events {}
+          http {
+            server {
+              listen 127.0.0.1:18080;
+              server_name console.example.com;
+              include $PWD/packaging/nginx/smithos-identity-gateway.conf;
+            }
+          }
+          EOF
+          sudo nginx -t -c "$tmp/nginx.conf" -p "$tmp/"

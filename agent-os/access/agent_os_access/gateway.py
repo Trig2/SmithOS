@@ -10,6 +10,7 @@ from http import HTTPStatus
 from urllib.parse import parse_qs
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -163,6 +164,8 @@ class IdentityGateway:
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
         try:
+            if method == "GET" and path == "/healthz":
+                return self._respond(start_response, HTTPStatus.OK, {"status": "ok"})
             if method == "GET" and path == "/auth/login":
                 return self._login(start_response)
             if method == "GET" and path == CALLBACK_PATH:
@@ -175,7 +178,17 @@ class IdentityGateway:
                 return self._logout(environ, start_response)
             return self._respond(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
         except (GatewayError, OIDCError, SessionError, ValueError, TypeError):
+            self._audit("request", "denied")
             return self._respond(start_response, HTTPStatus.UNAUTHORIZED, {"error": "authentication_failed"})
+
+    def _audit(self, event: str, outcome: str) -> None:
+        # Never include cookies, authorization codes, state, tokens, or raw claims.
+        logging.getLogger("smithos.identity.audit").info(json.dumps({
+            "component": "identity-gateway",
+            "event": event,
+            "outcome": outcome,
+            "timestamp": int(time.time()),
+        }, separators=(",", ":")))
 
     def _cookies(self, environ):
         jar = cookies.SimpleCookie()
@@ -189,6 +202,7 @@ class IdentityGateway:
         transaction, authorization_url = self.oidc.begin_login()
         binding = secrets.token_urlsafe(32)
         self.transactions.put(transaction, binding)
+        self._audit("login_started", "accepted")
         return self._respond(
             start_response, HTTPStatus.FOUND, None,
             headers=[
@@ -214,6 +228,7 @@ class IdentityGateway:
         transaction = self.transactions.consume(state, binding)
         identity = self.oidc.complete_login(code=params["code"][0], returned_state=state, transaction=transaction)
         credentials = self.sessions.create(identity)
+        self._audit("login_completed", "success")
         return self._respond(
             start_response, HTTPStatus.SEE_OTHER, None,
             headers=[
@@ -244,6 +259,7 @@ class IdentityGateway:
         credentials = self.sessions.rotate(
             jar.get(SESSION_COOKIE), csrf_token=environ.get("HTTP_X_CSRF_TOKEN", ""),
         )
+        self._audit("session_rotated", "success")
         max_age = max(0, credentials.expires_at - int(time.time()))
         return self._respond(
             start_response, HTTPStatus.OK, {"rotated": True},
@@ -259,6 +275,7 @@ class IdentityGateway:
         self.sessions.revoke(
             jar.get(SESSION_COOKIE), csrf_token=environ.get("HTTP_X_CSRF_TOKEN", ""),
         )
+        self._audit("logout", "success")
         return self._respond(
             start_response, HTTPStatus.OK, {"logged_out": True},
             headers=[
