@@ -12,6 +12,8 @@ on:
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - 'tests/agent_os/fleet/**'
+      - 'agent-os/fleet/**'
+      - 'scripts/test-pkcs11-softhsm.sh'
       - '.github/workflows/agentos-systemd-daemon.yml'
   push:
     branches:
@@ -26,6 +28,7 @@ on:
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - 'tests/agent_os/fleet/**'
+      - 'scripts/test-pkcs11-softhsm.sh'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
 permissions:
@@ -33,7 +36,7 @@ permissions:
 
 jobs:
   daemon-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Identity Gateway runtime dependencies
@@ -42,6 +45,11 @@ jobs:
         run: PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
       - name: Run Device Fleet and Linux agent tests
         run: PYTHONPATH=agent-os/fleet python3 -m unittest discover -s tests/agent_os/fleet -v
+      - name: Exercise OpenSSL 3 PKCS#11 provider against SoftHSM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y softhsm2 opensc pkcs11-provider
+          sudo env PYTHONPATH="$PWD/agent-os/fleet" sh scripts/test-pkcs11-softhsm.sh
       - name: Validate systemd units
         run: |
           sudo apt-get update
