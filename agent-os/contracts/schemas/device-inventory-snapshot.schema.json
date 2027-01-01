@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/device-inventory-snapshot.schema.json",
+  "title": "SmithOS Device Inventory Snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "device_id", "sequence", "collected_at", "agent_version", "platform", "hardware", "software"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "device_id": {"type": "string", "format": "uuid"},
+    "sequence": {"type": "integer", "minimum": 1},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "agent_version": {"type": "string", "minLength": 1, "maxLength": 64},
+    "platform": {"enum": ["smithos-linux", "windows", "macos", "android"]},
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$"},
+        "logical_cpu_count": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "memory_bytes": {"type": "integer", "minimum": 1, "maximum": 1099511627776},
+        "storage_capacity_bytes": {"type": "integer", "minimum": 0, "maximum": 1125899906842624}
+      }
+    },
+    "software": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "os_release": {"type": "string", "maxLength": 128},
+        "os_build": {"type": "string", "maxLength": 128},
+        "installed_packages": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "version"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "version": {"type": "string", "minLength": 1, "maxLength": 128}
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent_status": {"enum": ["healthy", "degraded", "unhealthy"]},
+        "last_boot_at": {"type": "string", "format": "date-time"},
+        "reported_capabilities": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$"}
+        }
+      }
+    }
+  }
+}

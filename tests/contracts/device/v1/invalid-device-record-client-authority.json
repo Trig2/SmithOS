@@ -1,0 +1,9 @@
+{
+  "schema_version":"1.0",
+  "device_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "platform":"linux",
+  "lifecycle_state":"trusted",
+  "tenant_id":"client-selected",
+  "created_at":"2027-01-01T12:00:00Z",
+  "updated_at":"2027-01-01T12:00:00Z"
+}

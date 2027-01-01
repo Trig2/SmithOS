@@ -1,0 +1,29 @@
+name: Device Fleet Service
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/fleet/**'
+      - 'tests/agent_os/fleet/**'
+      - '.github/workflows/device-fleet-service.yml'
+  push:
+    branches:
+      - 'architecture/**'
+      - 'runtime/**'
+    paths:
+      - 'agent-os/fleet/**'
+      - 'tests/agent_os/fleet/**'
+      - '.github/workflows/device-fleet-service.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cryptographic verification dependency
+        run: python3 -m pip install -r agent-os/access/requirements-oidc.txt
+      - name: Run Device Fleet service tests
+        run: PYTHONPATH=agent-os/fleet python3 -m unittest discover -s tests/agent_os/fleet -v

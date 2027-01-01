@@ -1,0 +1,30 @@
+name: Device Fleet Contracts
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/contracts/schemas/device-*.schema.json'
+      - 'tests/contracts/device/v1/**'
+      - '.github/workflows/device-fleet-contracts.yml'
+  push:
+    branches:
+      - 'architecture/**'
+    paths:
+      - 'agent-os/contracts/schemas/device-*.schema.json'
+      - 'tests/contracts/device/v1/**'
+      - '.github/workflows/device-fleet-contracts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install JSON Schema validator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes python3-jsonschema
+      - name: Validate device enrollment and inventory contracts
+        run: python3 tests/contracts/device/v1/validate.py
