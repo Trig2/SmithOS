@@ -286,6 +286,14 @@ proof = base64.urlsafe_b64encode(provider.sign(proof_message)).rstrip(b"=").deco
 device = fleet.complete_enrollment(
     grant, challenge_id=challenge_data["challenge_id"], signature=proof,
 )
+print("CA profile diagnostic:", {
+    "extensions": [(item.oid.dotted_string, item.critical) for item in ca_certificate.extensions],
+    "subject_equals_issuer": ca_certificate.subject == ca_certificate.issuer,
+    "not_before": ca_certificate.not_valid_before,
+    "not_after": ca_certificate.not_valid_after,
+    "constraints": ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value,
+    "usage": ca_certificate.extensions.get_extension_for_class(x509.KeyUsage).value,
+})
 authority = DeviceCertificateAuthority(
     certificate_db, fleet, issuer,
     clock=lambda: datetime.now(timezone.utc),
