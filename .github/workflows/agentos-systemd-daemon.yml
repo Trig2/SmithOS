@@ -89,7 +89,7 @@ jobs:
           sed \
             -e "s|/etc/letsencrypt/live/fleet-ingest.example.com/fullchain.pem|$tmp/server.crt|g" \
             -e "s|/etc/letsencrypt/live/fleet-ingest.example.com/privkey.pem|$tmp/server.key|g" \
-            -e "s|/etc/smithos-identity/device-ca.pem|$tmp/device-ca.pem|g" \
+            -e "s|/etc/smithos-identity/device-issuer-bundle.pem|$tmp/device-ca.pem|g" \
             packaging/nginx/smithos-device-mtls-ingest.conf.example > "$tmp/device-mtls.conf"
           cat > "$tmp/nginx.conf" <<EOF
           pid $tmp/nginx.pid;

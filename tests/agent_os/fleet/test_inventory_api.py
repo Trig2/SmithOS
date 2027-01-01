@@ -9,11 +9,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
 
-from agent_os_fleet.certificates import DeviceCertificateAuthority
+from agent_os_fleet.certificates import DeviceCertificateAuthority, DeviceCertificateVerifier
+from agent_os_fleet.issuer_trust import IssuerTrustStore
 from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 
@@ -107,6 +108,31 @@ class FleetInventoryAPITests(unittest.TestCase):
             row=db.execute("SELECT inventory_sequence FROM fleet_devices WHERE device_id=?",
                            (self.device["device_id"],)).fetchone()
         self.assertEqual(row["inventory_sequence"],1)
+
+    def test_inventory_api_enforces_live_issuer_trust_store_state(self):
+        trust = IssuerTrustStore(
+            self.root / "issuer-trust.sqlite3",
+            initial_issuer=self.signer.issuer_certificate,
+            clock=lambda: self.now,
+        )
+        verifier = DeviceCertificateVerifier(
+            self.root / "certificates.sqlite3", self.fleet,
+            issuer_trust_store=trust, clock=lambda: self.now,
+        )
+        self.api = FleetInventoryAPI(self.fleet, verifier)
+        accepted = self.request(
+            self.snapshot(), certificate=self.certificate.certificate_pem
+        )
+        self.assertEqual(accepted["status"], 204)
+        fingerprint = self.signer.issuer_certificate.fingerprint(hashes.SHA256()).hex()
+        trust.compromise(
+            fingerprint, actor="incident-commander",
+            reason="issuer private key compromise",
+        )
+        denied = self.request(
+            self.snapshot(sequence=2), certificate=self.certificate.certificate_pem
+        )
+        self.assertEqual(denied["status"], 403)
 
     def test_client_certificate_header_without_tls_verification_is_rejected(self):
         response=self.request(self.snapshot(),verified="NONE",

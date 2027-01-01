@@ -111,16 +111,19 @@ def _verify_signature(cert: x509.Certificate, public_key) -> None:
 class DeviceCertificateAuthority:
     """Issue, renew, revoke, and authenticate device client certificates.
 
-    A single self-signed root is supported by this first reference adapter.
+    Single-root operation remains the default. An optional IssuerTrustStore
+    plus fingerprint-keyed signer map enables explicit multi-root overlap.
     Chain building, CRL/OCSP publication, external CA protocols, and hardware
-    key custody are deployment integrations and are not claimed here.
+    key custody remain deployment integrations and are not claimed here.
     """
 
     def __init__(self, database: str | Path, fleet: DeviceFleetService,
                  signer: CertificateSigner, *,
                  clock=lambda: datetime.now(timezone.utc),
                  default_ttl: timedelta = timedelta(days=7),
-                 maximum_ttl: timedelta = timedelta(days=30)):
+                 maximum_ttl: timedelta = timedelta(days=30),
+                 issuer_trust_store=None,
+                 issuer_signers: dict[str, CertificateSigner] | None = None):
         if not isinstance(fleet, DeviceFleetService):
             raise ValueError("DeviceFleetService is required")
         if not timedelta(minutes=5) <= default_ttl <= maximum_ttl <= timedelta(days=30):
@@ -132,6 +135,23 @@ class DeviceCertificateAuthority:
         self.database = _private_database(database)
         self.fleet = fleet
         self.signer = signer
+        self.issuer_trust_store = issuer_trust_store
+        self.issuer_signers = dict(issuer_signers or {})
+        configured_fp = signer.issuer_certificate.fingerprint(hashes.SHA256()).hex()
+        if issuer_trust_store is not None:
+            # The initial legacy signer remains the fallback only when it is
+            # explicitly registered as the active issuer in the trust store.
+            self.issuer_signers.setdefault(configured_fp, signer)
+            for fingerprint, configured_signer in self.issuer_signers.items():
+                if (not isinstance(fingerprint, str)
+                        or not isinstance(configured_signer.issuer_certificate, x509.Certificate)
+                        or configured_signer.issuer_certificate.fingerprint(hashes.SHA256()).hex() != fingerprint):
+                    raise CertificateInvalid("issuer_signer_fingerprint_mismatch")
+            active = issuer_trust_store.active_issuer()
+            if active["fingerprint"] not in self.issuer_signers:
+                raise CertificateInvalid("active_issuer_signer_not_configured")
+        elif self.issuer_signers:
+            raise CertificateInvalid("issuer_signers_require_trust_store")
         self.default_ttl = default_ttl
         self.maximum_ttl = maximum_ttl
         existed = Path(self.database).exists()
@@ -279,11 +299,44 @@ class DeviceCertificateAuthority:
         _verify_signature(root, root.public_key())
 
     def _ensure_issuer_current(self) -> x509.Certificate:
-        issuer = self.signer.issuer_certificate
+        if self.issuer_trust_store is not None:
+            active = self.issuer_trust_store.active_issuer()
+            signer = self.issuer_signers.get(active["fingerprint"])
+            if signer is None:
+                raise CertificateInvalid("active_issuer_signer_not_configured")
+            issuer = signer.issuer_certificate
+            if issuer.fingerprint(hashes.SHA256()).hex() != active["fingerprint"]:
+                raise CertificateInvalid("active_issuer_signer_mismatch")
+        else:
+            issuer = self.signer.issuer_certificate
         if not isinstance(issuer, x509.Certificate):
             raise CertificateInvalid("issuer_certificate_unavailable")
         self._validate_root(issuer, now=self.clock())
         return issuer
+
+    def _signer_for_issuer(self, issuer: x509.Certificate) -> CertificateSigner:
+        fingerprint = issuer.fingerprint(hashes.SHA256()).hex()
+        if self.issuer_trust_store is None:
+            return self.signer
+        signer = self.issuer_signers.get(fingerprint)
+        if signer is None:
+            raise CertificateInvalid("issuer_signer_not_configured")
+        return signer
+
+    def _trusted_issuer_for_authentication(self, fingerprint: str) -> x509.Certificate:
+        if self.issuer_trust_store is None:
+            issuer = self._ensure_issuer_current()
+            if issuer.fingerprint(hashes.SHA256()).hex() != fingerprint:
+                raise CertificateDenied("device_certificate_issuer_mismatch")
+            return issuer
+        for record in self.issuer_trust_store.trusted_issuers():
+            if record["fingerprint"] == fingerprint:
+                issuer = x509.load_pem_x509_certificate(record["certificate_pem"].encode("ascii"))
+                self._validate_root(issuer, now=self.clock())
+                if issuer.fingerprint(hashes.SHA256()).hex() != fingerprint:
+                    raise CertificateInvalid("issuer_registry_fingerprint_mismatch")
+                return issuer
+        raise CertificateDenied("device_certificate_issuer_not_trusted")
 
     def renew(self, device_id: str, current_fingerprint: str, *,
               ttl: timedelta | None = None) -> CertificateResult:
@@ -360,10 +413,11 @@ class DeviceCertificateAuthority:
         now = self.clock().astimezone(timezone.utc)
         if certificate.not_valid_before.replace(tzinfo=timezone.utc) > now or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now:
             raise CertificateDenied("device_certificate_expired_or_not_yet_valid")
-        issuer = self._ensure_issuer_current()
-        issuer_fingerprint = issuer.fingerprint(hashes.SHA256()).hex()
-        if (certificate.issuer != issuer.subject
-                or row["issuer_fingerprint"] != issuer_fingerprint):
+        issuer_fingerprint = row["issuer_fingerprint"]
+        if not isinstance(issuer_fingerprint, str):
+            raise CertificateDenied("device_certificate_issuer_mismatch")
+        issuer = self._trusted_issuer_for_authentication(issuer_fingerprint)
+        if certificate.issuer != issuer.subject:
             raise CertificateDenied("device_certificate_issuer_mismatch")
         _verify_signature(certificate, issuer.public_key())
         expected_subject = x509.Name([
@@ -492,6 +546,7 @@ class DeviceCertificateAuthority:
         not_before = (now.astimezone(timezone.utc) - timedelta(seconds=30)).replace(microsecond=0)
         not_after = (now.astimezone(timezone.utc) + ttl).replace(microsecond=0)
         issuer = self._ensure_issuer_current()
+        signer = self._signer_for_issuer(issuer)
         serial = x509.random_serial_number()
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
         builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject)
@@ -506,7 +561,7 @@ class DeviceCertificateAuthority:
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
             .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, encode_tlv(0x16, device_uuid.encode("ascii"))), critical=False))
-        sign_request = getattr(self.signer, "sign_request", None)
+        sign_request = getattr(signer, "sign_request", None)
         if callable(sign_request):
             # The immutable contract is the preferred path for opaque signers.
             # The authority, not the signer, validates every returned field.
@@ -557,7 +612,7 @@ class DeviceCertificateAuthority:
         else:
             # Compatibility for existing local/test signers using cryptography's
             # CertificateBuilder API. Production opaque signers use sign_request.
-            certificate = self.signer.sign(builder)
+            certificate = signer.sign(builder)
         if not isinstance(certificate, x509.Certificate):
             raise CertificateDenied("signer_returned_invalid_certificate")
         self._validate_issued_certificate(
@@ -726,27 +781,129 @@ class DeviceCertificateAuthority:
         return [dict(row) for row in rows]
 
 
-class _VerificationOnlySigner:
-    def __init__(self, issuer_certificate: x509.Certificate):
-        self._issuer_certificate = issuer_certificate
-
-    @property
-    def issuer_certificate(self) -> x509.Certificate:
-        return self._issuer_certificate
-
-    def sign(self, builder):
-        raise CertificateDenied("certificate_issuance_not_configured")
-
-
 class DeviceCertificateVerifier:
-    """Read-only certificate verifier for mTLS ingress; has no signing capability."""
+    """Read-only mTLS verifier using issuer fingerprints and local revocation state.
+
+    This component never constructs a CA authority, mutates certificate state,
+    or has access to a signing adapter/private key. With an issuer trust store,
+    active and retiring roots are accepted; staged, retired, and compromised
+    roots are rejected. The legacy issuer_certificate argument remains
+    supported for explicitly configured single-root deployments.
+    """
 
     def __init__(self, database: str | Path, fleet: DeviceFleetService,
-                 issuer_certificate: x509.Certificate, *,
+                 issuer_certificate: x509.Certificate | None = None, *,
+                 issuer_trust_store=None,
                  clock=lambda: datetime.now(timezone.utc)):
-        self._authority = DeviceCertificateAuthority(
-            database, fleet, _VerificationOnlySigner(issuer_certificate), clock=clock
+        if not isinstance(fleet, DeviceFleetService):
+            raise ValueError("DeviceFleetService is required")
+        if issuer_certificate is None and issuer_trust_store is None:
+            raise ValueError("an issuer certificate or trust store is required")
+        if issuer_certificate is not None:
+            DeviceCertificateAuthority._validate_root(issuer_certificate, now=clock())
+        self.database = str(Path(database))
+        self.fleet = fleet
+        self.issuer_certificate = issuer_certificate
+        self.issuer_trust_store = issuer_trust_store
+        self.clock = clock
+        target = Path(self.database)
+        if target.is_symlink() or not target.is_file():
+            raise CertificateInvalid("certificate_database_unavailable")
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise CertificateInvalid("certificate_database_must_be_private")
+
+    def _connect_readonly(self):
+        return sqlite3.connect(
+            f"file:{Path(self.database).resolve()}?mode=ro", uri=True, timeout=2
         )
 
+    def _issuer_for_fingerprint(self, fingerprint: str) -> x509.Certificate:
+        if self.issuer_trust_store is not None:
+            for record in self.issuer_trust_store.trusted_issuers():
+                if record["fingerprint"] == fingerprint:
+                    try:
+                        issuer = x509.load_pem_x509_certificate(
+                            record["certificate_pem"].encode("ascii")
+                        )
+                        DeviceCertificateAuthority._validate_root(issuer, now=self.clock())
+                    except Exception as exc:
+                        raise CertificateDenied("device_certificate_issuer_invalid") from exc
+                    if issuer.fingerprint(hashes.SHA256()).hex() != fingerprint:
+                        raise CertificateDenied("device_certificate_issuer_mismatch")
+                    return issuer
+            raise CertificateDenied("device_certificate_issuer_not_trusted")
+        issuer = self.issuer_certificate
+        if issuer is None or issuer.fingerprint(hashes.SHA256()).hex() != fingerprint:
+            raise CertificateDenied("device_certificate_issuer_mismatch")
+        DeviceCertificateAuthority._validate_root(issuer, now=self.clock())
+        return issuer
+
     def authenticate(self, certificate_pem: str) -> DeviceAuthContext:
-        return self._authority.authenticate(certificate_pem)
+        if not isinstance(certificate_pem, str) or not 1 <= len(certificate_pem) <= 32768:
+            raise CertificateDenied("device_certificate_invalid")
+        try:
+            certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
+        except (ValueError, UnicodeError) as exc:
+            raise CertificateDenied("device_certificate_invalid") from exc
+        fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+        try:
+            with self._connect_readonly() as db:
+                db.row_factory = sqlite3.Row
+                row = db.execute(
+                    "SELECT * FROM device_certificates WHERE fingerprint=?",
+                    (fingerprint,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise CertificateDenied("device_certificate_state_unavailable") from exc
+        if not row or row["status"] != "active":
+            raise CertificateDenied("device_certificate_revoked_or_unknown")
+        now = self.clock()
+        if (now.tzinfo is None or now.utcoffset() is None
+                or certificate.not_valid_before.replace(tzinfo=timezone.utc) > now.astimezone(timezone.utc)
+                or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now.astimezone(timezone.utc)
+                or row["not_after"] <= _stamp(now)):
+            raise CertificateDenied("device_certificate_expired_or_not_yet_valid")
+        issuer_fingerprint = row["issuer_fingerprint"]
+        if not isinstance(issuer_fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", issuer_fingerprint):
+            raise CertificateDenied("device_certificate_issuer_mismatch")
+        issuer = self._issuer_for_fingerprint(issuer_fingerprint)
+        if certificate.issuer != issuer.subject:
+            raise CertificateDenied("device_certificate_issuer_mismatch")
+        _verify_signature(certificate, issuer.public_key())
+        device_id = row["device_id"]
+        expected_subject = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_id}")
+        ])
+        DeviceCertificateAuthority._validate_issued_certificate(
+            certificate, issuer=issuer, subject=expected_subject,
+            public_key=certificate.public_key(), serial=certificate.serial_number,
+            not_before=certificate.not_valid_before.replace(tzinfo=timezone.utc),
+            not_after=certificate.not_valid_after.replace(tzinfo=timezone.utc),
+            device_id=device_id, allow_legacy_device_id_encoding=True,
+        )
+        thumbprint = _spki_thumbprint(certificate.public_key())
+        if thumbprint != row["key_thumbprint"]:
+            raise CertificateDenied("device_certificate_key_mismatch")
+        fleet_path = Path(self.fleet.database)
+        if fleet_path.is_symlink() or not fleet_path.is_file():
+            raise CertificateDenied("device_registry_unavailable")
+        fleet_info = fleet_path.stat()
+        if (not stat.S_ISREG(fleet_info.st_mode)
+                or fleet_info.st_uid != os.geteuid() or fleet_info.st_mode & 0o077):
+            raise CertificateDenied("device_registry_unavailable")
+        try:
+            with sqlite3.connect(
+                f"file:{fleet_path.resolve()}?mode=ro", uri=True, timeout=2
+            ) as fleet_db:
+                fleet_db.row_factory = sqlite3.Row
+                device = fleet_db.execute(
+                    "SELECT tenant_id,lifecycle_state,key_thumbprint FROM fleet_devices WHERE device_id=?",
+                    (device_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise CertificateDenied("device_registry_unavailable") from exc
+        if (not device or device["lifecycle_state"] != "active"
+                or device["key_thumbprint"] != thumbprint):
+            raise CertificateDenied("device_not_active")
+        return DeviceAuthContext(device_id, device["tenant_id"], thumbprint, True)
