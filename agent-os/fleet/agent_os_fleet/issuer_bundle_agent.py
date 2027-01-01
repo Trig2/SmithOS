@@ -140,10 +140,14 @@ class IssuerBundleAgent:
             if manifest["generation"] <= current:
                 existing = db.execute("SELECT bundle_sha256 FROM applied WHERE rollout_id=?",
                                        (manifest["rollout_id"],)).fetchone()
-                if existing and existing[0] == manifest["bundle_sha256"]:
-                    return {"rollout_id": manifest["rollout_id"], "generation": manifest["generation"],
-                            "bundle_sha256": manifest["bundle_sha256"], "status": "installed"}
-                raise DeploymentError("stale_rollout_generation")
+                if not existing or existing[0] != manifest["bundle_sha256"]:
+                    raise DeploymentError("stale_rollout_generation")
+                if self.bundle_path.is_file() and not self.bundle_path.is_symlink():
+                    installed_digest = hashlib.sha256(self.bundle_path.read_bytes()).hexdigest()
+                    if installed_digest == manifest["bundle_sha256"]:
+                        return {"rollout_id": manifest["rollout_id"], "generation": manifest["generation"],
+                                "bundle_sha256": manifest["bundle_sha256"], "status": "installed"}
+                # Same signed generation may repair a missing or locally altered file.
         old = self.bundle_path.read_bytes() if self.bundle_path.exists() and not self.bundle_path.is_symlink() else None
         self._atomic_write(bundle)
         try:
@@ -162,7 +166,7 @@ class IssuerBundleAgent:
                     pass
             raise DeploymentError("nginx_validation_or_reload_failed") from exc
         with sqlite3.connect(self.database) as db:
-            db.execute("INSERT INTO applied VALUES(?,?,?,?)",
+            db.execute("INSERT OR REPLACE INTO applied VALUES(?,?,?,?)",
                        (manifest["generation"], manifest["rollout_id"], manifest["bundle_sha256"], now))
         return {"rollout_id": manifest["rollout_id"], "generation": manifest["generation"],
                 "bundle_sha256": manifest["bundle_sha256"], "status": "installed"}
