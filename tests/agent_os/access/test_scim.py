@@ -212,6 +212,18 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         })
         self.assertEqual(result["status"], 400)
 
+    def test_invalid_group_member_does_not_leave_orphan_group(self):
+        user_id = self._create_user("ext-atomic", "tenant-a-user")
+        tenant_b = self.credentials.issue("tenant-b")
+        result = self.group_request("POST", token=tenant_b, body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "invalid-member-group", "displayName": "engineering",
+            "members": [{"value": user_id}],
+        })
+        self.assertEqual(result["status"], 400)
+        listed = self.group_request("GET", token=tenant_b)
+        self.assertEqual(listed["body"]["totalResults"], 0)
+
     def test_group_delete_revokes_mapped_role(self):
         user_id = self._create_user("ext-delete", "delete-user")
         self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
