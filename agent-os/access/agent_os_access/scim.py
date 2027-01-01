@@ -382,6 +382,37 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id, group_id),
             )
 
+    def update_group(self, tenant_id, group_id, display_name, user_ids):
+        """Atomically replace a Group display name and tenant-local membership."""
+        if len(set(user_ids)) != len(user_ids):
+            raise SCIMError(400, "uniqueness", "Duplicate group member")
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM scim_groups WHERE tenant_id=? AND resource_id=?",
+                (tenant_id, group_id),
+            ).fetchone()
+            if exists is None:
+                raise SCIMError(404, "noTarget", "Group not found")
+            for user_id in user_ids:
+                user = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if user is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "UPDATE scim_groups SET display_name=?,updated_at=? WHERE tenant_id=? AND resource_id=?",
+                (display_name, int(self.clock()), tenant_id, group_id),
+            )
+            db.execute(
+                "DELETE FROM scim_group_members WHERE tenant_id=? AND group_id=?",
+                (tenant_id, group_id),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, group_id, user_id) for user_id in user_ids],
+            )
+
     def delete_group(self, tenant_id, group_id):
         with self._connect() as db:
             changed = db.execute(
