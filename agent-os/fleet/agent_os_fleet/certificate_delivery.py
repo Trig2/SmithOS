@@ -89,11 +89,12 @@ class DeviceCertificateDeliveryAgent:
         try:
             certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
             fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
-            if (not isinstance(delivered["fingerprint_sha256"], str)
+            if (fingerprint != challenge["certificate_fingerprint"]
+                    or not isinstance(delivered["fingerprint_sha256"], str)
                     or delivered["fingerprint_sha256"] != fingerprint
                     or not isinstance(delivered["serial_number"], str)
                     or delivered["serial_number"] != format(certificate.serial_number, "x")):
-                raise ValueError("certificate metadata mismatch")
+                raise ValueError("certificate metadata or challenge binding mismatch")
         except (ValueError, TypeError, AttributeError, UnicodeError) as exc:
             raise EnrollmentProtocolError("invalid_certificate_delivery_response") from exc
 
