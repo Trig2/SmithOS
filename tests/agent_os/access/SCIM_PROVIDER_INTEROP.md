@@ -7,7 +7,7 @@ same bounded SCIM 2.0 interoperability sequence for either profile.
 
 ## What it checks
 
-- SCIM ServiceProviderConfig, Schemas, and ResourceTypes discovery.
+- SCIM ServiceProviderConfig, Schemas, and ResourceTypes collection discovery, plus individual Schema and ResourceType reads.
 - User create/read with `name.givenName`, `name.familyName`, and multiple `emails` values (work and home).
 - User PATCH for `name.givenName` and the filtered path `emails[type eq "work"].value`; verifies the home address remains unchanged.
 - User displayName PATCH and deactivation.

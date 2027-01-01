@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_os_access.scim import SCIMCredentialStore, SCIMError
+from agent_os_access.scim import SCIMCredentialStore, SCIMError, SCIMDiscoveryAPI
 from agent_os_access.scim_gateway import SCIMMountedApplication
 
 
@@ -33,9 +33,30 @@ class SCIMMountedApplicationTests(unittest.TestCase):
         return result["status"]
 
     def test_discovery_routes_without_touching_resource_apis(self):
-        for path in ("/scim/v2/ServiceProviderConfig", "/scim/v2/Schemas", "/scim/v2/ResourceTypes"):
+        for path in (
+            "/scim/v2/ServiceProviderConfig", "/scim/v2/Schemas", "/scim/v2/ResourceTypes",
+            "/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User",
+            "/scim/v2/ResourceTypes/User",
+        ):
             self.assertEqual(self._request(path), "200 OK")
-        self.assertEqual(self.calls, ["discovery"] * 3)
+        self.assertEqual(self.calls, ["discovery"] * 5)
+
+    def test_discovery_supports_individual_schema_and_resource_type_reads(self):
+        api = SCIMDiscoveryAPI()
+        def request(path):
+            result = {}
+            def start_response(status, headers):
+                result["status"] = int(status.split()[0])
+            payload = b"".join(api({"PATH_INFO": path, "REQUEST_METHOD": "GET"}, start_response))
+            return result["status"], __import__("json").loads(payload)
+        status, schema = request("/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User")
+        self.assertEqual(status, 200)
+        self.assertEqual(schema["name"], "User")
+        status, resource_type = request("/scim/v2/ResourceTypes/Group")
+        self.assertEqual(status, 200)
+        self.assertEqual(resource_type["endpoint"], "/Groups")
+        self.assertEqual(request("/scim/v2/Schemas/Unknown")[0], 404)
+        self.assertEqual(request("/scim/v2/ResourceTypes/Unknown")[0], 404)
 
     def test_user_and_group_routes_are_separate(self):
         self._request("/scim/v2/Users")

@@ -15,7 +15,7 @@ class SCIMMountedApplication:
             "/scim/v2/ServiceProviderConfig",
             "/scim/v2/Schemas",
             "/scim/v2/ResourceTypes",
-        ):
+        ) or path.startswith("/scim/v2/Schemas/") or path.startswith("/scim/v2/ResourceTypes/"):
             return self.discovery(environ, start_response)
         if path == "/scim/v2/Users" or path.startswith("/scim/v2/Users/"):
             return self.users(environ, start_response)

@@ -1019,7 +1019,7 @@ class SCIMDiscoveryAPI:
                 }],
             }
             return SCIMUserAPI._response(start_response, 200, body)
-        if path == self.base_path + "/ResourceTypes":
+        if path == self.base_path + "/ResourceTypes" or path.startswith(self.base_path + "/ResourceTypes/"):
             resources = [
                 {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
                  "id": "User", "name": "User", "endpoint": "/Users",
@@ -1028,11 +1028,17 @@ class SCIMDiscoveryAPI:
                  "id": "Group", "name": "Group", "endpoint": "/Groups",
                  "schema": self._SCHEMA_BASE + "Group"},
             ]
+            if path != self.base_path + "/ResourceTypes":
+                resource_id = path.rsplit("/", 1)[-1]
+                match = next((item for item in resources if item["id"] == resource_id), None)
+                if match is None:
+                    return SCIMUserAPI._response(start_response, 404, {"detail": "Not found"})
+                return SCIMUserAPI._response(start_response, 200, match)
             return SCIMUserAPI._response(start_response, 200, {
                 "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
                 "totalResults": len(resources), "Resources": resources,
             })
-        if path == self.base_path + "/Schemas":
+        if path == self.base_path + "/Schemas" or path.startswith(self.base_path + "/Schemas/"):
             schemas = [
                 {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
                  "id": self._SCHEMA_BASE + "User", "name": "User",
@@ -1066,6 +1072,12 @@ class SCIMDiscoveryAPI:
                      {"name": "members", "type": "complex", "multiValued": True, "required": False, "mutability": "readWrite"},
                  ]},
             ]
+            if path != self.base_path + "/Schemas":
+                schema_id = path[len(self.base_path + "/Schemas/"):]
+                match = next((item for item in schemas if item["id"] == schema_id), None)
+                if match is None:
+                    return SCIMUserAPI._response(start_response, 404, {"detail": "Not found"})
+                return SCIMUserAPI._response(start_response, 200, match)
             return SCIMUserAPI._response(start_response, 200, {
                 "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
                 "totalResults": len(schemas), "Resources": schemas,
