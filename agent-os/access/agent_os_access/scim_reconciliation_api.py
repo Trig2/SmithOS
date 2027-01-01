@@ -57,7 +57,9 @@ class SCIMReconciliationAPI:
                 last_run = metrics["last_worker_run"]
                 if last_run is None:
                     health = "unknown"
-                elif metrics["worker_heartbeat_age_seconds"] > 120 or last_run["failed_count"]:
+                elif (metrics["worker_heartbeat_age_seconds"] > 120 or last_run["failed_count"]
+                      or metrics["stale_processing"] > 0
+                      or metrics["oldest_pending_age_seconds"] > 300):
                     health = "degraded"
                 else:
                     health = "healthy"
