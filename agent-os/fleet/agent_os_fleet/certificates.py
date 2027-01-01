@@ -327,6 +327,13 @@ class DeviceCertificateAuthority:
         if not device or device["lifecycle_state"] not in {"pending", "active"}:
             raise CertificateDenied("device_not_eligible_for_certificate_delivery")
         with self._connect() as db:
+            outstanding = db.execute(
+                "SELECT COUNT(*) FROM certificate_delivery_challenges "
+                "WHERE device_id=? AND consumed_at IS NULL AND expires_at>?",
+                (device_uuid, _stamp(now)),
+            ).fetchone()[0]
+            if outstanding >= 5:
+                raise CertificateDenied("certificate_delivery_rate_limited")
             certificate = db.execute("SELECT fingerprint,key_thumbprint FROM device_certificates WHERE device_id=? AND status='active' AND not_after>? ORDER BY issued_at DESC LIMIT 1", (device_uuid, _stamp(now))).fetchone()
             if not certificate or certificate["key_thumbprint"] != device["key_thumbprint"]:
                 raise CertificateDenied("active_device_certificate_not_found")
