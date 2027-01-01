@@ -1,0 +1,11 @@
+{
+  "task_text": "Summarize the selected document",
+  "context_refs": ["document:8f4b2e"],
+  "client": {
+    "platform": "windows",
+    "app_version": "0.1.0",
+    "locale": "en-GB"
+  },
+  "idempotency_key": "client-request-2027-000001",
+  "client_request_time": "2027-01-01T00:00:00Z"
+}
