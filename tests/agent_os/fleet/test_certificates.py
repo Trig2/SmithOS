@@ -157,7 +157,6 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             )
 
     def test_issue_rechecks_issuer_expiry_after_authority_construction(self):
-        self.ca.signer._certificate = self.ca.signer._certificate
         expired_key = ed25519.Ed25519PrivateKey.generate()
         expired_name = x509.Name([
             x509.NameAttribute(NameOID.COMMON_NAME, "Expired SmithOS Root")
@@ -176,19 +175,19 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             .sign(expired_key, algorithm=None)
         )
         class RotatingSigner:
-            def __init__(self):
-                self.current = self.ca_root
+            def __init__(self, initial):
+                self.current = initial
             @property
             def issuer_certificate(self):
                 return self.current
             def sign(self, _builder):
                 raise AssertionError("expired issuer must be rejected before signing")
-        signer = RotatingSigner()
-        signer.ca_root = expired_root
+        signer = RotatingSigner(self.signer.issuer_certificate)
         rotating = DeviceCertificateAuthority(
             Path(self.temp.name) / "rotating-ca.sqlite3", self.fleet,
             signer, clock=lambda: self.now,
         )
+        signer.current = expired_root
         self.now += timedelta(seconds=2)
         with self.assertRaises(CertificateInvalid):
             rotating.issue(self.device["device_id"])
