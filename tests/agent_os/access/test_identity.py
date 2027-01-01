@@ -105,15 +105,13 @@ class IdentityAuthorizationTests(unittest.TestCase):
             self.service.assign_role(other, "issuer|bob", "reader")
 
     def test_audit_is_tenant_filtered(self):
+        self.service.authorize(
+            tenant_id="tenant-a", principal_id="issuer|alice", permission="documents.read"
+        )
         events = self.service.audit_events(self.admin)
         self.assertTrue(events)
         self.assertTrue(all(event["tenant_id"] == "tenant-a" for event in events))
-        self.assertTrue(any(event["event_type"] == "authorization.check" for event in (
-            self.service.authorize(
-                tenant_id="tenant-a", principal_id="issuer|alice", permission="documents.read"
-            ),
-            *(),
-        ))) if False else None
+        self.assertTrue(any(event["event_type"] == "authorization.check" for event in events))
 
     def test_role_listing_excludes_revoked_assignments(self):
         self.assertEqual(self.service.list_roles(tenant_id="tenant-a", principal_id="issuer|alice"), ("reader",))
