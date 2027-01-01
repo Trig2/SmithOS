@@ -31,6 +31,7 @@ from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
 from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
 from agent_os_fleet.issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
+from agent_os_fleet.issuer_trust import IssuerTrustStore
 
 
 def _read_root_config(path: Path) -> dict:
@@ -222,8 +223,13 @@ def create_application():
         )
         if ca_certificate_path is not None:
             ca_certificate = _read_root_ca_certificate(Path(ca_certificate_path))
+            issuer_trust_store = IssuerTrustStore(
+                state_dir / "issuer-trust.sqlite3",
+                initial_issuer=ca_certificate,
+            )
             verifier = DeviceCertificateVerifier(
-                state_dir / "certificates.sqlite3", fleet_service, ca_certificate,
+                state_dir / "certificates.sqlite3", fleet_service,
+                issuer_trust_store=issuer_trust_store,
             )
             inventory_api = FleetInventoryAPI(fleet_service, verifier)
             rollout_store = IssuerBundleRolloutStore(state_dir / "issuer-bundle-rollouts.sqlite3")
