@@ -25,6 +25,20 @@ class AdminConfigTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 admin._read_root_json(target)
 
+    def test_policy_evaluator_requires_exact_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "policy.json"
+            target.write_text(json.dumps({"allow": [{
+                "principal": "user:alice", "workload": "workload:runner",
+                "tenant": "tenant-a", "action": "files.read",
+                "resource_type": "file", "resource_id": "doc-1"
+            }]}))
+            target.chmod(0o640)
+            evaluate = admin._policy(target)
+            from agent_os_access import Operation
+            self.assertTrue(evaluate("user:alice", "workload:runner", "tenant-a", Operation("files.read", "file", "doc-1")))
+            self.assertFalse(evaluate("user:bob", "workload:runner", "tenant-a", Operation("files.read", "file", "doc-1")))
+
     def test_requires_root(self):
         with patch.object(admin.os, "geteuid", return_value=1000):
             self.assertEqual(admin.main(["list-audit"]), 77)
