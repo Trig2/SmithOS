@@ -6,7 +6,10 @@
   "post_login_path": "/console",
   "state_directory": "/var/lib/smithos-identity",
   "tenant_map": "/etc/smithos-identity/tenant-map.json",
-  "fleet": {\n    "enabled": false\n  },\n  "scim": {
+  "fleet": {
+    "enabled": false
+  },
+  "scim": {
     "enabled": false,
     "tenant_id": "example-tenant",
     "service_principal_id": "scim-provisioner",
