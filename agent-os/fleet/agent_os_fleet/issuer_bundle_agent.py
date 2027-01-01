@@ -26,6 +26,33 @@ class IssuerBundleDeliveryAgent:
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("invalid rollout ID") from exc
 
+    def run_pending(self, *, limit=20) -> list[dict]:
+        """Poll this certificate's assigned rollouts and process each once."""
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("invalid pending rollout limit")
+        pending = self.transport.get_json(
+            "/fleet-mtls/v1/issuer-bundle-rollouts/pending"
+        )
+        assignments = pending.get("assignments") if isinstance(pending, dict) else None
+        if not isinstance(assignments, list) or len(assignments) > limit:
+            raise MTLSJSONTransportError("issuer_bundle_assignment_response_invalid")
+        results = []
+        seen = set()
+        for assignment in assignments:
+            if not isinstance(assignment, dict) or set(assignment) != {
+                "rollout_id", "bundle_sha256", "state"
+            }:
+                raise MTLSJSONTransportError("issuer_bundle_assignment_invalid")
+            rollout_id = self._rollout_id(assignment["rollout_id"])
+            if rollout_id in seen or assignment["state"] not in {"pending", "installed"}:
+                raise MTLSJSONTransportError("issuer_bundle_assignment_invalid")
+            if (not isinstance(assignment["bundle_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", assignment["bundle_sha256"])):
+                raise MTLSJSONTransportError("issuer_bundle_assignment_invalid")
+            seen.add(rollout_id)
+            results.append(self.apply(rollout_id))
+        return results
+
     def apply(self, rollout_id: str) -> dict:
         rollout_id = self._rollout_id(rollout_id)
         prefix = "/fleet-mtls/v1/issuer-bundle-rollouts/" + rollout_id
