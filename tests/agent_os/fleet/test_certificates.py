@@ -171,21 +171,43 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             clock=lambda: self.now, issuer_trust_store=trust,
             issuer_signers={old_fp: self.signer, replacement_fp: replacement},
         )
-        new = rotated_authority.renew(
-            self.device["device_id"], old.fingerprint_sha256
+        # Enroll a second device so the old device certificate remains active
+        # throughout the issuer overlap window (renewal supersedes its predecessor).
+        import base64, hashlib
+        second_key = ed25519.Ed25519PrivateKey.generate()
+        second_csr = x509.CertificateSigningRequestBuilder().subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "second-device")])
+        ).sign(second_key, algorithm=None).public_bytes(
+            serialization.Encoding.PEM
+        ).decode()
+        grant = self.fleet.create_enrollment_grant(self.admin, platform="smithos-linux")
+        challenge = self.fleet.begin_enrollment(
+            grant, platform="smithos-linux", csr_pem=second_csr, agent_version="0.1.0"
         )
+        proof_message = (
+            "SmithOS-Device-Enroll-v1:" + challenge["challenge_id"] + ":"
+            + hashlib.sha256(base64.urlsafe_b64decode(
+                challenge["challenge"] + "=" * (-len(challenge["challenge"]) % 4)
+            )).hexdigest() + ":" + challenge["csr_thumbprint"]
+        ).encode()
+        proof = base64.urlsafe_b64encode(second_key.sign(proof_message)).rstrip(b"=").decode()
+        second_device = self.fleet.complete_enrollment(
+            grant, challenge_id=challenge["challenge_id"], signature=proof
+        )
+        new = rotated_authority.issue(second_device["device_id"])
         self.assertEqual(
             x509.load_pem_x509_certificate(new.certificate_pem.encode()).issuer,
             replacement.issuer_certificate.subject,
         )
         self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        self.fleet.transition_device(self.admin, second_device["device_id"], "active")
         self.assertEqual(
             rotated_authority.authenticate(old.certificate_pem).device_id,
             self.device["device_id"],
         )
         self.assertEqual(
             rotated_authority.authenticate(new.certificate_pem).device_id,
-            self.device["device_id"],
+            second_device["device_id"],
         )
         trust.compromise(
             old_fp, actor="incident-commander",
@@ -195,7 +217,7 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
             rotated_authority.authenticate(old.certificate_pem)
         self.assertEqual(
             rotated_authority.authenticate(new.certificate_pem).device_id,
-            self.device["device_id"],
+            second_device["device_id"],
         )
 
     def test_issue_pending_device_then_authenticate_only_when_active(self):
