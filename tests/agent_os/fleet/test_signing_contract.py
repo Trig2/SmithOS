@@ -93,6 +93,12 @@ class CertificateSigningRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_extension_oid"):
             CertificateExtensionSpec("not-an-oid", False, b"\x05\x00")
 
+    def test_rejects_trailing_or_noncanonical_extension_der(self):
+        for value in (b"\x05\x00\x05\x00", b"\x04\x81\x01x", b"\x04\x80"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "canonical_der_value"):
+                    CertificateExtensionSpec("1.2.3.5", False, value)
+
 
 if __name__ == "__main__":
     unittest.main()
