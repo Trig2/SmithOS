@@ -153,12 +153,17 @@ class DeviceFleetServiceTests(unittest.TestCase):
             "hardware": {"architecture": "x86_64", "logical_cpu_count": 8},
             "software": {"os_release": "SmithOS"},
         }
-        self.service.ingest_inventory(auth, snapshot)
         with self.assertRaises(FleetDenied):
             self.service.ingest_inventory(auth, snapshot)
 
     def test_inventory_rejects_secret_fields(self):
         _, _, device = self.enrollment(approval=False)
+        certificate_db = Path(self.temp.name) / "certificates.sqlite3"
+        with sqlite3.connect(certificate_db) as db:
+            db.execute("CREATE TABLE device_certificates (device_id TEXT, status TEXT, not_after TEXT)")
+            db.execute("INSERT INTO device_certificates VALUES (?,?,?)",
+                       (device["device_id"], "active", "2027-01-08T12:00:00Z"))
+        certificate_db.chmod(0o600)
         self.service.transition_device(self.admin, device["device_id"], "active")
         auth = DeviceAuthContext(
             device["device_id"], "tenant-a", device["key_thumbprint"], True
@@ -169,7 +174,7 @@ class DeviceFleetServiceTests(unittest.TestCase):
             "agent_version": "0.1.0", "platform": "smithos-linux",
             "hardware": {}, "software": {"password": "should-not-be-here"},
         }
-        with self.assertRaises(FleetDenied):
+        with self.assertRaises(FleetInvalid):
             self.service.ingest_inventory(auth, snapshot)
 
 
