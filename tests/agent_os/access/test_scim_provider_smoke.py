@@ -28,6 +28,14 @@ class SCIMProviderSmokeUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_token("not-a-token")
 
+    def test_resource_id_must_be_a_canonical_uuid(self):
+        from scim_provider_smoke import _resource_id
+        self.assertEqual(_resource_id({"id": "12345678-1234-1234-1234-123456789abc"}),
+                         "12345678-1234-1234-1234-123456789abc")
+        for value in ("../../Users", "not-a-uuid", "12345678-1234-1234-1234-123456789abz"):
+            with self.subTest(value=value):
+                self.assertIsNone(_resource_id({"id": value}))
+
     def test_probe_rejects_invalid_timeout(self):
         with self.assertRaises(ValueError):
             SCIMProbe("https://identity.example.test/scim/v2", "sos_scim_" + "B" * 43, 0.5)
