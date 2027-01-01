@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,10 +16,11 @@ class SCIMReconcileEntrypointTests(unittest.TestCase):
             root = Path(directory)
             state = root / "state"
             state.mkdir(mode=0o700)
-            context = AdminContext("scim-provisioner", "tenant-a", 1_800_000_000)
+            now = int(time.time())
+            context = AdminContext("scim-provisioner", "tenant-a", now)
             identity = IdentityAuthorizationService(
                 state / "identity.sqlite3", admin_authorizer=lambda ctx, permission: True,
-                clock=lambda: 1_800_000_000,
+                clock=lambda: now,
             )
             identity.register_principal(context, "alice")
             identity.create_role(context, "engineering", "Engineering")
