@@ -357,7 +357,7 @@ class DeviceCertificateAuthority:
                 raise CertificateDenied("active_device_certificate_not_found")
             challenge_id = str(uuid.uuid4())
             challenge = secrets.token_bytes(32)
-            db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
+            db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL,0)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
         import base64
         return {"schema_version": "1.0", "challenge_id": challenge_id, "challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"), "device_id": device_uuid, "certificate_fingerprint": certificate["fingerprint"], "key_thumbprint": device["key_thumbprint"], "expires_at": _stamp(now + challenge_ttl)}
 
