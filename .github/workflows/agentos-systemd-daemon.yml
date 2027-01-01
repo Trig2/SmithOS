@@ -5,6 +5,19 @@ on:
     paths:
       - 'agent-os/access/**'
       - 'agent-os/fleet/**'
+      - 'packaging/systemd/**'
+      - 'packaging/sysusers.d/**'
+      - 'packaging/tmpfiles.d/**'
+      - 'packaging/config/**'
+      - 'packaging/nginx/**'
+      - 'tests/agent_os/access/**'
+      - 'tests/agent_os/fleet/**'
+      - '.github/workflows/agentos-systemd-daemon.yml'
+  push:
+    branches:
+      - 'runtime/**'
+    paths:
+      - 'agent-os/access/**'
       - 'agent-os/fleet/**'
       - 'packaging/systemd/**'
       - 'packaging/sysusers.d/**'
@@ -13,19 +26,6 @@ on:
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - 'tests/agent_os/fleet/**'
-      - 'tests/agent_os/fleet/**'
-      - '.github/workflows/agentos-systemd-daemon.yml'
-  push:
-    branches:
-      - 'runtime/**'
-    paths:
-      - 'agent-os/access/**'
-      - 'packaging/systemd/**'
-      - 'packaging/sysusers.d/**'
-      - 'packaging/tmpfiles.d/**'
-      - 'packaging/config/**'
-      - 'packaging/nginx/**'
-      - 'tests/agent_os/access/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
 permissions:
