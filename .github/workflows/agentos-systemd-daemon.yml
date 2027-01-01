@@ -27,6 +27,7 @@ on:
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
       - 'tests/agent_os/fleet/**'
+      - 'scripts/test-pkcs11-softhsm.sh'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
 permissions:
