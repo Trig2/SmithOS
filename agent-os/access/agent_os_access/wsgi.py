@@ -22,6 +22,8 @@ from .scim_prometheus import SCIMPrometheusMetricsAPI
 from .scim_operations_console import SCIMOperationsConsole
 from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
+from .fleet_api import FleetAdminAPI
+from agent_os_fleet.service import DeviceFleetService
 
 
 def _read_root_config(path: Path) -> dict:
@@ -61,7 +63,7 @@ def create_application():
         "issuer", "client_id", "redirect_uri", "public_origin",
         "post_login_path", "state_directory", "tenant_map",
     }
-    if not required.issubset(config) or set(config) - required - {"scim"}:
+    if not required.issubset(config) or set(config) - required - {"scim", "fleet"}:
         raise RuntimeError("identity configuration has missing or unknown fields")
 
     state_dir = Path(config["state_directory"])
@@ -101,70 +103,102 @@ def create_application():
         public_origin=config["public_origin"],
         post_login_path=config["post_login_path"],
     )
-    scim_config = config.get("scim", {"enabled": False, "tenant_id": "disabled", "service_principal_id": "scim-provisioner", "role_mappings": {}})
-    if not isinstance(scim_config, dict) or set(scim_config) != {"enabled", "tenant_id", "service_principal_id", "role_mappings"}:
-        raise RuntimeError("SCIM configuration must contain exactly enabled, tenant_id, service_principal_id, and role_mappings")
-    if type(scim_config["enabled"]) is not bool:
-        raise RuntimeError("SCIM enabled must be boolean")
-    if not scim_config["enabled"]:
-        return gateway
+    scim_config = config.get("scim", {
+        "enabled": False, "tenant_id": "disabled",
+        "service_principal_id": "scim-provisioner", "role_mappings": {},
+    })
+    if not isinstance(scim_config, dict) or set(scim_config) != {
+        "enabled", "tenant_id", "service_principal_id", "role_mappings"
+    } or type(scim_config["enabled"]) is not bool:
+        raise RuntimeError("SCIM configuration is invalid")
+    scim_enabled = scim_config["enabled"]
     tenant_id = scim_config["tenant_id"]
     service_principal_id = scim_config["service_principal_id"]
     role_mappings = scim_config["role_mappings"]
-    if not isinstance(tenant_id, str) or not tenant_id or not isinstance(service_principal_id, str) or not service_principal_id:
-        raise RuntimeError("SCIM tenant and service principal must be configured")
-    if not isinstance(role_mappings, dict) or any(
-        not isinstance(name, str) or not isinstance(role, str) for name, role in role_mappings.items()
-    ):
-        raise RuntimeError("SCIM role mappings must be a string-to-string object")
+    if scim_enabled:
+        if (not isinstance(tenant_id, str) or not tenant_id
+                or not isinstance(service_principal_id, str) or not service_principal_id):
+            raise RuntimeError("SCIM tenant and service principal must be configured")
+        if not isinstance(role_mappings, dict) or any(
+            not isinstance(name, str) or not isinstance(role, str)
+            for name, role in role_mappings.items()
+        ):
+            raise RuntimeError("SCIM role mappings must be a string-to-string object")
 
-    scim_secret = _read_credential("scim-bearer-token", required=True)
-    scim_store = SCIMCredentialStore(state_dir / "scim.sqlite3")
-    scim_store.provision(scim_secret.decode("ascii"), tenant_id)
-    def authorize_scim_admin(context, permission):
-        return (
-            context.principal_id == service_principal_id
-            and context.tenant_id == tenant_id
-            and permission in {"identity.principals.manage", "identity.assignments.manage"}
-        )
+    fleet_config = config.get("fleet", {"enabled": False})
+    if not isinstance(fleet_config, dict) or set(fleet_config) != {"enabled"} or type(fleet_config["enabled"]) is not bool:
+        raise RuntimeError("fleet configuration must contain exactly a boolean enabled field")
+    fleet_enabled = fleet_config["enabled"]
+    if not scim_enabled and not fleet_enabled:
+        return gateway
+
+    if scim_enabled:
+        scim_secret = _read_credential("scim-bearer-token", required=True)
+        scim_store = SCIMCredentialStore(state_dir / "scim.sqlite3")
+        scim_store.provision(scim_secret.decode("ascii"), tenant_id)
+
+        def authorize_scim_admin(context, permission):
+            return (
+                context.principal_id == service_principal_id
+                and context.tenant_id == tenant_id
+                and permission in {"identity.principals.manage", "identity.assignments.manage"}
+            )
+    else:
+        def authorize_scim_admin(context, permission):
+            return False
+
     identity = IdentityAuthorizationService(
         state_dir / "identity.sqlite3",
         admin_authorizer=authorize_scim_admin,
     )
-    lifecycle = IdentityLifecycleService(identity, sessions)
-    users = SCIMUserAPI(
-        scim_store, identity, lifecycle,
-        service_principal_id=service_principal_id,
-    )
-    groups = SCIMGroupAPI(
-        scim_store, identity, role_mappings=role_mappings,
-        service_principal_id=service_principal_id,
-    )
-    audit_api = SCIMAuditAPI(scim_store)
-    reconciliation_api = SCIMReconciliationAPI(
-        scim_store, sessions, public_origin=config["public_origin"],
-    )
-    metrics_secret = _read_credential("scim-metrics-token", required=False)
-    metrics_api = (
-        SCIMPrometheusMetricsAPI(scim_store, tenant_id, metrics_secret.decode("ascii"))
-        if metrics_secret else None
-    )
-    mounted = SCIMMountedApplication(
-        gateway, SCIMDiscoveryAPI(), users, groups, audit_api,
-        reconciliation_api, metrics_api, SCIMOperationsConsole(),
-    )
-    return IdentityAuthorizationMiddleware(
-        mounted,
-        sessions,
-        identity,
-        {
+    route_permissions = {}
+    users = groups = discovery = audit_api = reconciliation_api = metrics_api = operations_console = None
+
+    if scim_enabled:
+        lifecycle = IdentityLifecycleService(identity, sessions)
+        users = SCIMUserAPI(
+            scim_store, identity, lifecycle,
+            service_principal_id=service_principal_id,
+        )
+        groups = SCIMGroupAPI(
+            scim_store, identity, role_mappings=role_mappings,
+            service_principal_id=service_principal_id,
+        )
+        discovery = SCIMDiscoveryAPI()
+        audit_api = SCIMAuditAPI(scim_store)
+        reconciliation_api = SCIMReconciliationAPI(
+            scim_store, sessions, public_origin=config["public_origin"],
+        )
+        metrics_secret = _read_credential("scim-metrics-token", required=False)
+        metrics_api = (
+            SCIMPrometheusMetricsAPI(scim_store, tenant_id, metrics_secret.decode("ascii"))
+            if metrics_secret else None
+        )
+        operations_console = SCIMOperationsConsole()
+        route_permissions.update({
             (method, SCIMAuditAPI.PATH): "scim.audit.read"
             for method in ("GET", "POST", "PUT", "PATCH", "DELETE")
-        } | {
+        })
+        route_permissions.update({
             ("GET", SCIMReconciliationAPI.PATH): "scim.reconciliation.read",
             ("GET", SCIMReconciliationAPI.METRICS_PATH): "scim.reconciliation.read",
             ("POST", SCIMReconciliationAPI.PATH): "scim.reconciliation.manage",
-        },
+        })
+
+    fleet_api = None
+    if fleet_enabled:
+        fleet_service = DeviceFleetService(state_dir / "fleet.sqlite3")
+        fleet_api = FleetAdminAPI(
+            fleet_service, sessions=sessions, public_origin=config["public_origin"],
+        )
+        route_permissions.update(FleetAdminAPI.ADMIN_PERMISSIONS)
+
+    mounted = SCIMMountedApplication(
+        gateway, discovery, users, groups, audit_api,
+        reconciliation_api, metrics_api, operations_console, fleet_api,
+    )
+    return IdentityAuthorizationMiddleware(
+        mounted, sessions, identity, route_permissions,
     )
 
 

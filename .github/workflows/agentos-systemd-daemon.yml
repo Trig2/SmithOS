@@ -35,7 +35,7 @@ jobs:
       - name: Install Identity Gateway runtime dependencies
         run: python3 -m pip install -r agent-os/access/requirements-gateway.txt
       - name: Run Access Service and IPC tests
-        run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+        run: PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
       - name: Validate systemd units
         run: |
           sudo apt-get update
