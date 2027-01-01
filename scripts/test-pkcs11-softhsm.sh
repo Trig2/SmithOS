@@ -247,15 +247,55 @@ ca_csr_pem = ca_provider._run([
     "req", "-new", "-key", ca_uri, "-subj",
     "/CN=SmithOS SoftHSM Device Issuer", "-outform", "PEM",
 ], maximum=16384)
-(root / "ca-issuer.csr").write_bytes(ca_csr_pem)
-ca_pem = ca_provider._run([
-    "x509", "-req", "-in", str(root / "ca-issuer.csr"), "-clrext",
-    "-signkey", ca_uri, "-days", "7", "-sha256",
-    "-extfile", str(root / "openssl-pkcs11.cnf"),
-    "-extensions", "smithos_ca", "-outform", "PEM",
-], maximum=16384)
-ca_certificate = x509.load_pem_x509_certificate(ca_pem)
+ca_csr = x509.load_pem_x509_csr(ca_csr_pem)
+assert ca_csr.is_signature_valid
+
+# Build the self-signed root TBSCertificate ourselves. OpenSSL's x509 -req
+# command injects an SKI into self-signed output even when CSR extensions are
+# cleared; deterministic DER construction keeps the root profile exact.
+from agent_os_fleet.signing import CertificateExtensionSpec
+from agent_os_fleet.x509_der import (
+    encode_bit_string, encode_sequence, encode_tbs_certificate,
+)
+signature_algorithm_der = bytes.fromhex("300a06082a8648ce3d040302")
+ca_public_spki = ca_csr.public_key().public_bytes(
+    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+)
+ca_name_der = ca_csr.subject.public_bytes()
+ca_not_before = (datetime.now(timezone.utc) - timedelta(minutes=1)).replace(microsecond=0)
+ca_not_after = (datetime.now(timezone.utc) + timedelta(days=7)).replace(microsecond=0)
+root_extensions = (
+    CertificateExtensionSpec(
+        "2.5.29.19", True, bytes.fromhex("30060101ff020100")
+    ),
+    CertificateExtensionSpec(
+        "2.5.29.15", True, bytes.fromhex("03020186")
+    ),
+)
+root_tbs = encode_tbs_certificate(
+    serial_number=x509.random_serial_number(),
+    signature_algorithm_der=signature_algorithm_der,
+    issuer_name_der=ca_name_der,
+    not_before=ca_not_before,
+    not_after=ca_not_after,
+    subject_name_der=ca_name_der,
+    subject_public_key_info_der=ca_public_spki,
+    extensions=root_extensions,
+)
+root_signature = ca_provider.sign(root_tbs)
+root_der = encode_sequence(
+    root_tbs, signature_algorithm_der, encode_bit_string(root_signature)
+)
+ca_certificate = x509.load_der_x509_certificate(root_der)
+ca_certificate.public_key().verify(
+    ca_certificate.signature, ca_certificate.tbs_certificate_bytes,
+    ec.ECDSA(ca_certificate.signature_hash_algorithm),
+)
+assert [(ext.oid.dotted_string, ext.critical) for ext in ca_certificate.extensions] == [
+    ("2.5.29.19", True), ("2.5.29.15", True),
+]
 print("CA profile:", [(ext.oid.dotted_string, ext.critical) for ext in ca_certificate.extensions])
+
 
 import base64
 import hashlib
