@@ -78,7 +78,7 @@ def _trusted_fingerprints(database: str) -> set[str]:
     if path.absolute() != resolved:
         raise IssuerBundlePrivilegeError("issuer_database_symlink")
     info = resolved.stat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o022):
         raise IssuerBundlePrivilegeError("issuer_database_permissions")
     uri = "file:" + str(resolved) + "?mode=ro"
