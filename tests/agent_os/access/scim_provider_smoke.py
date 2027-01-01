@@ -147,7 +147,7 @@ def run_probe(probe: SCIMProbe, profile: str):
         print("  PASS create User")
 
         fetched = probe.expect("GET", "/Users/" + user_id, 200)
-        if fetched.get("userName") != "smithos-probe-" + suffix:
+        if not isinstance(fetched, dict) or fetched.get("userName") != "smithos-probe-" + suffix:
             raise ProbeError("GET /Users returned a different user")
         print("  PASS read User")
 
@@ -159,6 +159,14 @@ def run_probe(probe: SCIMProbe, profile: str):
         if not isinstance(updated, dict) or updated.get("displayName") != config["user_display_name"] + " Updated":
             raise ProbeError("PATCH /Users did not persist displayName")
         print("  PASS PATCH User displayName")
+
+        deactivated = probe.expect("PATCH", "/Users/" + user_id, 200, {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "active", "value": False}],
+        })
+        if not isinstance(deactivated, dict) or deactivated.get("active") is not False:
+            raise ProbeError("PATCH /Users did not deactivate the User")
+        print("  PASS deactivate User")
 
         group = probe.expect("POST", "/Groups", 201, {
             "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
@@ -177,6 +185,25 @@ def run_probe(probe: SCIMProbe, profile: str):
         if not isinstance(group_read, dict) or not any(isinstance(m, dict) and m.get("value") == user_id for m in group_read.get("members", [])):
             raise ProbeError("GET /Groups did not return the expected membership")
         print("  PASS read Group")
+
+        removed = probe.expect("PATCH", "/Groups/" + group_id, 200, {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": 'members[value eq "' + user_id + '"]'}],
+        })
+        if not isinstance(removed, dict) or removed.get("members") != []:
+            raise ProbeError("PATCH /Groups did not remove the User membership")
+        print("  PASS remove Group membership")
+
+        restored = probe.expect("PATCH", "/Groups/" + group_id, 200, {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "add", "path": "members", "value": [{"value": user_id}]}],
+        })
+        if not isinstance(restored, dict) or not any(
+            isinstance(member, dict) and member.get("value") == user_id
+            for member in restored.get("members", [])
+        ):
+            raise ProbeError("PATCH /Groups did not restore the User membership")
+        print("  PASS add Group membership")
     finally:
         if group_id:
             try:

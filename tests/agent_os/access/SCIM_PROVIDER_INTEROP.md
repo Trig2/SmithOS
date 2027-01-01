@@ -8,9 +8,10 @@ same bounded SCIM 2.0 interoperability sequence for either profile.
 ## What it checks
 
 - SCIM ServiceProviderConfig, Schemas, and ResourceTypes discovery.
-- User create, read, and displayName PATCH.
+- User create, read, displayName PATCH, and deactivation.
 - Group create with a tenant-local User member, then Group read.
-- Cleanup of only the resources created by that run.
+- Group membership removal and restoration through PATCH.
+- Cleanup of only the resources created by that run, including cleanup after partial failure.
 
 Each run uses random external IDs and usernames. The probe requires explicit
 `--execute`, uses a dedicated SCIM bearer credential, refuses non-loopback
