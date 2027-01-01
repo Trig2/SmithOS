@@ -1,0 +1,33 @@
+name: Agent OS administrative IPC
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/access/**'
+      - 'packaging/systemd/**'
+      - 'tests/agent_os/access/**'
+      - '.github/workflows/agentos-admin-ipc.yml'
+  push:
+    branches:
+      - 'runtime/**'
+    paths:
+      - 'agent-os/access/**'
+      - 'packaging/systemd/**'
+      - 'tests/agent_os/access/**'
+      - '.github/workflows/agentos-admin-ipc.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  admin-ipc-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Access, IPC, and admin tests
+        run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+      - name: Validate systemd socket units
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y systemd
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service
