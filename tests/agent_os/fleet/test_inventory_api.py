@@ -17,6 +17,7 @@ from agent_os_fleet.certificates import DeviceCertificateAuthority, DeviceCertif
 from agent_os_fleet.issuer_trust import IssuerTrustStore
 from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
 from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
+from agent_os_fleet.issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
 from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 
@@ -152,6 +153,47 @@ class FleetInventoryAPITests(unittest.TestCase):
         response["body"]=b"".join(self.rollout_api(environ,start))
         return response
 
+    def delivery_request(self, rollout_id, *, verified="SUCCESS", certificate=None, method="GET"):
+        environ={"REQUEST_METHOD":method,
+            "PATH_INFO":IssuerBundleRolloutAPI.PREFIX+rollout_id+"/bundle",
+            "HTTP_X_SMITHOS_CLIENT_VERIFY":verified}
+        if certificate is not None:
+            environ["HTTP_X_SMITHOS_CLIENT_CERT"]=quote(certificate,safe="")
+        response={}
+        def start(status,headers):
+            response["status"]=int(status.split()[0])
+            response["headers"]=dict(headers)
+        response["body"]=b"".join(self.delivery_api(environ,start))
+        return response
+
+    def test_bundle_delivery_is_mtls_authenticated_target_scoped_and_digest_pinned(self):
+        bundle=self.signer.issuer_certificate.public_bytes(serialization.Encoding.PEM)
+        digest=hashlib.sha256(bundle).hexdigest()
+        directory=self.root/"issuer-bundles"
+        directory.mkdir(mode=0o700)
+        (directory/(digest+".pem")).write_bytes(bundle)
+        self.delivery_api=IssuerBundleDeliveryAPI(self.rollout_store,self._verifier(),directory)
+        rollout=self.rollout_store.create(digest,[self.device["device_id"]],actor="security-admin")
+        denied=self.delivery_request(rollout,verified="NONE",certificate=self.certificate.certificate_pem)
+        self.assertEqual(denied["status"],403)
+        delivered=self.delivery_request(rollout,certificate=self.certificate.certificate_pem)
+        self.assertEqual(delivered["status"],200)
+        self.assertEqual(delivered["body"],bundle)
+        self.assertEqual(delivered["headers"]["Cache-Control"],"no-store")
+
+    def test_bundle_delivery_rejects_digest_tampering_and_unassigned_gateway(self):
+        bundle=b"not-a-valid-issuer-bundle\n"
+        digest=hashlib.sha256(bundle).hexdigest()
+        directory=self.root/"issuer-bundles-tampered"
+        directory.mkdir(mode=0o700)
+        (directory/(digest+".pem")).write_bytes(bundle+b"tampered")
+        self.delivery_api=IssuerBundleDeliveryAPI(self.rollout_store,self._verifier(),directory)
+        rollout=self.rollout_store.create(digest,["other-gateway"],actor="security-admin")
+        response=self.delivery_request(rollout,certificate=self.certificate.certificate_pem)
+        self.assertEqual(response["status"],403)
+        rollout2=self.rollout_store.create(digest,[self.device["device_id"]],actor="security-admin")
+        response=self.delivery_request(rollout2,certificate=self.certificate.certificate_pem)
+        self.assertEqual(response["status"],403)
     def test_rollout_report_identity_comes_from_verified_device_certificate(self):
         digest="a"*64
         rollout=self.rollout_store.create(digest,[self.device["device_id"]],actor="security-admin")
