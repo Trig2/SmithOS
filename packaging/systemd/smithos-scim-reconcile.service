@@ -1,0 +1,34 @@
+[Unit]
+Description=SmithOS SCIM-to-RBAC reconciliation worker
+Documentation=https://github.com/Trig2/SmithOS
+After=local-fs.target
+ConditionPathExists=/etc/smithos-identity/gateway.json
+
+[Service]
+Type=oneshot
+User=smithos-identity
+Group=smithos-identity
+WorkingDirectory=/usr/lib/agent-os/access
+Environment=PYTHONPATH=/usr/lib/agent-os/access
+Environment=SMITHOS_IDENTITY_CONFIG=/etc/smithos-identity/gateway.json
+ExecStart=/usr/bin/python3 -m agent_os_access.scim_reconcile --limit 100
+StateDirectory=smithos-identity
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/smithos-identity
+TimeoutStartSec=60s
