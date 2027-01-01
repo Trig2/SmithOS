@@ -11,8 +11,35 @@ from pathlib import Path
 import stat
 
 from .gateway import IdentityGateway, OIDCTransactionStore
+from .identity import IdentityAuthorizationService
+from .lifecycle import IdentityLifecycleService
 from .oidc import OIDCClient, OIDCConfig
+from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserAPI
 from .sessions import SessionService
+
+
+class _SCIMMountedApplication:
+    """Route SCIM resources to the SCIM adapters; keep browser BFF routes separate."""
+
+    def __init__(self, gateway, discovery, users, groups):
+        self.gateway = gateway
+        self.discovery = discovery
+        self.users = users
+        self.groups = groups
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path in (
+            "/scim/v2/ServiceProviderConfig",
+            "/scim/v2/Schemas",
+            "/scim/v2/ResourceTypes",
+        ):
+            return self.discovery(environ, start_response)
+        if path == "/scim/v2/Users" or path.startswith("/scim/v2/Users/"):
+            return self.users(environ, start_response)
+        if path == "/scim/v2/Groups" or path.startswith("/scim/v2/Groups/"):
+            return self.groups(environ, start_response)
+        return self.gateway(environ, start_response)
 
 
 def _read_root_config(path: Path) -> dict:
@@ -52,7 +79,7 @@ def create_application():
         "issuer", "client_id", "redirect_uri", "public_origin",
         "post_login_path", "state_directory", "tenant_map",
     }
-    if set(config) != required:
+    if not required.issubset(config) or set(config) - required - {"scim"}:
         raise RuntimeError("identity configuration has missing or unknown fields")
 
     state_dir = Path(config["state_directory"])
@@ -87,11 +114,51 @@ def create_application():
     )
     sessions = SessionService(state_dir / "sessions.sqlite3")
     transactions = OIDCTransactionStore(state_dir / "transactions.sqlite3", fernet_key)
-    return IdentityGateway(
+    gateway = IdentityGateway(
         oidc, sessions, transactions,
         public_origin=config["public_origin"],
         post_login_path=config["post_login_path"],
     )
+    scim_config = config.get("scim", {"enabled": False})
+    if not isinstance(scim_config, dict) or set(scim_config) != {"enabled", "tenant_id", "service_principal_id", "role_mappings"}:
+        raise RuntimeError("SCIM configuration must contain exactly enabled, tenant_id, service_principal_id, and role_mappings")
+    if type(scim_config["enabled"]) is not bool:
+        raise RuntimeError("SCIM enabled must be boolean")
+    if not scim_config["enabled"]:
+        return gateway
+    tenant_id = scim_config["tenant_id"]
+    service_principal_id = scim_config["service_principal_id"]
+    role_mappings = scim_config["role_mappings"]
+    if not isinstance(tenant_id, str) or not tenant_id or not isinstance(service_principal_id, str) or not service_principal_id:
+        raise RuntimeError("SCIM tenant and service principal must be configured")
+    if not isinstance(role_mappings, dict) or any(
+        not isinstance(name, str) or not isinstance(role, str) for name, role in role_mappings.items()
+    ):
+        raise RuntimeError("SCIM role mappings must be a string-to-string object")
+
+    scim_secret = _read_credential("scim-bearer-token", required=True)
+    scim_store = SCIMCredentialStore(state_dir / "scim.sqlite3")
+    scim_store.provision(scim_secret.decode("ascii"), tenant_id)
+    def authorize_scim_admin(context, permission):
+        return (
+            context.principal_id == service_principal_id
+            and context.tenant_id == tenant_id
+            and permission in {"identity.principals.manage", "identity.assignments.manage"}
+        )
+    identity = IdentityAuthorizationService(
+        state_dir / "identity.sqlite3",
+        admin_authorizer=authorize_scim_admin,
+    )
+    lifecycle = IdentityLifecycleService(identity, sessions)
+    users = SCIMUserAPI(
+        scim_store, identity, lifecycle,
+        service_principal_id=service_principal_id,
+    )
+    groups = SCIMGroupAPI(
+        scim_store, identity, role_mappings=role_mappings,
+        service_principal_id=service_principal_id,
+    )
+    return _SCIMMountedApplication(gateway, SCIMDiscoveryAPI(), users, groups)
 
 
 application = create_application()
