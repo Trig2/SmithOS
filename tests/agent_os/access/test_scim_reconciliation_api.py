@@ -52,6 +52,7 @@ class SCIMReconciliationAPITests(unittest.TestCase):
             self.credentials[tenant] = self.sessions.create(human)
         self.event_a = self._enqueue("tenant-a")
         self.event_b = self._enqueue("tenant-b")
+        self.event_b2 = self._enqueue("tenant-b")
 
     def tearDown(self):
         self.tmp.cleanup()
