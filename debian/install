@@ -1,0 +1,11 @@
+agent-os/fleet/agent_os_fleet/*.py usr/lib/agent-os/fleet/agent_os_fleet
+packaging/systemd/smithos-issuer-trust-snapshot.service usr/lib/systemd/system
+packaging/systemd/smithos-issuer-trust-snapshot.timer usr/lib/systemd/system
+packaging/systemd/smithos-issuer-bundle-installer.socket usr/lib/systemd/system
+packaging/systemd/smithos-issuer-bundle-installer.service usr/lib/systemd/system
+packaging/systemd/smithos-issuer-bundle-agent.service usr/lib/systemd/system
+packaging/systemd/smithos-issuer-bundle-agent.timer usr/lib/systemd/system
+packaging/sysusers.d/smithos-device-agent.conf usr/lib/sysusers.d
+packaging/config/smithos-issuer-bundle-agent.example.json usr/share/doc/smithos-issuer-rollout-agent/examples
+packaging/config/smithos-issuer-installer.example.json usr/share/doc/smithos-issuer-rollout-agent/examples
+packaging/tmpfiles.d/smithos-device-agent.conf usr/lib/tmpfiles.d

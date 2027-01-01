@@ -83,7 +83,7 @@ if [ "$request_status" -ne 0 ]; then
   echo "CSR provider diagnostic (PIN value omitted):"
   sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/request-diagnostic.log"
 fi
-PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
+PYTHONPATH=agent-os/fleet:agent-os/access python3 - "$tmp" "$provider_module" <<'PY'
 import json
 import ssl
 import subprocess
@@ -301,16 +301,84 @@ import base64
 import hashlib
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 from agent_os_fleet.certificates import DeviceCertificateAuthority, CertificateDenied
-from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
+from agent_os_fleet.pkcs11_ca_signer import (
+    PKCS11CertificateSigningAdapter, PKCS11CertificateSigningError,
+)
 
 class TokenIssuer:
     issuer_certificate = ca_certificate
     def __init__(self, adapter):
         self.adapter = adapter
+        self.last_request = None
     def sign_request(self, request):
+        self.last_request = request
         return self.adapter.sign_request(request)
 
 issuer_adapter = PKCS11CertificateSigningAdapter(ca_certificate, ca_provider)
+
+# Exercise the production gateway factory with the real SoftHSM CA object.
+# Its configuration is root-owned, while the PIN is supplied as a systemd
+# credential file and never appears in the JSON or process environment.
+from agent_os_access.pkcs11_issuer_factory import (
+    create_pkcs11_issuer_signer, PKCS11IssuerConfigurationError,
+)
+factory_credentials = root / "credentials/issuer"
+factory_credentials.mkdir(mode=0o700)
+factory_pin = factory_credentials / "pkcs11-issuer-pin"
+factory_pin.write_text("123456", encoding="ascii")
+factory_pin.chmod(0o600)
+factory_state = root / "state/factory-issuer"
+factory_config = root / "issuer-config.json"
+
+def write_factory_config(uri):
+    factory_config.write_text(json.dumps({
+        "openssl": "/usr/bin/openssl",
+        "provider_path": str(provider_module.parent),
+        "openssl_config": str(root / "openssl-pkcs11.cnf"),
+        "key_uri": uri,
+    }), encoding="utf-8")
+    factory_config.chmod(0o600)
+
+write_factory_config(ca_key_uri)
+factory_signer = create_pkcs11_issuer_signer(
+    config_path=factory_config, pin_path=factory_pin,
+    state_directory=factory_state, issuer_certificate=ca_certificate,
+)
+assert factory_signer.issuer_certificate.fingerprint(hashes.SHA256()) == ca_certificate.fingerprint(hashes.SHA256())
+# The configured device key is valid but is not the CA key; factory startup
+# must reject it before the service can accept enrollment requests.
+write_factory_config("pkcs11:token=SmithOS;object=smithos-device;type=private")
+try:
+    create_pkcs11_issuer_signer(
+        config_path=factory_config, pin_path=factory_pin,
+        state_directory=factory_state, issuer_certificate=ca_certificate,
+    )
+    raise AssertionError("factory accepted a non-issuer token key")
+except PKCS11IssuerConfigurationError:
+    pass
+# A wrong PIN must fail during factory key/certificate binding, not later
+# during the first issuance request.
+write_factory_config(ca_key_uri)
+factory_pin.write_text("999999", encoding="ascii")
+factory_pin.chmod(0o600)
+try:
+    create_pkcs11_issuer_signer(
+        config_path=factory_config, pin_path=factory_pin,
+        state_directory=factory_state, issuer_certificate=ca_certificate,
+    )
+    raise AssertionError("factory accepted an invalid token PIN")
+except PKCS11IssuerConfigurationError:
+    pass
+factory_pin.write_text("123456", encoding="ascii")
+factory_pin.chmod(0o600)
+print("Production PKCS#11 issuer factory, opaque CA key binding, wrong-key and wrong-PIN rejection passed")
+# A valid PKCS#11 key is not sufficient: it must be the key whose public
+# component is certified by this exact issuer certificate.
+try:
+    PKCS11CertificateSigningAdapter(ca_certificate, provider)
+    raise AssertionError("mismatched PKCS#11 issuer key was accepted")
+except ValueError as error:
+    assert str(error) == "pkcs11_key_does_not_match_issuer_certificate", error
 issuer = TokenIssuer(issuer_adapter)
 fleet_db = root / "state/fleet.sqlite3"
 certificate_db = root / "state/certificates.sqlite3"
@@ -337,6 +405,19 @@ authority = DeviceCertificateAuthority(
     clock=lambda: datetime.now(timezone.utc),
 )
 issued_result = authority.issue(device["device_id"])
+# A request cannot substitute another self-signed issuer, even if its DER is
+# structurally valid. The adapter must reject it before invoking the token.
+from dataclasses import replace
+other_ca_key, other_ca = make_ca("Untrusted substituted issuer")
+substituted_request = replace(
+    issuer.last_request,
+    issuer_certificate_der=other_ca.public_bytes(serialization.Encoding.DER),
+)
+try:
+    issuer_adapter.sign_request(substituted_request)
+    raise AssertionError("substituted issuer certificate was accepted")
+except PKCS11CertificateSigningError as error:
+    assert str(error) == "issuer_certificate_mismatch", error
 issued = x509.load_pem_x509_certificate(issued_result.certificate_pem.encode("ascii"))
 assert len(issued.extensions) == 7
 assert issued.subject.rfc4514_string() == "CN=SmithOS Device " + device["device_id"]

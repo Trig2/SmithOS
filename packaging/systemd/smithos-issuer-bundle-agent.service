@@ -1,0 +1,38 @@
+[Unit]
+Description=SmithOS gateway issuer bundle rollout agent (one-shot)
+Documentation=https://github.com/Trig2/SmithOS
+Wants=network-online.target
+After=network-online.target smithos-issuer-bundle-installer.socket
+Requires=smithos-issuer-bundle-installer.socket
+ConditionPathExists=/etc/smithos-device-agent/issuer-bundle-agent.json
+ConditionPathExists=/etc/credstore.encrypted/smithos-device-pkcs11-pin
+
+[Service]
+Type=oneshot
+User=smithos-device-agent
+Group=smithos-device-agent
+ExecStart=/usr/bin/python3 -m agent_os_fleet.issuer_bundle_service
+WorkingDirectory=/usr/lib/agent-os/fleet
+Environment=PYTHONPATH=/usr/lib/agent-os/fleet
+LoadCredentialEncrypted=pkcs11-pin:/etc/credstore.encrypted/smithos-device-pkcs11-pin
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/etc/smithos-device-agent/issuer-bundle-agent.json
+ProtectProc=invisible
+ProcSubset=pid
+TimeoutStartSec=180s
+TimeoutStopSec=10s

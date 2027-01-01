@@ -168,17 +168,17 @@ def run(config_path: Path = CONFIG_PATH) -> int:
             "device_id": result.device_id,
             "lifecycle_state": result.lifecycle_state,
             "key_thumbprint": result.key_thumbprint,
-        }, sort_keys=True) + "\\n")
+        }, sort_keys=True) + "\n")
         return 0
     except (AgentConfigurationError, EnrollmentAgentError,
             EnrollmentTransportError, ValueError, OSError):
         # No exception detail is written to the journal.
-        sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\\n")
+        sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\n")
         return 1
     except Exception:
         # Deliberately do not print exception details: they may originate in
         # platform plugins or transport layers and could contain credentials.
-        sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\\n")
+        sys.stderr.write("smithos-device-agent: enrollment failed; inspect service status and local policy logs\n")
         return 1
 
 

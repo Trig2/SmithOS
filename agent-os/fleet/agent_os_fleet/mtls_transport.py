@@ -82,6 +82,85 @@ class OpenSSLMTLSJSONTransport:
                 and not path.startswith("//")
                 and all(part not in {".", ".."} for part in path.split("/")))
 
+
+    def get_bytes(self, path: str, *, maximum_bytes: int = 1024 * 1024,
+                  content_type: str = "application/x-pem-file") -> bytes:
+        """GET a bounded binary response over the same verified PKCS#11 mTLS channel."""
+        if not self._valid_path(path) or not 1 <= maximum_bytes <= 1024 * 1024:
+            raise ValueError("invalid binary API request")
+        if not re.fullmatch(r"[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+", content_type):
+            raise ValueError("invalid expected content type")
+        host_header = self.hostname if self.port == 443 else f"{self.hostname}:{self.port}"
+        request = (
+            f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\n"
+            f"Accept: {content_type}\r\nCache-Control: no-store\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        uri = self.key_uri + ";pin-source=" + quote(self.pin_path.as_uri(), safe="/:")
+        argv = [
+            str(self.openssl), "s_client",
+            "-connect", f"{self.hostname}:{self.port}",
+            "-servername", self.hostname,
+            "-verify", "8", "-verify_return_error", "-verify_hostname", self.hostname,
+            "-CAfile", str(self.trusted_ca_file),
+            "-cert", str(self.certificate_path), "-key", uri,
+            "-provider-path", str(self.provider_path),
+            "-provider", "default", "-provider", "pkcs11",
+            "-quiet", "-ignore_unexpected_eof",
+        ]
+        env = {"PATH": "/usr/bin:/bin", "HOME": "/var/empty",
+               "OPENSSL_CONF": str(self.openssl_config), "LANG": "C"}
+        try:
+            result = self.runner(argv, input=request, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, env=env,
+                                 timeout=self.timeout, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise MTLSJSONTransportError("mtls_transport_failed") from exc
+        raw = result.stdout
+        if result.returncode != 0 or not isinstance(raw, bytes):
+            raise MTLSJSONTransportError("mtls_transport_failed")
+        if len(raw) > maximum_bytes + 8192:
+            raise MTLSJSONTransportError("mtls_response_too_large")
+        head, separator, body = raw.partition(b"\r\n\r\n")
+        if not separator:
+            raise MTLSJSONTransportError("mtls_http_response_invalid")
+        try:
+            lines = head.decode("iso-8859-1").split("\r\n")
+            status = re.fullmatch(r"HTTP/1\.[01] ([0-9]{3})(?: .*)?", lines[0])
+            if not status or int(status.group(1)) != 200:
+                raise ValueError("status")
+            headers = {}
+            for line in lines[1:]:
+                name, sep, value = line.partition(":")
+                key = name.strip().lower()
+                if not sep or not re.fullmatch(r"[a-z0-9-]+", key) or key in headers:
+                    raise ValueError("header")
+                headers[key] = value.strip()
+            if headers.get("content-type", "").lower().split(";", 1)[0].strip() != content_type:
+                raise ValueError("content type")
+            if "transfer-encoding" in headers:
+                raise ValueError("transfer encoding")
+            length = headers.get("content-length")
+            if length is None or not re.fullmatch(r"[0-9]{1,9}", length):
+                raise ValueError("content length")
+            if int(length) != len(body) or not 1 <= len(body) <= maximum_bytes:
+                raise ValueError("body length")
+            return body
+        except (ValueError, UnicodeError) as exc:
+            raise MTLSJSONTransportError("mtls_http_response_invalid") from exc
+
+    def get_json(self, path: str) -> dict:
+        """GET a bounded JSON object over the verified mTLS channel."""
+        raw = self.get_bytes(path, maximum_bytes=self.maximum_response_bytes,
+                             content_type="application/json")
+        try:
+            value = json.loads(raw.decode("utf-8"), object_pairs_hook=self._unique_object)
+            if not isinstance(value, dict):
+                raise ValueError("JSON object required")
+            return value
+        except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
+            raise MTLSJSONTransportError("mtls_http_response_invalid") from exc
+
     def post(self, path: str, payload: dict) -> dict:
         if not self._valid_path(path) or not isinstance(payload, dict):
             raise ValueError("invalid API request")

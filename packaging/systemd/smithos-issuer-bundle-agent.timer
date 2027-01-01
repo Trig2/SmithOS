@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodic SmithOS gateway issuer bundle rollout polling
+Documentation=https://github.com/Trig2/SmithOS
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+RandomizedDelaySec=2min
+Persistent=true
+Unit=smithos-issuer-bundle-agent.service
+
+[Install]
+WantedBy=timers.target

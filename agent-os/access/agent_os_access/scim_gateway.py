@@ -3,7 +3,7 @@
 class SCIMMountedApplication:
     """Route SCIM resources and the separate enterprise audit API."""
 
-    def __init__(self, gateway, discovery, users, groups, audit_api=None, reconciliation_api=None, metrics_api=None, operations_console=None, fleet_api=None, inventory_api=None, certificate_delivery_api=None):
+    def __init__(self, gateway, discovery, users, groups, audit_api=None, reconciliation_api=None, metrics_api=None, operations_console=None, fleet_api=None, inventory_api=None, certificate_delivery_api=None, issuer_rollout_api=None, issuer_bundle_delivery_api=None):
         self.gateway = gateway
         self.discovery = discovery
         self.users = users
@@ -15,11 +15,17 @@ class SCIMMountedApplication:
         self.fleet_api = fleet_api
         self.inventory_api = inventory_api
         self.certificate_delivery_api = certificate_delivery_api
+        self.issuer_rollout_api = issuer_rollout_api
+        self.issuer_bundle_delivery_api = issuer_bundle_delivery_api
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         if self.inventory_api is not None and path == "/fleet-mtls/v1/inventory":
             return self.inventory_api(environ, start_response)
+        if self.issuer_bundle_delivery_api is not None and path.startswith("/fleet-mtls/v1/issuer-bundle-rollouts/") and path.endswith("/bundle"):
+            return self.issuer_bundle_delivery_api(environ, start_response)
+        if self.issuer_rollout_api is not None and path.startswith("/fleet-mtls/v1/issuer-bundle-rollouts/"):
+            return self.issuer_rollout_api(environ, start_response)
         if self.certificate_delivery_api is not None and path in {
             "/fleet/v1/certificates/delivery/challenge",
             "/fleet/v1/certificates/delivery/complete",

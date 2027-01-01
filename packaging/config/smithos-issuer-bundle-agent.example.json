@@ -1,0 +1,9 @@
+{
+  "origin": "https://identity.example.com",
+  "openssl": "/usr/bin/openssl",
+  "provider_path": "/usr/lib/x86_64-linux-gnu/ossl-modules",
+  "openssl_config": "/etc/ssl/openssl.cnf",
+  "key_uri": "pkcs11:token=SmithOS;object=device-auth;type=private",
+  "certificate_path": "/etc/smithos-device-agent/device-client.pem",
+  "trusted_ca_file": "/etc/smithos-device-agent/control-plane-ca.pem"
+}

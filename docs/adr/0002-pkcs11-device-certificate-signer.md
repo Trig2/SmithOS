@@ -90,11 +90,13 @@ tamper resistance, production HSM compatibility, or vendor certification.
 
 ## Consequences
 
-The current builder-oriented signer remains the reference interface until the
-new request contract and a real SoftHSM signing path are implemented and
-reviewed. The delivery API must remain unmounted in production Gateway
-configuration until an approved signer, operational rate limits, monitoring,
-and authorized audit export are available.
+The immutable request contract and SoftHSM signing path are now implemented
+and exercised in CI. The production Gateway still requires an explicitly
+provisioned signer instance; its default WSGI factory does not create one.
+The delivery API therefore remains unmounted unless the caller injects a
+signer whose issuer certificate matches the configured CA. Production enablement
+also requires operational rate limits, monitoring, authorized audit export,
+and hardware-backed key custody qualification.
 
 No production HSM/KMS integration or hardware qualification is claimed by this
 decision.
@@ -109,14 +111,10 @@ certificate and device SubjectPublicKeyInfo, canonical device UUID, expected
 subject, positive serial, UTC second-precision validity, and a bounded,
 duplicate-free extension specification.
 
-This is a contract foundation only. The existing
-`DeviceCertificateAuthority` still uses its legacy builder-oriented
-`CertificateSigner` interface; the new protocol is not yet wired into
-issuance and no PKCS#11 issuer adapter is implemented. A follow-up must
-construct and encode the exact TBSCertificate deterministically, exercise
-independent DER test vectors, integrate an opaque-key signer, and retain
-authority-side field/profile/signature verification before the new contract
-can replace the existing path.
+The immutable request model was subsequently connected to the authority's
+issuance path through the opaque signer adapter. The active production WSGI
+factory remains deliberately opt-in and does not silently provision a CA
+signer.
 
 
 ## Follow-up: signing request input validation
@@ -143,13 +141,13 @@ TBSCertificate assembly from explicit public DER inputs. The tests exercise
 DER boundary vectors and parse a wrapped certificate with the cryptography
 library to confirm that the exact TBS byte sequence is preserved.
 
-This is not yet a signing implementation. The encoder does not select or
-execute a CA signature algorithm, call OpenSSL/PKCS#11, build the outer signed
-certificate from a hardware signature, or replace the active
-`DeviceCertificateAuthority` builder path. Caller-supplied issuer/subject
-Name, AlgorithmIdentifier and SPKI inputs are checked for bounded outer
-SEQUENCE framing here; their semantic/profile validation remains a separate
-trust-boundary requirement.
+The encoder is used by the opaque issuer adapter to construct the exact
+TBSCertificate and assemble the returned signature into a complete DER
+certificate. The authority independently validates the resulting leaf
+certificate before persistence. Caller-supplied issuer/subject Name,
+AlgorithmIdentifier and SPKI inputs are checked for bounded outer SEQUENCE
+framing; their semantic/profile validation remains a separate trust-boundary
+requirement.
 
 
 ## Implementation status: opaque PKCS#11 issuer adapter
@@ -162,12 +160,16 @@ opaque signer interface, assembles the outer certificate, parses it again,
 checks the device SPKI and independently verifies the ECDSA signature with
 the issuer public key.
 
-The existing Linux PKCS#11 provider already exposes the required
-`public_key_thumbprint()` and `sign(message)` methods. This adapter can be
-composed with that provider without exporting the token key. Unit tests use a
-software-backed fake signer to exercise the adapter contract; they do not
-qualify hardware custody or prove the OpenSSL/SoftHSM issuer path.
+The Linux PKCS#11 provider exposes the required
+`public_key_thumbprint()` and `sign(message)` methods. The SoftHSM integration
+script now provisions separate device and CA key objects in an isolated token,
+constructs the issuer certificate from the token public key, composes the
+provider with `PKCS11CertificateSigningAdapter`, and exercises full
+`DeviceCertificateAuthority` enrollment, issuance, activation, authentication,
+and failed-renewal safety. CI has passed this integration path. The unit tests
+also retain a software-backed fake signer for focused adapter-contract tests.
 
-The adapter is not yet wired into `DeviceCertificateAuthority.issue`, and
-the existing SoftHSM integration currently exercises an endpoint/device key,
-not a CA issuer key. Production certificate delivery remains disabled.
+This proves OpenSSL 3 / SoftHSM interoperability in a software token, not
+production hardware custody. The production WSGI factory accepts an injected
+signer but does not yet construct one from a server-side PKCS#11 configuration;
+certificate delivery remains disabled by default.

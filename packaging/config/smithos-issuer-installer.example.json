@@ -1,0 +1,7 @@
+{
+  "allowed_user": "smithos-device-agent",
+  "trust_database": "/etc/smithos-device-agent/issuer-trust-snapshot.sqlite3",
+  "destination": "/etc/smithos-identity/device-issuer-bundle.pem",
+  "nginx": "/usr/sbin/nginx",
+  "systemctl": "/usr/bin/systemctl"
+}

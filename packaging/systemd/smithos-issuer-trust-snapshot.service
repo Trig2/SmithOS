@@ -1,0 +1,30 @@
+[Unit]
+Description=Publish authoritative SmithOS issuer trust snapshot
+Documentation=https://github.com/Trig2/SmithOS
+After=local-fs.target
+ConditionPathExists=/etc/smithos-identity/gateway.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -m agent_os_fleet.issuer_trust_snapshot --gateway-config /etc/smithos-identity/gateway.json --destination /etc/smithos-device-agent/issuer-trust-snapshot.sqlite3
+WorkingDirectory=/usr/lib/agent-os/fleet
+Environment=PYTHONPATH=/usr/lib/agent-os/fleet
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+ReadWritePaths=/etc/smithos-device-agent

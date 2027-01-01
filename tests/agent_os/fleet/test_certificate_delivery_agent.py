@@ -6,6 +6,7 @@ import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
@@ -74,7 +75,10 @@ class DeliveryTransport:
         message = ("SmithOS-Device-Cert-Delivery-v1:" + self.challenge_id + ":"
             + nonce_digest + ":" + self.device_id + ":" + self.fingerprint + ":"
             + self.provider.public_key_thumbprint()).encode("ascii")
-        signed.verify(proof, message)
+        try:
+            signed.verify(proof, message)
+        except InvalidSignature as exc:
+            raise EnrollmentProtocolError("certificate_delivery_proof_rejected") from exc
         return {
             "certificate_pem": self.pem, "fingerprint_sha256": self.fingerprint,
             "serial_number": format(x509.load_pem_x509_certificate(self.pem.encode()).serial_number, "x"),
@@ -124,6 +128,23 @@ class CertificateDeliveryAgentTests(unittest.TestCase):
         transport = BadTransport(self.provider, self.issuer,
                                  self.transport.issuer_key, self.device_id)
         agent = DeviceCertificateDeliveryAgent(self.provider, transport, trusted_issuer=self.issuer)
+        with self.assertRaises(EnrollmentProtocolError):
+            agent.retrieve_and_install(self.device_id)
+        self.assertIsNone(self.provider.installed)
+
+    def test_certificate_must_match_fingerprint_bound_into_challenge(self):
+        class SubstitutedCertificateTransport(DeliveryTransport):
+            def post(self, path, payload):
+                result = super().post(path, payload)
+                if path.endswith("/challenge"):
+                    result["certificate_fingerprint"] = "0" * 64
+                return result
+        transport = SubstitutedCertificateTransport(
+            self.provider, self.issuer, self.transport.issuer_key, self.device_id
+        )
+        agent = DeviceCertificateDeliveryAgent(
+            self.provider, transport, trusted_issuer=self.issuer
+        )
         with self.assertRaises(EnrollmentProtocolError):
             agent.retrieve_and_install(self.device_id)
         self.assertIsNone(self.provider.installed)
