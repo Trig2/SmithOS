@@ -243,11 +243,16 @@ with (root / "openssl-pkcs11.cnf").open("a", encoding="ascii") as config:
         "basicConstraints=critical,CA:TRUE,pathlen:0\n"
         "keyUsage=critical,digitalSignature,keyCertSign,cRLSign\n"
     )
+ca_csr_pem = ca_provider._run([
+    "req", "-new", "-key", ca_uri, "-subj",
+    "/CN=SmithOS SoftHSM Device Issuer", "-outform", "PEM",
+], maximum=16384)
+(root / "ca-issuer.csr").write_bytes(ca_csr_pem)
 ca_pem = ca_provider._run([
-    "req", "-new", "-x509", "-key", ca_uri, "-subj",
-    "/CN=SmithOS SoftHSM Device Issuer", "-days", "7", "-sha256",
-    "-config", str(root / "openssl-pkcs11.cnf"), "-extensions", "smithos_ca",
-    "-outform", "PEM",
+    "x509", "-req", "-in", str(root / "ca-issuer.csr"),
+    "-signkey", ca_uri, "-days", "7", "-sha256",
+    "-extfile", str(root / "openssl-pkcs11.cnf"),
+    "-extensions", "smithos_ca", "-outform", "PEM",
 ], maximum=16384)
 ca_certificate = x509.load_pem_x509_certificate(ca_pem)
 
@@ -286,14 +291,6 @@ proof = base64.urlsafe_b64encode(provider.sign(proof_message)).rstrip(b"=").deco
 device = fleet.complete_enrollment(
     grant, challenge_id=challenge_data["challenge_id"], signature=proof,
 )
-print("CA profile diagnostic:", {
-    "extensions": [(item.oid.dotted_string, item.critical) for item in ca_certificate.extensions],
-    "subject_equals_issuer": ca_certificate.subject == ca_certificate.issuer,
-    "not_before": ca_certificate.not_valid_before,
-    "not_after": ca_certificate.not_valid_after,
-    "constraints": ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value,
-    "usage": ca_certificate.extensions.get_extension_for_class(x509.KeyUsage).value,
-})
 authority = DeviceCertificateAuthority(
     certificate_db, fleet, issuer,
     clock=lambda: datetime.now(timezone.utc),
