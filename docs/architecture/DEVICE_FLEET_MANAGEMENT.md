@@ -194,3 +194,56 @@ Certificate revocation is enforced by the Gateway registry on every
 inventory request; revocation propagation to other TLS terminators is outside
 this reference deployment. The sample Nginx server block must be validated
 and adapted to the deployment's TLS and network policy before production use.
+
+
+## 13. Endpoint enrollment agent core
+
+The platform-neutral client core lives in
+`agent-os/fleet/agent_os_fleet/agent.py`. It implements the existing
+single-use enrollment protocol:
+
+1. Ask a platform keystore provider to generate a device key and CSR.
+2. Verify that the CSR is self-signed and its public-key thumbprint matches
+   the provider's reported key identity.
+3. Submit the CSR and one-time enrollment grant to the challenge endpoint.
+4. Validate the challenge response schema, UUID, 32-byte challenge,
+   expiration and returned key thumbprint.
+5. Sign the protocol's domain-separated challenge message through the
+   keystore provider; private key bytes are never returned to this client.
+6. Submit the proof and accept only a server response that identifies the
+   same key and leaves the device in `pending`.
+
+The core deliberately has no default file-based key provider or HTTP stack.
+Deployments must supply a `DeviceKeyProvider` backed by the operating
+system's protected key facilities and an `EnrollmentTransport` that enforces
+HTTPS certificate validation, bounded requests/responses, no redirects to
+untrusted origins, and redacted error handling. The platform implementation
+matrix is:
+
+| Platform | Required key custody adapter | Current status |
+| --- | --- | --- |
+| SmithOS/Linux | TPM2, PKCS#11, or another protected system keystore | Interface only |
+| Windows | CNG/KSP with TPM-backed non-exportable key where available | Interface only |
+| macOS | Keychain/Secure Enclave where supported | Interface only |
+| Android | Android Keystore with hardware-backed key where available | Interface only |
+
+A provider must create a non-exportable signing key, expose only the CSR,
+public-key thumbprint and signing operation, atomically install a matching
+certificate, and never export private-key material. Software-only key
+providers must be explicitly identified as lower assurance and must not
+silently fall back from hardware-backed storage.
+
+The optional `trusted_issuer` passed to the agent is an out-of-band trust
+anchor. Certificate installation fails closed unless the certificate issuer,
+signature, validity interval, device URI SAN, client-auth EKU, non-CA
+constraints and public-key thumbprint all match. The agent does not treat a
+certificate delivered by the enrollment API as trusted merely because it was
+returned over HTTPS.
+
+This is an enrollment client core, not a complete installed endpoint daemon.
+No native Windows/macOS/Android/Linux keystore adapters, HTTP transport,
+certificate delivery endpoint, automated renewal scheduler, inventory
+collection policy, or service installer is included yet. The current server
+completion response still reports `certificate_issuance: not_configured`;
+the device remains pending until the CA is configured and a trusted
+administrator activates it after certificate issuance.
