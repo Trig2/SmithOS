@@ -24,6 +24,10 @@ log.level = ERROR
 slots.removable = false
 EOF
 export SOFTHSM2_CONF="$tmp/softhsm2.conf"
+# The provider adapter deliberately starts OpenSSL with a minimal environment.
+# Configure SoftHSM through its system default so token discovery does not rely
+# on inheriting a test-only environment variable.
+install -m 0644 "$tmp/softhsm2.conf" /etc/softhsm/softhsm2.conf
 
 softhsm_module="$(dpkg -L libsofthsm2 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1)"
 provider_module="$(dpkg -L pkcs11-provider 2>/dev/null | grep '/pkcs11\.so$' | head -n 1)"
