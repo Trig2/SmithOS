@@ -11,7 +11,26 @@ from datetime import datetime, timezone
 import uuid
 from typing import Protocol
 
+
+def _is_single_der_value(value: bytes) -> bool:
+    """Check one minimally encoded, definite-length DER TLV without trailing bytes."""
+    if len(value) < 2 or value[0] in (0x00, 0xff) or value[0] & 0x1f == 0x1f:
+        return False
+    first_length = value[1]
+    if first_length < 0x80:
+        header_length, content_length = 2, first_length
+    else:
+        count = first_length & 0x7f
+        if count == 0 or count > 4 or len(value) < 2 + count or value[2] == 0:
+            return False
+        content_length = int.from_bytes(value[2:2 + count], "big")
+        if content_length < 0x80 or content_length.bit_length() <= 8 * (count - 1):
+            return False
+        header_length = 2 + count
+    return header_length + content_length == len(value)
+
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ObjectIdentifier
 
