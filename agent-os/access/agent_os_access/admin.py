@@ -122,7 +122,8 @@ def _parser() -> argparse.ArgumentParser:
     policy = commands.add_parser("replace-policy")
     policy.add_argument("--input", type=Path, required=True, help="JSON file containing {allow:[exact-scope entries]}")
 
-    audit = commands.add_parser("list-audit")\n    audit.add_argument("--tenant", required=True)
+    audit = commands.add_parser("list-audit")
+    audit.add_argument("--tenant", required=True)
     return parser
 
 
