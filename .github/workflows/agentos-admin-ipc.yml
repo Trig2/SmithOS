@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install OIDC verification dependency
+        run: python3 -m pip install -r agent-os/access/requirements-oidc.txt
       - name: Run Access, IPC, and admin tests
         run: PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
       - name: Validate systemd socket units
