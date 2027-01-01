@@ -856,7 +856,7 @@ class SCIMGroupAPI:
                             if len(member_ids) > 500:
                                 raise SCIMError(400, "tooLarge", "Group membership exceeds 500 members")
                             continue
-                        match = re.fullmatch(r'members\[value eq "([0-9a-fA-F-]{36})"\]', path_value, re.IGNORECASE)
+                        match = re.fullmatch(r'members\[value eq "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"\]', path_value, re.IGNORECASE)
                         if match and op_name == "remove" and "value" not in operation:
                             target = match.group(1)
                             member_ids = [item for item in member_ids if item != target]
