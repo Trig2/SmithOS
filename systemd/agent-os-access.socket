@@ -1,0 +1,16 @@
+[Unit]
+Description=Agent OS Access IPC Socket
+PartOf=agent-os-access.service
+
+[Socket]
+ListenStream=/run/agent-os/access.sock
+SocketUser=agent-os
+SocketGroup=agent-os-ipc
+SocketMode=0660
+DirectoryMode=0750
+Accept=no
+RemoveOnStop=true
+Service=agent-os-access.service
+
+[Install]
+WantedBy=sockets.target
