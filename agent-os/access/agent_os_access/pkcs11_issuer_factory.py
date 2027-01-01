@@ -11,7 +11,7 @@ from pathlib import Path
 import stat
 
 from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
-from agent_os_fleet import smithos_device_keystore_pkcs11 as pkcs11
+import smithos_device_keystore_pkcs11 as pkcs11
 
 
 class PKCS11IssuerConfigurationError(RuntimeError):
