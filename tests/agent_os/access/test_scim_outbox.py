@@ -101,6 +101,27 @@ class SCIMRoleOutboxTests(unittest.TestCase):
         self.assertEqual(statuses_a[0]["status"], "completed")
         self.assertEqual(statuses_b[0]["status"], "pending")
 
+    def test_worker_metrics_track_attempts_failures_and_backlog_age(self):
+        self._enqueue()
+        self.assertEqual(self.worker.run_once(self.context), 1)
+        stats = self.worker.last_run_stats
+        self.assertEqual(stats, {
+            "attempted_count": 1,
+            "succeeded_count": 1,
+            "failed_count": 0,
+        })
+        self.store.record_reconciliation_worker_run(
+            "tenant-a", started_at=int(self.clock()) - 3,
+            finished_at=int(self.clock()), attempted_count=1,
+            succeeded_count=1, failed_count=0,
+        )
+        metrics = self.store.role_reconciliation_observability("tenant-a")
+        self.assertEqual(metrics["backlog_total"], 1)
+        self.assertEqual(metrics["completed"], 1)
+        self.assertEqual(metrics["last_worker_run"]["outcome"], "success")
+        self.assertEqual(metrics["worker_heartbeat_age_seconds"], 0)
+        self.assertEqual(metrics["oldest_pending_age_seconds"], 0)
+
     def test_reconciliation_actions_are_transactional_with_group_mutation(self):
         self.store.create_user("tenant-a", "external-1", "alice", "Alice", True)
         user = self.store.get_by_external("tenant-a", "external-1")
