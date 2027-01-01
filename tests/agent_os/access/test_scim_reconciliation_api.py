@@ -111,6 +111,15 @@ class SCIMReconciliationAPITests(unittest.TestCase):
         self.assertEqual(body["status"], "pending")
         row = self.store.role_reconciliation_status("tenant-a")[0]
         self.assertEqual(row["status"], "pending")
+        with self.store._connect() as db:
+            audit = db.execute(
+                """SELECT tenant_id,actor_id,event_id,operation,outcome
+                FROM scim_reconciliation_admin_audit WHERE event_id=?""",
+                (self.event_a,),
+            ).fetchone()
+        self.assertEqual(tuple(audit), (
+            "tenant-a", "admin-a", self.event_a, "requeue", "accepted",
+        ))
 
     def test_repair_requires_csrf_and_same_origin(self):
         for kwargs in ({"csrf": False}, {"origin": False}):
