@@ -64,6 +64,10 @@ class PKCS11CertificateSigningAdapter:
         self.signer = signer
         self._issuer_name_der = issuer_certificate.subject.public_bytes()
 
+    def sign_request(self, request: CertificateSigningRequest) -> bytes:
+        """Explicit immutable-contract entry point used by DeviceCertificateAuthority."""
+        return self.sign(request)
+
     def sign(self, request: CertificateSigningRequest) -> bytes:
         if not isinstance(request, CertificateSigningRequest):
             raise PKCS11CertificateSigningError("certificate_signing_request_required")
