@@ -131,6 +131,8 @@ class DeviceFleetServiceTests(unittest.TestCase):
 
     def test_inventory_requires_active_certificate_bound_device(self):
         _, _, device = self.enrollment(approval=False)
+        self.assertEqual(device["lifecycle_state"], "pending")
+        self.service.transition_device(self.admin, device["device_id"], "active")
         auth = DeviceAuthContext(
             device["device_id"], "tenant-a", device["key_thumbprint"], True
         )
@@ -147,6 +149,7 @@ class DeviceFleetServiceTests(unittest.TestCase):
 
     def test_inventory_rejects_secret_fields(self):
         _, _, device = self.enrollment(approval=False)
+        self.service.transition_device(self.admin, device["device_id"], "active")
         auth = DeviceAuthContext(
             device["device_id"], "tenant-a", device["key_thumbprint"], True
         )
