@@ -13,6 +13,7 @@ from .transport import EnrollmentTransportError, HTTPSJSONTransport
 from .mtls_transport import MTLSJSONTransportError, OpenSSLMTLSJSONTransport
 from .issuer_bundle_rollout import IssuerBundleRolloutError, IssuerBundleRolloutStore
 from .issuer_bundle_rollout_api import IssuerBundleRolloutAPI
+from .issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
 from .issuer_bundle_installer import IssuerBundleInstallError, NginxIssuerBundleInstaller
 from .inventory_api import FleetInventoryAPI
 from .service import (
@@ -28,7 +29,7 @@ __all__ = [
     "DeviceEnrollmentAgent", "DeviceCertificateDeliveryAgent", "DeviceCertificateDeliveryAPI", "DeviceKeyProvider", "EnrollmentAgentError", "EnrollmentProtocolError", "EnrollmentResult",
     "EnrollmentTransportError", "HTTPSJSONTransport",
     "MTLSJSONTransportError", "OpenSSLMTLSJSONTransport",
-    "IssuerBundleRolloutError", "IssuerBundleRolloutStore", "IssuerBundleRolloutAPI",
+    "IssuerBundleRolloutError", "IssuerBundleRolloutStore", "IssuerBundleRolloutAPI", "IssuerBundleDeliveryAPI",
     "IssuerBundleInstallError", "NginxIssuerBundleInstaller",
     "DeviceFleetService", "FleetInventoryAPI", "FleetAdminContext", "FleetDenied", "FleetError",
     "FleetInvalid",
