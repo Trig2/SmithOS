@@ -1,0 +1,36 @@
+[Unit]
+Description=SmithOS restricted issuer bundle installation helper
+Documentation=https://github.com/Trig2/SmithOS
+Requires=smithos-issuer-bundle-installer.socket
+After=smithos-issuer-bundle-installer.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -m agent_os_fleet.issuer_bundle_privilege
+WorkingDirectory=/usr/lib/agent-os/fleet
+Environment=PYTHONPATH=/usr/lib/agent-os/fleet
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/etc/nginx /run
+ReadOnlyPaths=/etc/smithos-device-agent/issuer-installer.json /var/lib/smithos-identity
+ProtectProc=invisible
+ProcSubset=pid
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
