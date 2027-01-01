@@ -346,6 +346,18 @@ class SCIMGroupAPITests(SCIMUserAPITests):
             tenant_id="tenant-a", principal_id="patch-group-user-a", permission="engineering.build"
         ).reason, "permission_not_granted")
 
+    def test_group_patch_rejects_noncanonical_member_uuid_filter(self):
+        created = self.group_request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+            "externalId": "invalid-member-filter", "displayName": "Engineering Team",
+        })
+        group_path = "/scim/v2/Groups/" + created["body"]["id"]
+        result = self.group_request("PATCH", path=group_path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "remove", "path": 'members[value eq "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz"]'}],
+        })
+        self.assertEqual(result["status"], 400)
+
     def test_group_patch_renames_and_reconciles_old_mapping(self):
         user_id = self._create_user("patch-rename", "patch-rename-user")
         self.identity.grant_permission(self._admin_context(), "engineering", "engineering.build")
