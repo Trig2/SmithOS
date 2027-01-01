@@ -5,6 +5,7 @@ import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
 
 from agent_os_fleet.signing import (
@@ -38,13 +39,9 @@ class CertificateSigningRequestTests(unittest.TestCase):
 
     def request(self, **changes):
         values = dict(
-            issuer_certificate_der=self.issuer.public_bytes(x509.Encoding.DER)
-            if hasattr(x509, "Encoding") else self.issuer.public_bytes(__import__(
-                "cryptography.hazmat.primitives.serialization", fromlist=["Encoding"]
-            ).Encoding.DER),
+            issuer_certificate_der=self.issuer.public_bytes(Encoding.DER),
             device_public_key_spki_der=self.device_key.public_key().public_bytes(
-                __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding", "PublicFormat"]).Encoding.DER,
-                __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding", "PublicFormat"]).PublicFormat.SubjectPublicKeyInfo,
+                Encoding.DER, PublicFormat.SubjectPublicKeyInfo,
             ),
             device_id=self.device_id,
             subject_rfc4514="CN=SmithOS Device " + self.device_id,
