@@ -41,6 +41,22 @@ server {
 
     # Gateway rollout acknowledgement. Identity is recovered by the application
     # from this verified certificate; request JSON cannot choose a gateway ID.
+    location ~ "^/fleet-mtls/v1/issuer-bundle-rollouts/[0-9a-fA-F-]{36}/bundle$" {
+        if ($ssl_client_verify != SUCCESS) { return 403; }
+
+        limit_except GET { deny all; }
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-SmithOS-Client-Verify $ssl_client_verify;
+        proxy_set_header X-SmithOS-Client-Cert $ssl_client_escaped_cert;
+        proxy_pass http://unix:/run/smithos-identity/gateway.sock:;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 15s;
+        proxy_send_timeout 10s;
+        proxy_buffering off;
+    }
+
     location ~ "^/fleet-mtls/v1/issuer-bundle-rollouts/[0-9a-fA-F-]{36}/report$" {
         if ($ssl_client_verify != SUCCESS) { return 403; }
 
