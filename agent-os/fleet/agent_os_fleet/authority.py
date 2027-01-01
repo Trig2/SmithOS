@@ -87,6 +87,10 @@ class DeviceCertificateAuthority:
         if self.database.is_symlink():
             raise FleetInvalid("ca_database_must_not_be_symlink")
         existed = self.database.exists()
+        if existed:
+            info = self.database.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise FleetInvalid("ca_database_must_be_private")
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS device_certificates (
                 serial_hex TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
@@ -143,7 +147,13 @@ class DeviceCertificateAuthority:
         if not secrets.compare_digest(thumbprint, row["key_thumbprint"]):
             raise FleetDenied("registered_device_key_mismatch")
         now = self.clock().astimezone(timezone.utc)
-        not_after = now + self.certificate_ttl
+        ca_not_before = self.ca_certificate.not_valid_before_utc
+        ca_not_after = self.ca_certificate.not_valid_after_utc
+        if now < ca_not_before or now >= ca_not_after:
+            raise FleetDenied("certificate_authority_outside_validity")
+        not_after = min(now + self.certificate_ttl, ca_not_after)
+        if not_after <= now + timedelta(hours=1):
+            raise FleetDenied("certificate_authority_expiring")
         serial = x509.random_serial_number()
         subject = x509.Name([
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "SmithOS"),
