@@ -143,7 +143,7 @@ def create_application():
         mounted,
         sessions,
         identity,
-        {("GET", SCIMAuditAPI.PATH): "scim.audit.read"},
+        {\n            (method, SCIMAuditAPI.PATH): "scim.audit.read"\n            for method in ("GET", "POST", "PUT", "PATCH", "DELETE")\n        },
     )
 
 
