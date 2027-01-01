@@ -229,3 +229,46 @@ class SCIMGroupAPITests(SCIMUserAPITests):
         self.assertEqual(self.identity.authorize(
             tenant_id="tenant-a", principal_id="delete-user", permission="engineering.build"
         ).reason, "permission_not_granted")
+
+
+
+class SCIMDiscoveryFilterTests(SCIMUserAPITests):
+    def test_user_equality_filter_is_tenant_scoped(self):
+        for external, username in (("filter-a", "alice"), ("filter-b", "bob")):
+            response = self.request("POST", body={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "externalId": external, "userName": username,
+            })
+            self.assertEqual(response["status"], 201)
+        response = self.request("GET", query='filter=userName%20eq%20%22alice%22')
+        self.assertEqual(response["body"]["totalResults"], 1)
+        self.assertEqual(response["body"]["Resources"][0]["userName"], "alice")
+
+    def test_unsupported_filter_returns_scim_invalid_filter(self):
+        response = self.request("GET", query='filter=userName%20co%20%22ali%22')
+        self.assertEqual(response["status"], 400)
+        self.assertEqual(response["body"]["scimType"], "invalidFilter")
+
+    def test_discovery_endpoints_describe_supported_resources(self):
+        from agent_os_access.scim import SCIMDiscoveryAPI
+        api = SCIMDiscoveryAPI()
+        for path, expected in (
+            ("/scim/v2/ServiceProviderConfig", "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"),
+            ("/scim/v2/Schemas", "urn:ietf:params:scim:api:messages:2.0:ListResponse"),
+            ("/scim/v2/ResourceTypes", "urn:ietf:params:scim:api:messages:2.0:ListResponse"),
+        ):
+            environ = {"REQUEST_METHOD": "GET", "PATH_INFO": path}
+            result = {}
+            def start_response(status, headers):
+                result["status"] = int(status.split()[0])
+            payload = b"".join(api(environ, start_response))
+            self.assertEqual(result["status"], 200)
+            self.assertEqual(json.loads(payload)["schemas"][0], expected)
+
+    def test_discovery_rejects_non_get(self):
+        from agent_os_access.scim import SCIMDiscoveryAPI
+        result = {}
+        def start_response(status, headers):
+            result["status"] = int(status.split()[0])
+        SCIMDiscoveryAPI()({"REQUEST_METHOD": "POST", "PATH_INFO": "/scim/v2/Schemas"}, start_response)
+        self.assertEqual(result["status"], 405)
