@@ -41,7 +41,7 @@ server {
 
     # Gateway rollout acknowledgement. Identity is recovered by the application
     # from this verified certificate; request JSON cannot choose a gateway ID.
-    location ~ ^/fleet-mtls/v1/issuer-bundle-rollouts/[0-9a-fA-F-]{36}/report$ {
+    location ~ "^/fleet-mtls/v1/issuer-bundle-rollouts/[0-9a-fA-F-]{36}/report$" {
         if ($ssl_client_verify != SUCCESS) { return 403; }
 
         client_max_body_size 4k;
