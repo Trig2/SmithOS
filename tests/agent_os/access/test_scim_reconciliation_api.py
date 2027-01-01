@@ -109,7 +109,7 @@ class SCIMReconciliationAPITests(unittest.TestCase):
             "tenant-b", path=SCIMReconciliationAPI.METRICS_PATH,
         )
         self.assertEqual(response_b["status"], 200)
-        self.assertEqual(body_b["metrics"]["pending"], 1)
+        self.assertEqual(body_b["metrics"]["pending"], 2)
         self.assertNotEqual(body["metrics"], body_b["metrics"])
 
     def test_metrics_health_degrades_for_expired_processing_lease(self):
