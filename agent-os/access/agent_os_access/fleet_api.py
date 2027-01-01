@@ -34,10 +34,14 @@ class FleetAdminAPI:
         ("POST", LIFECYCLE_PATH): "fleet.devices.manage",
     }
 
-    def __init__(self, service: DeviceFleetService):
+    def __init__(self, service: DeviceFleetService, *, sessions, public_origin: str):
         if not isinstance(service, DeviceFleetService):
             raise ValueError("DeviceFleetService is required")
+        if not isinstance(public_origin, str) or not public_origin.startswith("https://"):
+            raise ValueError("an HTTPS public_origin is required")
         self.service = service
+        self.sessions = sessions
+        self.public_origin = public_origin.rstrip("/")
 
     @staticmethod
     def _respond(start_response, status, payload):
@@ -80,14 +84,23 @@ class FleetAdminAPI:
             raise FleetInvalid("json_object_required")
         return value
 
-    @staticmethod
-    def _admin_context(environ):
+    def _admin_context(self, environ, *, require_csrf=False):
         session = environ.get(IdentityAuthorizationMiddleware.SESSION_ENV)
         decision = environ.get(IdentityAuthorizationMiddleware.DECISION_ENV)
         if (session is None or decision is None or getattr(decision, "allowed", False) is not True
                 or not getattr(session, "principal_id", None)
                 or not getattr(session, "tenant_id", None)):
             raise FleetDenied("trusted_admin_context_required")
+        if require_csrf:
+            origin = environ.get("HTTP_ORIGIN")
+            token = environ.get(IdentityAuthorizationMiddleware.SESSION_TOKEN_ENV)
+            csrf = environ.get("HTTP_X_CSRF_TOKEN")
+            if origin != self.public_origin or not isinstance(token, str):
+                raise FleetDenied("csrf_validation_failed")
+            try:
+                self.sessions.verify_csrf(token, csrf)
+            except SessionError as exc:
+                raise FleetDenied("csrf_validation_failed") from exc
         return FleetAdminContext(
             principal_id=session.principal_id,
             tenant_id=session.tenant_id,
@@ -122,7 +135,7 @@ class FleetAdminAPI:
                 self.DEVICES_PATH, self.DEVICE_PATH, self.GRANTS_PATH, self.LIFECYCLE_PATH
             }:
                 return self._respond(start_response, 404, {"error": "not_found"})
-            admin = self._admin_context(environ)
+            admin = self._admin_context(environ, require_csrf=method in {"POST", "PUT", "PATCH", "DELETE"})
             if path == self.DEVICES_PATH and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""), strict_parsing=True)
                 if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
