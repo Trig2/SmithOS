@@ -9,6 +9,7 @@ from __future__ import annotations
 from http import HTTPStatus
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ from .lifecycle import IdentityLifecycleService
 
 _USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _MAX_BODY = 16 * 1024
+_LOG = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
 
 
@@ -642,6 +644,7 @@ class SCIMGroupAPI:
         except IdentityAuthorizationError:
             return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
         except Exception:
+            _LOG.exception("SCIM Group request failed")
             return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 
 
