@@ -1,0 +1,4 @@
+# Type Name         ID GECOS                 Home                 Shell
+g     agent-os-ipc  -  -
+u     agent-os      -  "Agent OS service"    /var/lib/agent-os    /usr/sbin/nologin
+m     agent-os      agent-os-ipc
