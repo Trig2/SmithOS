@@ -188,6 +188,12 @@ class PKCS11DeviceKeyProvider:
         if not isinstance(certificate_pem, str) or not 1 <= len(certificate_pem) <= 32768:
             raise PKCS11ProviderError("certificate_size_invalid")
         try:
+            if self.certificate_path.is_symlink():
+                raise PKCS11ProviderError("certificate_path_symlink")
+            state = self.certificate_path.parent.stat()
+            if (not stat.S_ISDIR(state.st_mode) or state.st_uid != os.geteuid()
+                    or state.st_mode & 0o077):
+                raise PKCS11ProviderError("certificate_state_directory_not_private")
             certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
             if _public_thumbprint(certificate.public_key()) != self.public_key_thumbprint():
                 raise ValueError("certificate key mismatch")
