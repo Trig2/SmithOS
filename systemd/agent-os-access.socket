@@ -1,6 +1,5 @@
 [Unit]
 Description=Agent OS Access IPC Socket
-PartOf=agent-os-access.service
 
 [Socket]
 ListenStream=/run/agent-os/access.sock
