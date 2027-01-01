@@ -240,6 +240,17 @@ class PKCS11DeviceKeyProvider:
         except (ValueError, UnicodeError, OSError) as exc:
             raise PKCS11ProviderError("certificate_install_failed") from exc
 
+    def create_mtls_transport(self, origin: str, *, trusted_ca_file: Path,
+                              timeout: float = 15.0):
+        """Create a transport that uses this token key for client TLS auth."""
+        from agent_os_fleet.mtls_transport import OpenSSLMTLSJSONTransport
+        return OpenSSLMTLSJSONTransport(
+            origin, openssl=self.openssl, provider_path=self.provider_path,
+            openssl_config=self.openssl_config, key_uri=self.key_uri,
+            pin_path=self.pin_path, certificate_path=self.certificate_path,
+            trusted_ca_file=trusted_ca_file, timeout=timeout,
+        )
+
     def certificate_pem(self) -> str | None:
         if not self.certificate_path.exists():
             return None
