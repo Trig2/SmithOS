@@ -24,4 +24,13 @@ Transport, IPC framing, authentication handshake, policy language, operation cat
 
 ## Validation
 
-The files are standard JSON Schema Draft 2020-12 documents. Validate them with a Draft 2020-12-capable validator and add positive and negative fixtures before runtime adoption.
+The files are standard JSON Schema Draft 2020-12 documents. The repository test suite exercises both accepted and rejected examples:
+
+```sh
+python3 -m pip install jsonschema
+python3 tests/contracts/agentos/v1/validate.py
+```
+
+The validator checks the schema documents themselves, enforces the declared `date-time` format, resolves the shared definitions, and runs every `valid-*.json` / `invalid-*.json` fixture. CI installs the distribution-provided `python3-jsonschema` package and runs the same command.
+
+Passing fixtures demonstrates structural conformance only. It does not authenticate identities, evaluate policy, establish audit provenance, or prove that an operation is safe to execute.
