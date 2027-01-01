@@ -311,6 +311,13 @@ class TokenIssuer:
         return self.adapter.sign_request(request)
 
 issuer_adapter = PKCS11CertificateSigningAdapter(ca_certificate, ca_provider)
+# A valid PKCS#11 key is not sufficient: it must be the key whose public
+# component is certified by this exact issuer certificate.
+try:
+    PKCS11CertificateSigningAdapter(ca_certificate, provider)
+    raise AssertionError("mismatched PKCS#11 issuer key was accepted")
+except ValueError as error:
+    assert str(error) == "pkcs11_key_does_not_match_issuer_certificate", error
 issuer = TokenIssuer(issuer_adapter)
 fleet_db = root / "state/fleet.sqlite3"
 certificate_db = root / "state/certificates.sqlite3"
