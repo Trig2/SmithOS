@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh SmithOS issuer trust snapshot
+Documentation=https://github.com/Trig2/SmithOS
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=smithos-issuer-trust-snapshot.service
+
+[Install]
+WantedBy=timers.target
