@@ -1038,6 +1038,22 @@ class SCIMDiscoveryAPI:
                      {"name": "externalId", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
                      {"name": "userName", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
                      {"name": "displayName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                     {"name": "name", "type": "complex", "multiValued": False, "required": False, "mutability": "readWrite",
+                      "subAttributes": [
+                          {"name": "formatted", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "familyName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "givenName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "middleName", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "honorificPrefix", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "honorificSuffix", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"}
+                      ]},
+                     {"name": "emails", "type": "complex", "multiValued": True, "required": False, "mutability": "readWrite",
+                      "subAttributes": [
+                          {"name": "value", "type": "string", "multiValued": False, "required": True, "mutability": "readWrite"},
+                          {"name": "type", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "primary", "type": "boolean", "multiValued": False, "required": False, "mutability": "readWrite"},
+                          {"name": "display", "type": "string", "multiValued": False, "required": False, "mutability": "readWrite"}
+                      ]},
                      {"name": "active", "type": "boolean", "multiValued": False, "required": False, "mutability": "readWrite"},
                  ]},
                 {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
