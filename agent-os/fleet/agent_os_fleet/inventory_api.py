@@ -15,7 +15,7 @@ class FleetInventoryAPI:
     This route must be mounted only on the dedicated mTLS virtual host.
     """
 
-    PATH = "/fleet/v1/inventory"
+    PATH = "/fleet-mtls/v1/inventory"
 
     def __init__(self, service: DeviceFleetService, verifier: DeviceCertificateVerifier):
         if not isinstance(service, DeviceFleetService) or not isinstance(verifier, DeviceCertificateVerifier):
