@@ -30,6 +30,7 @@ from agent_os_fleet.certificates import DeviceCertificateVerifier
 from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
 from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
+from agent_os_fleet.issuer_bundle_delivery_api import IssuerBundleDeliveryAPI
 
 
 def _read_root_config(path: Path) -> dict:
@@ -147,7 +148,7 @@ def create_application():
 
     fleet_config = config.get("fleet", {"enabled": False})
     if (not isinstance(fleet_config, dict)
-            or set(fleet_config) - {"enabled", "certificate_authority_certificate"}
+            or set(fleet_config) - {"enabled", "certificate_authority_certificate", "issuer_bundle_directory"}
             or "enabled" not in fleet_config or type(fleet_config["enabled"]) is not bool):
         raise RuntimeError("fleet configuration is invalid")
     fleet_enabled = fleet_config["enabled"]
@@ -213,6 +214,7 @@ def create_application():
     fleet_api = None
     inventory_api = None
     issuer_rollout_api = None
+    issuer_bundle_delivery_api = None
     if fleet_enabled:
         fleet_service = DeviceFleetService(state_dir / "fleet.sqlite3")
         fleet_api = FleetAdminAPI(
@@ -226,12 +228,20 @@ def create_application():
             inventory_api = FleetInventoryAPI(fleet_service, verifier)
             rollout_store = IssuerBundleRolloutStore(state_dir / "issuer-bundle-rollouts.sqlite3")
             issuer_rollout_api = IssuerBundleRolloutAPI(rollout_store, verifier)
+            bundle_directory = fleet_config.get("issuer_bundle_directory")
+            if bundle_directory is not None:
+                if not isinstance(bundle_directory, str) or not bundle_directory:
+                    raise RuntimeError("fleet issuer_bundle_directory path is invalid")
+                issuer_bundle_delivery_api = IssuerBundleDeliveryAPI(
+                    rollout_store, verifier, Path(bundle_directory),
+                )
         route_permissions.update(FleetAdminAPI.ADMIN_PERMISSIONS)
 
     mounted = SCIMMountedApplication(
         gateway, discovery, users, groups, audit_api,
         reconciliation_api, metrics_api, operations_console, fleet_api, inventory_api,
         issuer_rollout_api=issuer_rollout_api,
+        issuer_bundle_delivery_api=issuer_bundle_delivery_api,
     )
     return IdentityAuthorizationMiddleware(
         mounted, sessions, identity, route_permissions,
