@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_os.access.agent_os_access import pkcs11_issuer_factory as factory
+from agent_os_access import pkcs11_issuer_factory as factory
 
 
 class PKCS11IssuerFactoryTests(unittest.TestCase):
