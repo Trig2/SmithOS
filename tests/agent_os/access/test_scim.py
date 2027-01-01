@@ -20,7 +20,7 @@ class SCIMUserAPITests(unittest.TestCase):
             root / "identity.sqlite3",
             admin_authorizer=lambda context, permission: (
                 context.principal_id == "scim-provisioner"
-                and permission == "identity.principals.manage"
+                and permission in ("identity.principals.manage", "identity.roles.manage", "identity.assignments.manage")
             ),
             clock=self.clock,
         )
