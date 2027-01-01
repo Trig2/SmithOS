@@ -307,7 +307,9 @@ class TokenIssuer:
     issuer_certificate = ca_certificate
     def __init__(self, adapter):
         self.adapter = adapter
+        self.last_request = None
     def sign_request(self, request):
+        self.last_request = request
         return self.adapter.sign_request(request)
 
 issuer_adapter = PKCS11CertificateSigningAdapter(ca_certificate, ca_provider)
@@ -344,6 +346,19 @@ authority = DeviceCertificateAuthority(
     clock=lambda: datetime.now(timezone.utc),
 )
 issued_result = authority.issue(device["device_id"])
+# A request cannot substitute another self-signed issuer, even if its DER is
+# structurally valid. The adapter must reject it before invoking the token.
+from dataclasses import replace
+other_ca_key, other_ca = make_ca("Untrusted substituted issuer")
+substituted_request = replace(
+    issuer.last_request,
+    issuer_certificate_der=other_ca.public_bytes(serialization.Encoding.DER),
+)
+try:
+    issuer_adapter.sign_request(substituted_request)
+    raise AssertionError("substituted issuer certificate was accepted")
+except PKCS11CertificateSigningError as error:
+    assert str(error) == "issuer_certificate_mismatch", error
 issued = x509.load_pem_x509_certificate(issued_result.certificate_pem.encode("ascii"))
 assert len(issued.extensions) == 7
 assert issued.subject.rfc4514_string() == "CN=SmithOS Device " + device["device_id"]
