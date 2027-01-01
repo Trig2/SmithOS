@@ -8,7 +8,9 @@ same bounded SCIM 2.0 interoperability sequence for either profile.
 ## What it checks
 
 - SCIM ServiceProviderConfig, Schemas, and ResourceTypes discovery.
-- User create, read, displayName PATCH, and deactivation.
+- User create/read with `name.givenName`, `name.familyName`, and multiple `emails` values (work and home).
+- User PATCH for `name.givenName` and the filtered path `emails[type eq "work"].value`; verifies the home address remains unchanged.
+- User displayName PATCH and deactivation.
 - Group create with a tenant-local User member, then Group read.
 - Group membership removal and restoration through PATCH.
 - Cleanup of only the resources created by that run, including cleanup after partial failure.
@@ -42,9 +44,11 @@ will generate these requests in production.
 ## Provider compatibility gate
 
 Review [SCIM provider compatibility](../../../docs/integrations/SCIM_PROVIDER_COMPATIBILITY.md)
-before configuring a provider. SmithOS now persists and returns
-`name.givenName`, `name.familyName`, and multi-valued `emails`, with local
-PATCH and discovery tests. These fields are accepted when supplied but are not
+before configuring a provider. The probe now sends and verifies `name.givenName`, `name.familyName`, and
+multiple `emails` values, then updates the given name and selected work email
+through PATCH while checking that the home email is preserved. These are
+SmithOS-directed endpoint checks; they do not prove that a provider emits the
+same requests or mappings. These fields are accepted when supplied but are not
 mandatory on every User create/replace request. No real Okta tenant has been
 validated; the `okta` probe profile label is not proof of compatibility.
 
