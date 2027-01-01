@@ -65,7 +65,7 @@ class X509DEREncodingTests(unittest.TestCase):
         self.assertEqual(certificate.tbs_certificate_bytes, tbs)
         self.assertEqual(certificate.serial_number, 17)
         self.assertEqual(certificate.subject, certificate.issuer)
-        self.assertEqual(certificate.not_valid_before.replace(tzinfo=timezone.utc), self.now)
+        self.assertEqual(certificate.not_valid_before_utc, self.now)
 
     def test_rejects_non_sequence_algorithm_and_name_inputs(self):
         with self.assertRaisesRegex(DEREncodingError, "signature_algorithm_must_be_der_sequence"):
