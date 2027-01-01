@@ -5,4 +5,4 @@ smithos-issuer-rollout-agent (0.1.0-1) unstable; urgency=medium
     and non-secret configuration examples.
   * Keep service enablement and credential provisioning administrator-controlled.
 
- -- SmithOS Project <maintainers@smithos.invalid>  Thu, 01 Jan 2027 00:00:00 +0000
+ -- SmithOS Project <maintainers@smithos.invalid>  Fri, 01 Jan 2027 00:00:00 +0000
