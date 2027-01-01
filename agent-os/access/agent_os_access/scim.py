@@ -308,6 +308,44 @@ class SCIMCredentialStore:
         return tuple(dict(row) for row in rows)
 
 
+    def role_reconciliation_summary(self, tenant_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT status,COUNT(*) AS count,
+                SUM(CASE WHEN status='processing' AND lease_until<=? THEN 1 ELSE 0 END) AS stale
+                FROM scim_role_outbox WHERE tenant_id=? GROUP BY status""",
+                (now, tenant_id),
+            ).fetchall()
+        summary = {"pending": 0, "processing": 0, "completed": 0, "stale_processing": 0}
+        for row in rows:
+            summary[row["status"]] = row["count"]
+            if row["status"] == "processing":
+                summary["stale_processing"] = row["stale"] or 0
+        return summary
+
+    def requeue_role_reconciliation(self, tenant_id, event_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(event_id, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            event_id,
+        ):
+            raise ValueError("invalid_event_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            changed = db.execute(
+                """UPDATE scim_role_outbox
+                SET status='pending',available_at=?,lease_until=NULL,last_error_code=NULL
+                WHERE tenant_id=? AND event_id=? AND (
+                    status='pending' OR (status='processing' AND lease_until<=?)
+                )""",
+                (now, tenant_id, event_id, now),
+            ).rowcount
+        return changed == 1
+
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
         """Register a deployment-injected bearer secret without storing it."""
         if not isinstance(token, str) or not re.fullmatch(r"sos_scim_[A-Za-z0-9_-]{32,128}", token):
