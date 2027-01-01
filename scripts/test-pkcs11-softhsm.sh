@@ -249,12 +249,13 @@ ca_csr_pem = ca_provider._run([
 ], maximum=16384)
 (root / "ca-issuer.csr").write_bytes(ca_csr_pem)
 ca_pem = ca_provider._run([
-    "x509", "-req", "-in", str(root / "ca-issuer.csr"),
+    "x509", "-req", "-in", str(root / "ca-issuer.csr"), "-clrext",
     "-signkey", ca_uri, "-days", "7", "-sha256",
     "-extfile", str(root / "openssl-pkcs11.cnf"),
     "-extensions", "smithos_ca", "-outform", "PEM",
 ], maximum=16384)
 ca_certificate = x509.load_pem_x509_certificate(ca_pem)
+print("CA profile:", [(ext.oid.dotted_string, ext.critical) for ext in ca_certificate.extensions])
 
 import base64
 import hashlib
