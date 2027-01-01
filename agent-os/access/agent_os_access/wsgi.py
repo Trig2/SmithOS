@@ -154,6 +154,7 @@ def create_application():
             for method in ("GET", "POST", "PUT", "PATCH", "DELETE")
         } | {
             ("GET", SCIMReconciliationAPI.PATH): "scim.reconciliation.read",
+            ("GET", SCIMReconciliationAPI.METRICS_PATH): "scim.reconciliation.read",
             ("POST", SCIMReconciliationAPI.PATH): "scim.reconciliation.manage",
         },
     )
