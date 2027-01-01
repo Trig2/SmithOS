@@ -47,7 +47,7 @@ class CertificateExtensionSpec:
     def __post_init__(self) -> None:
         try:
             parsed_oid = ObjectIdentifier(self.oid)
-            if str(parsed_oid) != self.oid:
+            if parsed_oid.dotted_string != self.oid:
                 raise ValueError("noncanonical_oid")
         except (TypeError, ValueError) as exc:
             raise ValueError("invalid_extension_oid") from exc
