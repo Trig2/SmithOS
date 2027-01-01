@@ -120,6 +120,17 @@ class SCIMCredentialStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_scim_role_outbox_due
                   ON scim_role_outbox(status, available_at, lease_until);
+                CREATE TABLE IF NOT EXISTS scim_reconciliation_admin_audit (
+                    audit_id TEXT PRIMARY KEY,
+                    occurred_at INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK(operation IN ('requeue')),
+                    outcome TEXT NOT NULL CHECK(outcome IN ('accepted'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_reconciliation_admin_audit_tenant_time
+                  ON scim_reconciliation_admin_audit(tenant_id, occurred_at, audit_id);
                 CREATE TABLE IF NOT EXISTS scim_audit_events (
                     event_id TEXT PRIMARY KEY,
                     occurred_at INTEGER NOT NULL,
@@ -326,9 +337,11 @@ class SCIMCredentialStore:
                 summary["stale_processing"] = row["stale"] or 0
         return summary
 
-    def requeue_role_reconciliation(self, tenant_id, event_id):
+    def requeue_role_reconciliation(self, tenant_id, event_id, actor_id):
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
             raise ValueError("invalid_tenant_id")
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("invalid_actor_id")
         if not isinstance(event_id, str) or not re.fullmatch(
             r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
             event_id,
@@ -344,6 +357,13 @@ class SCIMCredentialStore:
                 )""",
                 (now, tenant_id, event_id, now),
             ).rowcount
+            if changed == 1:
+                db.execute(
+                    """INSERT INTO scim_reconciliation_admin_audit
+                    (audit_id,occurred_at,tenant_id,actor_id,event_id,operation,outcome)
+                    VALUES (?,?,?,?,?,'requeue','accepted')""",
+                    (str(uuid.uuid4()), now, tenant_id, actor_id, event_id),
+                )
         return changed == 1
 
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
