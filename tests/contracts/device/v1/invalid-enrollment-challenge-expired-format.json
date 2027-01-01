@@ -1,0 +1,7 @@
+{
+  "schema_version":"1.0",
+  "challenge_id":"not-a-uuid",
+  "challenge":"short",
+  "csr_thumbprint":"not-a-thumbprint",
+  "expires_at":"tomorrow"
+}
