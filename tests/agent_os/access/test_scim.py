@@ -506,6 +506,24 @@ class SCIMDiscoveryFilterTests(SCIMUserAPITests):
             self.assertEqual(result["status"], 200)
             self.assertEqual(json.loads(payload)["schemas"][0], expected)
 
+    def test_discovery_advertises_okta_profile_attributes(self):
+        from agent_os_access.scim import SCIMDiscoveryAPI
+        result = {}
+        def start_response(status, headers):
+            result["status"] = int(status.split()[0])
+        environ = {"REQUEST_METHOD": "GET", "PATH_INFO": "/scim/v2/Schemas"}
+        payload = b"".join(SCIMDiscoveryAPI()(environ, start_response))
+        schemas = json.loads(payload)["Resources"]
+        user = next(item for item in schemas if item["name"] == "User")
+        attributes = {item["name"]: item for item in user["attributes"]}
+        self.assertEqual(attributes["name"]["type"], "complex")
+        self.assertEqual(attributes["emails"]["type"], "complex")
+        self.assertTrue(attributes["emails"]["multiValued"])
+        name_subattributes = {item["name"] for item in attributes["name"]["subAttributes"]}
+        email_subattributes = {item["name"] for item in attributes["emails"]["subAttributes"]}
+        self.assertTrue({"givenName", "familyName"}.issubset(name_subattributes))
+        self.assertTrue({"value", "type", "primary"}.issubset(email_subattributes))
+
     def test_discovery_rejects_non_get(self):
         from agent_os_access.scim import SCIMDiscoveryAPI
         result = {}
