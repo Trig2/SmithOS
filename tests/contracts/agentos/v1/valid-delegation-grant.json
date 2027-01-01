@@ -1,0 +1,20 @@
+{
+  "delegation_id": "dlg_0123456789abcdef",
+  "issuer": "agent-os-access",
+  "audience": "agent-os-tool-runner",
+  "tenant_id": "tenant-acme",
+  "human_subject": "user:alice",
+  "workload_subject": "workload:agent-smith-session-01",
+  "task_id": "task-2027-0001",
+  "allowed_operations": [
+    {"action": "files.read", "resource": {"type": "file", "id": "file-123"}},
+    {"action": "files.summarize", "resource": {"type": "file", "id": "file-123"}}
+  ],
+  "constraints": {"max_operations": 10, "data_classification_ceiling": "confidential"},
+  "policy_version": "policy-7",
+  "approval_id": "approval-123",
+  "action_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "issued_at": "2027-01-01T12:00:00Z",
+  "expires_at": "2027-01-01T12:05:00Z",
+  "status": "active"
+}
