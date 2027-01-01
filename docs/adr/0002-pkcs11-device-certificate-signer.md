@@ -1,0 +1,100 @@
+# ADR 0002: PKCS#11-backed device certificate signing boundary
+
+- Status: Proposed
+- Date: 2027-01-01
+- Scope: Agent OS Device Fleet certificate authority
+
+## Context
+
+SmithOS currently exposes a `CertificateSigner.sign(CertificateBuilder)`
+adapter boundary. The reference test signer uses a software private key, while
+the Linux endpoint key provider uses OpenSSL 3 and a PKCS#11 provider. The
+server-side issuer private key must remain non-exportable and must not be
+loaded into Python, copied to disk, passed in process arguments, or placed in
+environment variables.
+
+The Python `cryptography` X.509 builder expects a private-key object for
+signing. It cannot directly consume an opaque PKCS#11 URI. Reusing the current
+builder interface with a software-key shim or a mocked signer would therefore
+not demonstrate hardware-token signing and could conceal an unsafe key-export
+fallback.
+
+## Decision
+
+Do not implement a PKCS#11 issuer adapter by exporting or wrapping the token
+private key. Replace the builder-oriented signer contract in a separately
+reviewed change with an immutable certificate-signing request contract
+containing only:
+
+- issuer certificate and issuer public-key identity;
+- device public key in DER SubjectPublicKeyInfo form;
+- canonical device UUID and expected subject;
+- random positive serial number;
+- UTC validity interval;
+- the exact SmithOS device leaf extension profile.
+
+The adapter must produce the final DER/PEM certificate using an OpenSSL 3
+provider operation that signs the exact DER TBSCertificate bytes with the
+opaque PKCS#11 key. The Python authority must independently parse and validate
+the returned certificate against every requested field and verify its
+signature with the configured issuer public key before persisting it.
+
+The implementation must not infer certificate fields from untrusted provider
+output. The certificate template is constructed by SmithOS; the signer only
+performs the cryptographic signature operation. Any low-level ASN.1 encoder
+must have deterministic DER encoding and independent test vectors. A
+well-maintained OpenSSL API/provider binding may be used if it can preserve the
+opaque key boundary without exposing private material.
+
+## Required PKCS#11 configuration
+
+A future adapter configuration must be root-owned, non-symlinked and
+non-writable by group/other. It may contain:
+
+- absolute OpenSSL binary and provider module paths;
+- a fixed OpenSSL provider configuration path;
+- a strict PKCS#11 URI identifying the issuer private-key object;
+- a root certificate path;
+- a systemd credential name for the token PIN.
+
+The PIN must be read through a protected credential file or provider-supported
+secure credential mechanism. It must never be included in argv, logs, crash
+messages, or environment variables. The adapter must use a fixed executable,
+fixed provider configuration, bounded input/output, timeouts, a minimal
+environment, no shell, and generic outward-facing errors.
+
+At startup and before issuance, the adapter must verify that the issuer
+certificate is the configured strict SmithOS root profile and that the token
+public key matches the issuer certificate public key. A mismatch or unavailable
+token must fail closed.
+
+## Validation gates
+
+1. Generate an issuer key inside an isolated SoftHSM token; never import or
+   export its private key.
+2. Export only the issuer public key and construct a matching self-signed root
+   certificate for test trust bootstrap.
+3. Sign a SmithOS leaf certificate whose public key is a separate device key.
+4. Verify the leaf signature independently using the issuer certificate.
+5. Verify all subject, serial, validity, SAN, EKU, Key Usage, Basic Constraints,
+   SKI, AKI and SmithOS device-ID extension fields.
+6. Prove that a mismatched token key, wrong PIN, missing token, malformed
+   provider output and expired root all fail closed.
+7. Exercise renewal and ensure failed signing leaves the existing active
+   certificate unchanged.
+8. Run the existing device certificate, enrollment, delivery and mTLS suites.
+
+SoftHSM proves provider interoperability and opaque-key handling in a software
+token. It does not prove TPM protection, hardware-backed key custody, physical
+tamper resistance, production HSM compatibility, or vendor certification.
+
+## Consequences
+
+The current builder-oriented signer remains the reference interface until the
+new request contract and a real SoftHSM signing path are implemented and
+reviewed. The delivery API must remain unmounted in production Gateway
+configuration until an approved signer, operational rate limits, monitoring,
+and authorized audit export are available.
+
+No production HSM/KMS integration or hardware qualification is claimed by this
+decision.
