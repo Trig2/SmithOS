@@ -82,6 +82,7 @@ class _RequestHandler(socketserver.StreamRequestHandler):
     server: "UnixAccessServer"
 
     def handle(self) -> None:
+        self.request.settimeout(5.0)
         try:
             raw = self.rfile.readline(MAX_REQUEST_BYTES + 1)
             if len(raw) > MAX_REQUEST_BYTES:
@@ -148,8 +149,8 @@ class UnixAccessServer(socketserver.ThreadingUnixStreamServer):
             raise ValueError("socket parent must be a real directory")
         if parent_stat.st_uid != os.geteuid():
             raise PermissionError("socket parent must be owned by the service user")
-        if parent_stat.st_mode & 0o002:
-            raise PermissionError("socket parent must not be world-writable")
+        if parent_stat.st_mode & 0o022:
+            raise PermissionError("socket parent must not be group- or world-writable")
         if path.exists() or path.is_symlink():
             raise FileExistsError("refusing to replace an existing socket path")
         self.socket_path = path
