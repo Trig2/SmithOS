@@ -30,6 +30,7 @@ class SCIMReconciliationAPITests(unittest.TestCase):
         )
         routes = {
             ("GET", SCIMReconciliationAPI.PATH): "scim.reconciliation.read",
+            ("GET", SCIMReconciliationAPI.METRICS_PATH): "scim.reconciliation.read",
             ("POST", SCIMReconciliationAPI.PATH): "scim.reconciliation.manage",
         }
         self.app = IdentityAuthorizationMiddleware(
