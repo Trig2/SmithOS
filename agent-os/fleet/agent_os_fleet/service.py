@@ -300,7 +300,8 @@ class DeviceFleetService:
                               + row["challenge_digest"] + ":" + row["key_thumbprint"]).encode()
             _verify(key, raw_signature, signed_message)
             device_id = str(uuid.uuid4())
-            state = "pending" if row["require_approval"] else "active"
+            # Activation is always a separate trusted control-plane transition.
+            # This reference service does not issue device certificates.
             consumed = db.execute("UPDATE enrollment_grants SET consumed_at=? WHERE token_digest=? AND consumed_at IS NULL",
                        (_stamp(now), digest))
             if consumed.rowcount != 1:
@@ -313,13 +314,13 @@ class DeviceFleetService:
                 (device_id,tenant_id,platform,lifecycle_state,device_label,agent_version,
                  public_key_pem,key_thumbprint,require_approval,created_at,updated_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (device_id,row["tenant_id"],row["platform"],state,row["device_label"],
+                (device_id,row["tenant_id"],row["platform"],"pending",row["device_label"],
                  row["agent_version"],row["public_key_pem"],row["key_thumbprint"],
                  row["require_approval"],_stamp(now),_stamp(now)))
             self._audit(db,row["tenant_id"],"device-enrollment",device_id,
                         "device.enrolled", "allow", challenge_uuid)
         return {"device_id": device_id, "tenant_id": row["tenant_id"],
-                "lifecycle_state": state, "key_thumbprint": row["key_thumbprint"],
+                "lifecycle_state": "pending", "key_thumbprint": row["key_thumbprint"],
                 "certificate_issuance": "not_configured"}
 
     def transition_device(self, admin: FleetAdminContext, device_id: str,
