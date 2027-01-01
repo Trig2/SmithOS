@@ -16,30 +16,9 @@ from .lifecycle import IdentityLifecycleService
 from .oidc import OIDCClient, OIDCConfig
 from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserAPI
 from .sessions import SessionService
+from .scim_gateway import SCIMMountedApplication
 
 
-class _SCIMMountedApplication:
-    """Route SCIM resources to the SCIM adapters; keep browser BFF routes separate."""
-
-    def __init__(self, gateway, discovery, users, groups):
-        self.gateway = gateway
-        self.discovery = discovery
-        self.users = users
-        self.groups = groups
-
-    def __call__(self, environ, start_response):
-        path = environ.get("PATH_INFO", "")
-        if path in (
-            "/scim/v2/ServiceProviderConfig",
-            "/scim/v2/Schemas",
-            "/scim/v2/ResourceTypes",
-        ):
-            return self.discovery(environ, start_response)
-        if path == "/scim/v2/Users" or path.startswith("/scim/v2/Users/"):
-            return self.users(environ, start_response)
-        if path == "/scim/v2/Groups" or path.startswith("/scim/v2/Groups/"):
-            return self.groups(environ, start_response)
-        return self.gateway(environ, start_response)
 
 
 def _read_root_config(path: Path) -> dict:
@@ -158,7 +137,7 @@ def create_application():
         scim_store, identity, role_mappings=role_mappings,
         service_principal_id=service_principal_id,
     )
-    return _SCIMMountedApplication(gateway, SCIMDiscoveryAPI(), users, groups)
+    return SCIMMountedApplication(gateway, SCIMDiscoveryAPI(), users, groups)
 
 
 application = create_application()
