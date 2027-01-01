@@ -9,9 +9,9 @@ from __future__ import annotations
 import hashlib
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import SignatureAlgorithmOID
+from cryptography.x509.oid import NameOID, SignatureAlgorithmOID
 
 from .signing import CertificateSigningRequest
 from .x509_der import encode_bit_string, encode_sequence, encode_tbs_certificate
@@ -69,16 +69,15 @@ class PKCS11CertificateSigningAdapter:
             raise PKCS11CertificateSigningError("certificate_signing_request_required")
         try:
             requested_issuer = x509.load_der_x509_certificate(request.issuer_certificate_der)
-            if requested_issuer.fingerprint(__import__(
-                    "cryptography.hazmat.primitives.hashes",
-                    fromlist=["SHA256"]).SHA256()) != self.issuer_certificate.fingerprint(
-                        __import__("cryptography.hazmat.primitives.hashes",
-                                   fromlist=["SHA256"]).SHA256()):
+            if requested_issuer.fingerprint(hashes.SHA256()) != self.issuer_certificate.fingerprint(hashes.SHA256()):
                 raise PKCS11CertificateSigningError("issuer_certificate_mismatch")
             device_key = serialization.load_der_public_key(
                 request.device_public_key_spki_der
             )
-            subject = x509.Name.from_rfc4514_string(request.subject_rfc4514)
+            subject = x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME,
+                                   f"SmithOS Device {request.device_id}")
+            ])
             subject_der = subject.public_bytes()
             tbs = encode_tbs_certificate(
                 serial_number=request.serial_number,
