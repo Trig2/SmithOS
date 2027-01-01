@@ -117,3 +117,18 @@ construct and encode the exact TBSCertificate deterministically, exercise
 independent DER test vectors, integrate an opaque-key signer, and retain
 authority-side field/profile/signature verification before the new contract
 can replace the existing path.
+
+
+## Follow-up: signing request input validation
+
+The request model now verifies that the supplied issuer certificate is not
+merely self-issued: its signature must verify against its own public key.
+Unsupported issuer public-key algorithms fail closed. The requested subject is
+restricted to the canonical SmithOS device common name derived from the device
+UUID, and extension OID text must be canonical. Extension values are bounded
+and checked for a single, minimally length-encoded DER value with no trailing
+bytes. This framing check is not a substitute for full semantic DER validation
+of each extension type.
+
+These checks harden the contract boundary; they do not encode TBSCertificate,
+invoke an HSM, or change the active issuance path.
