@@ -1,0 +1,8 @@
+{
+  "enrollment_origin": "https://identity.example.com",
+  "platform": "smithos-linux",
+  "agent_version": "0.1.0",
+  "device_label": "smithos-endpoint",
+  "trusted_issuer_certificate": "/etc/smithos-device-agent/device-ca.pem",
+  "key_provider": "smithos_device_keystore_tpm2"
+}
