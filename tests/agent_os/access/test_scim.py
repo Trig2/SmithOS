@@ -236,6 +236,17 @@ class SCIMUserAPITests(unittest.TestCase):
         self.assertEqual(patched["body"]["emails"], [
             {"value": "after@example.test", "type": "work", "primary": True}
         ])
+        appended = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [
+                {"op": "add", "path": "name", "value": {"formatted": "After Updated"}},
+                {"op": "add", "path": "emails", "value": {"value": "second@example.test", "type": "home"}},
+            ],
+        })
+        self.assertEqual(appended["status"], 200)
+        self.assertEqual(appended["body"]["name"]["givenName"], "After")
+        self.assertEqual(appended["body"]["name"]["formatted"], "After Updated")
+        self.assertEqual(len(appended["body"]["emails"]), 2)
         removed = self.request("PATCH", path="/scim/v2/Users/" + resource_id, body={
             "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
             "Operations": [{"op": "remove", "path": "emails"}],
