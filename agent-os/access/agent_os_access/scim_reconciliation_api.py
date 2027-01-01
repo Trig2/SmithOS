@@ -14,6 +14,7 @@ class SCIMReconciliationAPI:
     SESSION_ENV = "smithos.identity.session"
     SESSION_TOKEN_ENV = "smithos.identity.session_token"
     PATH = "/api/admin/scim/reconciliation"
+    METRICS_PATH = "/api/admin/scim/reconciliation/metrics"
     _EVENT_ID = re.compile(
         r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     )
@@ -39,7 +40,8 @@ class SCIMReconciliationAPI:
         return [payload]
 
     def __call__(self, environ, start_response):
-        if environ.get("PATH_INFO") != self.PATH:
+        path = environ.get("PATH_INFO")
+        if path not in {self.PATH, self.METRICS_PATH}:
             return self._respond(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
         session = environ.get(self.SESSION_ENV)
         tenant_id = getattr(session, "tenant_id", None)
@@ -47,7 +49,26 @@ class SCIMReconciliationAPI:
             return self._respond(start_response, HTTPStatus.UNAUTHORIZED, {"error": "authentication_required"})
 
         method = environ.get("REQUEST_METHOD", "")
-        if method == "GET":
+        if method == "GET" and path == self.METRICS_PATH:
+            if environ.get("QUERY_STRING", ""):
+                return self._respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_query"})
+            try:
+                metrics = self.store.role_reconciliation_observability(tenant_id)
+                last_run = metrics["last_worker_run"]
+                if last_run is None:
+                    health = "unknown"
+                elif metrics["worker_heartbeat_age_seconds"] > 120 or last_run["failed_count"]:
+                    health = "degraded"
+                else:
+                    health = "healthy"
+                return self._respond(start_response, HTTPStatus.OK, {
+                    "health": health,
+                    "metrics": metrics,
+                })
+            except Exception:
+                return self._respond(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "reconciliation_unavailable"})
+
+        if method == "GET" and path == self.PATH:
             raw_query = environ.get("QUERY_STRING", "")
             try:
                 if not isinstance(raw_query, str) or len(raw_query) > 256:
@@ -60,17 +81,19 @@ class SCIMReconciliationAPI:
                     raise ValueError("invalid_query")
                 summary = self.store.role_reconciliation_summary(tenant_id)
                 events = self.store.role_reconciliation_status(tenant_id, limit=count)
+                observability = self.store.role_reconciliation_observability(tenant_id)
             except (ValueError, TypeError):
                 return self._respond(start_response, HTTPStatus.BAD_REQUEST, {"error": "invalid_query"})
             except Exception:
                 return self._respond(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "reconciliation_unavailable"})
             return self._respond(start_response, HTTPStatus.OK, {
                 "summary": summary,
+                "observability": observability,
                 "itemsPerPage": len(events),
                 "Resources": list(events),
             })
 
-        if method == "POST":
+        if method == "POST" and path == self.PATH:
             if environ.get("HTTP_ORIGIN") != self.public_origin:
                 return self._respond(start_response, HTTPStatus.FORBIDDEN, {"error": "origin_check_failed"})
             try:
