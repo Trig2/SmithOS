@@ -23,11 +23,29 @@ def _read_config(path: Path) -> dict:
         if path.is_symlink():
             raise ValueError("symlink")
         resolved = path.resolve(strict=True)
-        info = resolved.stat()
-        if (path.absolute() != resolved or not stat.S_ISREG(info.st_mode)
-                or info.st_uid != 0 or info.st_mode & 0o022
-                or not 1 <= info.st_size <= 8192):
-            raise ValueError("permissions")
+        if path.absolute() != resolved:
+            raise ValueError("symlink path component")
+        # Open without following a final-component symlink, then validate and
+        # read the same file descriptor. This avoids a stat/read path swap.
+        descriptor = os.open(resolved, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or info.st_mode & 0o022 or not 1 <= info.st_size <= 8192):
+                raise ValueError("permissions")
+            chunks = []
+            remaining = 8193
+            while remaining:
+                chunk = os.read(descriptor, min(remaining, 4096))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b"".join(chunks)
+            if len(raw) != info.st_size or len(raw) > 8192:
+                raise ValueError("configuration changed or exceeded size limit")
+        finally:
+            os.close(descriptor)
         def unique(pairs):
             value = {}
             for key, item in pairs:
@@ -35,8 +53,7 @@ def _read_config(path: Path) -> dict:
                     raise ValueError("duplicate key")
                 value[key] = item
             return value
-        config = json.loads(resolved.read_text(encoding="utf-8"),
-                            object_pairs_hook=unique)
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
         required = {"openssl", "provider_path", "openssl_config", "key_uri"}
         if (not isinstance(config, dict) or set(config) != required
                 or any(not isinstance(config[key], str) or not config[key]
@@ -55,8 +72,10 @@ def create_pkcs11_issuer_signer(*, config_path: Path, pin_path: Path,
     try:
         config = _read_config(config_path)
         state_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = state_directory.stat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+        resolved_state = state_directory.resolve(strict=True)
+        info = resolved_state.stat()
+        if (state_directory.absolute() != resolved_state
+                or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
                 or info.st_mode & 0o077):
             raise ValueError("issuer provider state directory is not private")
         # The provider requires a private state directory for its optional
