@@ -89,6 +89,10 @@ A successful local unit test or the SmithOS-directed smoke probe is not a
 substitute for this acceptance gate. Do not use production tenants or real
 employee records during initial validation.
 
+## Auditability
+
+The proposed privacy-minimizing provisioning audit contract is documented in [SCIM audit event contract](SCIM_AUDIT_EVENT_CONTRACT.md). It defines event fields, mutation coverage, transaction/failure semantics, tenant isolation, retention, and acceptance tests. The contract is not yet implemented; do not claim SCIM mutation audit coverage until the implementation and failure-injection tests pass.
+
 ## References
 
 - [Microsoft Entra SCIM endpoint design and integration](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups)
