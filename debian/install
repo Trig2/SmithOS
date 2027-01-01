@@ -8,3 +8,4 @@ packaging/systemd/smithos-issuer-bundle-agent.timer usr/lib/systemd/system
 packaging/sysusers.d/smithos-device-agent.conf usr/lib/sysusers.d
 packaging/config/smithos-device-agent.example.json usr/share/doc/smithos-issuer-rollout-agent/examples
 packaging/config/smithos-device-agent-pkcs11.example.json usr/share/doc/smithos-issuer-rollout-agent/examples
+packaging/tmpfiles.d/smithos-device-agent.conf usr/lib/tmpfiles.d
