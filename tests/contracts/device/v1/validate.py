@@ -13,6 +13,9 @@ CASES = [
     ("device-enrollment-request.schema.json", "invalid-enrollment-request-tenant-override.json", False),
     ("device-enrollment-challenge.schema.json", "valid-enrollment-challenge.json", True),
     ("device-enrollment-challenge.schema.json", "invalid-enrollment-challenge-expired-format.json", False),
+    ("device-enrollment-proof.schema.json", "valid-enrollment-proof.json", True),
+    ("device-enrollment-proof.schema.json", "invalid-enrollment-proof-replay-fields.json", False),
+    ("device-record.schema.json", "valid-device-record.json", True),
     ("device-inventory-snapshot.schema.json", "valid-inventory-snapshot.json", True),
     ("device-inventory-snapshot.schema.json", "invalid-inventory-snapshot-private-data.json", False),
 ]
@@ -23,7 +26,7 @@ def load(path):
 
 def main():
     schemas = {}
-    for name in ("device-enrollment-request.schema.json", "device-enrollment-challenge.schema.json", "device-inventory-snapshot.schema.json"):
+    for name in ("device-enrollment-request.schema.json", "device-enrollment-challenge.schema.json", "device-inventory-snapshot.schema.json", "device-enrollment-proof.schema.json", "device-record.schema.json"):
         schemas[name] = load(SCHEMA_DIR / name)
         Draft202012Validator.check_schema(schemas[name])
     for schema_name, fixture_name, should_pass in CASES:
