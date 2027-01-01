@@ -1,0 +1,395 @@
+"""Device client-certificate issuance and trust lifecycle.
+
+The service stores certificates and revocation state, never CA private keys.
+Production deployments must provide a signer backed by an HSM/KMS or external CA.
+The included signer protocol is deliberately adapter-oriented; this module does
+not load private keys from the fleet database or configuration files.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import stat
+import uuid
+from typing import Protocol
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, padding, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
+
+from .service import DeviceAuthContext, DeviceFleetService, FleetDenied, FleetInvalid
+
+
+DEVICE_ID_OID = ObjectIdentifier("1.3.6.1.4.1.55555.1.1")
+DEVICE_URI_PREFIX = "urn:smithos:device:"
+ALLOWED_REVOCATION_REASONS = {"unspecified", "key_compromise", "superseded", "device_retired"}
+
+
+class CertificateAuthorityError(Exception):
+    """Base class for certificate authority failures."""
+
+
+class CertificateDenied(CertificateAuthorityError):
+    """Certificate authentication or lifecycle denial."""
+
+
+class CertificateInvalid(CertificateAuthorityError):
+    """Invalid certificate request or configuration."""
+
+
+class CertificateSigner(Protocol):
+    """Signing adapter; implementations may call an HSM, KMS, or external CA."""
+
+    @property
+    def issuer_certificate(self) -> x509.Certificate: ...
+
+    def sign(self, builder: x509.CertificateBuilder) -> x509.Certificate: ...
+
+
+@dataclass(frozen=True)
+class CertificateResult:
+    device_id: str
+    certificate_pem: str
+    fingerprint_sha256: str
+    serial_number: str
+    not_before: str
+    not_after: str
+
+
+def _stamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _private_database(path: str | Path) -> str:
+    target = Path(path)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent = target.parent.stat()
+    if parent.st_uid != os.geteuid() or parent.st_mode & 0o077:
+        raise CertificateInvalid("certificate_state_directory_must_be_private")
+    if target.is_symlink():
+        raise CertificateInvalid("certificate_database_must_not_be_symlink")
+    if target.exists():
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise CertificateInvalid("certificate_database_must_be_private")
+    return str(target)
+
+
+def _spki_thumbprint(key) -> str:
+    der = key.public_bytes(serialization.Encoding.DER,
+                           serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(der).hexdigest()
+
+
+def _verify_signature(cert: x509.Certificate, public_key) -> None:
+    try:
+        if isinstance(public_key, rsa.RSAPublicKey):
+            public_key.verify(cert.signature, cert.tbs_certificate_bytes,
+                              padding.PKCS1v15(), cert.signature_hash_algorithm)
+        elif isinstance(public_key, ec.EllipticCurvePublicKey):
+            public_key.verify(cert.signature, cert.tbs_certificate_bytes,
+                              ec.ECDSA(cert.signature_hash_algorithm))
+        elif isinstance(public_key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+            public_key.verify(cert.signature, cert.tbs_certificate_bytes)
+        else:
+            raise CertificateInvalid("unsupported_ca_public_key")
+    except CertificateInvalid:
+        raise
+    except Exception as exc:
+        raise CertificateDenied("certificate_signature_invalid") from exc
+
+
+class DeviceCertificateAuthority:
+    """Issue, renew, revoke, and authenticate device client certificates.
+
+    A single self-signed root is supported by this first reference adapter.
+    Chain building, CRL/OCSP publication, external CA protocols, and hardware
+    key custody are deployment integrations and are not claimed here.
+    """
+
+    def __init__(self, database: str | Path, fleet: DeviceFleetService,
+                 signer: CertificateSigner, *,
+                 clock=lambda: datetime.now(timezone.utc),
+                 default_ttl: timedelta = timedelta(days=7),
+                 maximum_ttl: timedelta = timedelta(days=30)):
+        if not isinstance(fleet, DeviceFleetService):
+            raise ValueError("DeviceFleetService is required")
+        if not timedelta(minutes=5) <= default_ttl <= maximum_ttl <= timedelta(days=30):
+            raise ValueError("certificate TTL must be 5 minutes to 30 days")
+        if not isinstance(signer.issuer_certificate, x509.Certificate):
+            raise ValueError("signer must expose an X.509 issuer certificate")
+        self._validate_root(signer.issuer_certificate)
+        self.database = _private_database(database)
+        self.fleet = fleet
+        self.signer = signer
+        self.clock = clock
+        self.default_ttl = default_ttl
+        self.maximum_ttl = maximum_ttl
+        existed = Path(self.database).exists()
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_certificates (
+                    fingerprint TEXT PRIMARY KEY,
+                    serial_number TEXT NOT NULL UNIQUE,
+                    device_id TEXT NOT NULL,
+                    key_thumbprint TEXT NOT NULL,
+                    certificate_pem TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('active','revoked','superseded')),
+                    issued_at TEXT NOT NULL,
+                    not_after TEXT NOT NULL,
+                    revoked_at TEXT,
+                    revocation_reason TEXT
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_device_certificates_device ON device_certificates(device_id,status)")
+        if not existed:
+            os.chmod(self.database, 0o600)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=10, isolation_level="IMMEDIATE")
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    @staticmethod
+    def _validate_root(root: x509.Certificate) -> None:
+        try:
+            constraints = root.extensions.get_extension_for_class(x509.BasicConstraints).value
+            usage = root.extensions.get_extension_for_class(x509.KeyUsage).value
+        except x509.ExtensionNotFound as exc:
+            raise CertificateInvalid("ca_certificate_missing_constraints_or_key_usage") from exc
+        if not constraints.ca or not usage.key_cert_sign or root.subject != root.issuer:
+            raise CertificateInvalid("configured_certificate_must_be_self_signed_ca")
+        _verify_signature(root, root.public_key())
+
+    def issue(self, device_id: str, *, ttl: timedelta | None = None) -> CertificateResult:
+        if ttl is None:
+            ttl = self.default_ttl
+        if not isinstance(ttl, timedelta) or not timedelta(minutes=5) <= ttl <= self.maximum_ttl:
+            raise CertificateInvalid("certificate_ttl_out_of_bounds")
+        try:
+            device_uuid = str(uuid.UUID(device_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise CertificateInvalid("invalid_device_id") from exc
+        with self.fleet._connect() as fleet_db:
+            device = fleet_db.execute(
+                "SELECT device_id,tenant_id,lifecycle_state,public_key_pem,key_thumbprint "
+                "FROM fleet_devices WHERE device_id=?", (device_uuid,)
+            ).fetchone()
+        if not device or device["lifecycle_state"] not in {"pending", "active"}:
+            raise CertificateDenied("device_not_eligible_for_certificate")
+        public_key = serialization.load_pem_public_key(device["public_key_pem"].encode("ascii"))
+        if _spki_thumbprint(public_key) != device["key_thumbprint"]:
+            raise CertificateDenied("registered_device_key_mismatch")
+
+        now = self.clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise CertificateInvalid("timezone_aware_clock_required")
+        not_before = now.astimezone(timezone.utc) - timedelta(seconds=30)
+        not_after = now.astimezone(timezone.utc) + ttl
+        issuer = self.signer.issuer_certificate
+        serial = x509.random_serial_number()
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer.subject)
+            .public_key(public_key)
+            .serial_number(serial)
+            .not_valid_before(not_before.replace(tzinfo=None))
+            .not_valid_after(not_after.replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False, key_encipherment=False,
+                data_encipherment=False, key_agreement=False, key_cert_sign=False,
+                crl_sign=False, encipher_only=None, decipher_only=None,
+            ), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([
+                x509.UniformResourceIdentifier(DEVICE_URI_PREFIX + device_uuid)
+            ]), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
+            .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, device_uuid.encode("ascii")), critical=False)
+        )
+        certificate = self.signer.sign(builder)
+        if certificate.issuer != issuer.subject or certificate.subject != subject:
+            raise CertificateDenied("signer_returned_unexpected_certificate")
+        _verify_signature(certificate, issuer.public_key())
+        if _spki_thumbprint(certificate.public_key()) != device["key_thumbprint"]:
+            raise CertificateDenied("signer_changed_device_public_key")
+        pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+        with self._connect() as db:
+            active = db.execute(
+                "SELECT fingerprint FROM device_certificates WHERE device_id=? AND status='active'",
+                (device_uuid,)
+            ).fetchall()
+            if active:
+                raise CertificateDenied("active_device_certificate_already_exists_use_renew")
+            db.execute("INSERT INTO device_certificates VALUES (?,?,?,?,?,'active',?,?,NULL,NULL)",
+                       (fingerprint, format(serial, "x"), device_uuid, device["key_thumbprint"],
+                        pem, _stamp(now), _stamp(not_after)))
+        return CertificateResult(device_uuid, pem, fingerprint, format(serial, "x"),
+                                 _stamp(not_before), _stamp(not_after))
+
+    def renew(self, device_id: str, current_fingerprint: str, *,
+              ttl: timedelta | None = None) -> CertificateResult:
+        if not isinstance(current_fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", current_fingerprint):
+            raise CertificateInvalid("invalid_current_certificate_fingerprint")
+        with self._connect() as db:
+            current = db.execute(
+                "SELECT * FROM device_certificates WHERE fingerprint=? AND device_id=? AND status='active'",
+                (current_fingerprint, device_id)
+            ).fetchone()
+        if not current:
+            raise CertificateDenied("current_device_certificate_not_active")
+        result = self.issue(device_id, ttl=ttl, _replacing=current_fingerprint)
+        return result
+
+    def revoke(self, fingerprint: str, *, reason: str = "unspecified") -> None:
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            raise CertificateInvalid("invalid_certificate_fingerprint")
+        if reason not in ALLOWED_REVOCATION_REASONS:
+            raise CertificateInvalid("invalid_revocation_reason")
+        now = _stamp(self.clock())
+        with self._connect() as db:
+            row = db.execute("SELECT fingerprint FROM device_certificates WHERE fingerprint=? AND status='active'",
+                             (fingerprint,)).fetchone()
+            if not row:
+                raise CertificateDenied("active_certificate_not_found")
+            db.execute("UPDATE device_certificates SET status='revoked',revoked_at=?,revocation_reason=? WHERE fingerprint=?",
+                       (now, reason, fingerprint))
+
+    def authenticate(self, certificate_pem: str) -> DeviceAuthContext:
+        if not isinstance(certificate_pem, str) or not 1 <= len(certificate_pem) <= 32768:
+            raise CertificateDenied("device_certificate_invalid")
+        try:
+            certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
+        except (ValueError, UnicodeError) as exc:
+            raise CertificateDenied("device_certificate_invalid") from exc
+        fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM device_certificates WHERE fingerprint=?",
+                             (fingerprint,)).fetchone()
+        if not row or row["status"] != "active":
+            raise CertificateDenied("device_certificate_revoked_or_unknown")
+        now = self.clock().astimezone(timezone.utc)
+        if certificate.not_valid_before.replace(tzinfo=timezone.utc) > now or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now:
+            raise CertificateDenied("device_certificate_expired_or_not_yet_valid")
+        issuer = self.signer.issuer_certificate
+        if certificate.issuer != issuer.subject:
+            raise CertificateDenied("device_certificate_issuer_mismatch")
+        _verify_signature(certificate, issuer.public_key())
+        try:
+            constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+            usage = certificate.extensions.get_extension_for_class(x509.KeyUsage).value
+            eku = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+            sans = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        except x509.ExtensionNotFound as exc:
+            raise CertificateDenied("device_certificate_profile_invalid") from exc
+        expected_uri = DEVICE_URI_PREFIX + row["device_id"]
+        if (constraints.ca or not usage.digital_signature or usage.key_cert_sign
+                or ExtendedKeyUsageOID.CLIENT_AUTH not in eku
+                or expected_uri not in sans.get_values_for_type(x509.UniformResourceIdentifier)):
+            raise CertificateDenied("device_certificate_profile_invalid")
+        device_key_thumbprint = _spki_thumbprint(certificate.public_key())
+        if device_key_thumbprint != row["key_thumbprint"]:
+            raise CertificateDenied("device_certificate_key_mismatch")
+        with self.fleet._connect() as fleet_db:
+            device = fleet_db.execute(
+                "SELECT tenant_id,lifecycle_state,key_thumbprint FROM fleet_devices WHERE device_id=?",
+                (row["device_id"],)
+            ).fetchone()
+        if (not device or device["lifecycle_state"] != "active"
+                or device["key_thumbprint"] != device_key_thumbprint):
+            raise CertificateDenied("device_not_active")
+        return DeviceAuthContext(row["device_id"], device["tenant_id"],
+                                 device_key_thumbprint, True)
+
+    def issue(self, device_id: str, *, ttl: timedelta | None = None,
+              _replacing: str | None = None) -> CertificateResult:
+        """Issue a certificate; _replacing is reserved for atomic renewal."""
+        if ttl is None:
+            ttl = self.default_ttl
+        if not isinstance(ttl, timedelta) or not timedelta(minutes=5) <= ttl <= self.maximum_ttl:
+            raise CertificateInvalid("certificate_ttl_out_of_bounds")
+        try:
+            device_uuid = str(uuid.UUID(device_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise CertificateInvalid("invalid_device_id") from exc
+        with self.fleet._connect() as fleet_db:
+            device = fleet_db.execute(
+                "SELECT device_id,lifecycle_state,public_key_pem,key_thumbprint FROM fleet_devices WHERE device_id=?",
+                (device_uuid,)
+            ).fetchone()
+        if not device or device["lifecycle_state"] not in {"pending", "active"}:
+            raise CertificateDenied("device_not_eligible_for_certificate")
+        public_key = serialization.load_pem_public_key(device["public_key_pem"].encode("ascii"))
+        if _spki_thumbprint(public_key) != device["key_thumbprint"]:
+            raise CertificateDenied("registered_device_key_mismatch")
+        now = self.clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise CertificateInvalid("timezone_aware_clock_required")
+        not_before = now.astimezone(timezone.utc) - timedelta(seconds=30)
+        not_after = now.astimezone(timezone.utc) + ttl
+        issuer = self.signer.issuer_certificate
+        serial = x509.random_serial_number()
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
+        builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject)
+            .public_key(public_key).serial_number(serial)
+            .not_valid_before(not_before.replace(tzinfo=None)).not_valid_after(not_after.replace(tzinfo=None))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                key_encipherment=False, data_encipherment=False, key_agreement=False,
+                key_cert_sign=False, crl_sign=False, encipher_only=None, decipher_only=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(DEVICE_URI_PREFIX + device_uuid)]), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
+            .add_extension(x509.UnrecognizedExtension(DEVICE_ID_OID, device_uuid.encode("ascii")), critical=False))
+        certificate = self.signer.sign(builder)
+        if certificate.issuer != issuer.subject or certificate.subject != subject:
+            raise CertificateDenied("signer_returned_unexpected_certificate")
+        _verify_signature(certificate, issuer.public_key())
+        if _spki_thumbprint(certificate.public_key()) != device["key_thumbprint"]:
+            raise CertificateDenied("signer_changed_device_public_key")
+        pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+        with self._connect() as db:
+            if _replacing is None:
+                active = db.execute("SELECT 1 FROM device_certificates WHERE device_id=? AND status='active'",
+                                    (device_uuid,)).fetchone()
+                if active:
+                    raise CertificateDenied("active_device_certificate_already_exists_use_renew")
+            else:
+                current = db.execute("SELECT 1 FROM device_certificates WHERE fingerprint=? AND device_id=? AND status='active'",
+                                      (_replacing, device_uuid)).fetchone()
+                if not current:
+                    raise CertificateDenied("current_device_certificate_not_active")
+                db.execute("UPDATE device_certificates SET status='superseded',revoked_at=?,revocation_reason='superseded' WHERE fingerprint=?",
+                           (_stamp(now), _replacing))
+            db.execute("INSERT INTO device_certificates VALUES (?,?,?,?,?,'active',?,?,NULL,NULL)",
+                       (fingerprint, format(serial, "x"), device_uuid, device["key_thumbprint"],
+                        pem, _stamp(now), _stamp(not_after)))
+        return CertificateResult(device_uuid, pem, fingerprint, format(serial, "x"),
+                                 _stamp(not_before), _stamp(not_after))
+
+    def list_status(self, device_id: str) -> list[dict]:
+        try:
+            device_uuid = str(uuid.UUID(device_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise CertificateInvalid("invalid_device_id") from exc
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT fingerprint,serial_number,status,issued_at,not_after,revoked_at,revocation_reason "
+                "FROM device_certificates WHERE device_id=? ORDER BY issued_at DESC", (device_uuid,)
+            ).fetchall()
+        return [dict(row) for row in rows]
