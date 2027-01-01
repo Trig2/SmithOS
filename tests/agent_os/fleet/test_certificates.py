@@ -85,8 +85,8 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         self.assertTrue(context.certificate_valid)
 
     def test_renewal_supersedes_old_certificate(self):
-        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
         first = self.ca.issue(self.device["device_id"])
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
         second = self.ca.renew(self.device["device_id"], first.fingerprint_sha256)
         with self.assertRaises(CertificateDenied):
             self.ca.authenticate(first.certificate_pem)
@@ -96,8 +96,8 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         self.assertEqual({row["status"] for row in statuses}, {"active", "superseded"})
 
     def test_revocation_blocks_authentication(self):
-        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
         cert = self.ca.issue(self.device["device_id"])
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
         self.ca.revoke(cert.fingerprint_sha256, reason="key_compromise")
         with self.assertRaises(CertificateDenied):
             self.ca.authenticate(cert.certificate_pem)
