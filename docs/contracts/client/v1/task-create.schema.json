@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/client/v1/task-create.schema.json",
+  "title": "SmithOS Agent Smith Task Creation Request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_text",
+    "client",
+    "idempotency_key"
+  ],
+  "properties": {
+    "task_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 12000
+    },
+    "context_refs": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "uniqueItems": true
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "app_version"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows",
+            "macos",
+            "android",
+            "web"
+          ]
+        },
+        "app_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "locale": {
+          "type": "string",
+          "maxLength": 35
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._~-]{16,128}$"
+    },
+    "client_request_time": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

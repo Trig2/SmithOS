@@ -1,0 +1,35 @@
+name: Cross-platform client contract validation
+
+on:
+  pull_request:
+    paths:
+      - "docs/contracts/client/**"
+      - "tests/contracts/client/**"
+      - ".github/workflows/client-contracts.yml"
+  push:
+    branches:
+      - "architecture/**"
+    paths:
+      - "docs/contracts/client/**"
+      - "tests/contracts/client/**"
+      - ".github/workflows/client-contracts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-v1:
+    name: Validate client v1 schemas and fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install JSON Schema validator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+
+      - name: Validate schema fixtures
+        run: python3 tests/contracts/client/v1/validate.py

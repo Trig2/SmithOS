@@ -1,0 +1,15 @@
+{
+  "task_id": "task_2027_000000000001",
+  "state": "awaiting_approval",
+  "created_at": "2027-01-01T00:00:00Z",
+  "updated_at": "2027-01-01T00:00:05Z",
+  "revision": 2,
+  "progress": {
+    "phase": "policy_review",
+    "percent": 40,
+    "message": "Waiting for required approval"
+  },
+  "approval_required": true,
+  "approval_id": "approval_000000000001",
+  "trace_id": "0123456789abcdef0123456789abcdef"
+}
