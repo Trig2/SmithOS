@@ -5,5 +5,11 @@
   "public_origin": "https://console.example.com",
   "post_login_path": "/console",
   "state_directory": "/var/lib/smithos-identity",
-  "tenant_map": "/etc/smithos-identity/tenant-map.json"
+  "tenant_map": "/etc/smithos-identity/tenant-map.json",
+  "scim": {
+    "enabled": false,
+    "tenant_id": "example-tenant",
+    "service_principal_id": "scim-provisioner",
+    "role_mappings": {}
+  }
 }
