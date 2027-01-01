@@ -35,7 +35,7 @@ A device is not active merely because a client submitted an enrollment request. 
 3. The server validates grant digest, tenant, expiry, platform, use count, and policy. It issues a fresh random challenge bound to the grant and CSR public-key thumbprint.
 4. The endpoint signs the challenge using the private key corresponding to the CSR.
 5. The server verifies the signature, atomically consumes the grant, creates a pending device record, and records a correlation ID.
-6. If approval is required, an authorized administrator activates the device. Otherwise policy may activate it automatically.
+6. The reference service always creates a pending device. A trusted activation workflow must explicitly activate it after approval and certificate issuance; automatic activation is deferred until a CA integration exists.
 7. The server issues a short-lived client certificate after activation. The endpoint stores it with the private key in the platform keystore.
 8. The endpoint rotates certificates by authenticating with its current certificate and proving possession of the registered key. Revocation prevents subsequent control-plane authentication.
 
@@ -43,7 +43,7 @@ The enrollment API must not accept a device ID or tenant ID as proof of identity
 
 ### Reference service implementation
 
-The initial Python reference service lives in `agent-os/fleet/agent_os_fleet`. It issues digest-stored one-time grants, validates CSR signatures and supported public-key types, creates a single challenge per grant, verifies endpoint proof of possession, and persists tenant-scoped pending/active device records. It supports explicit lifecycle transitions, tenant-filtered device lookup, and bounded inventory ingestion with per-device sequence replay rejection.
+The initial Python reference service lives in `agent-os/fleet/agent_os_fleet`. It issues digest-stored one-time grants, validates CSR signatures and supported public-key types, creates a single challenge per grant, verifies endpoint proof of possession, and persists tenant-scoped pending/active device records. It supports explicit lifecycle transitions, tenant-filtered device lookup, and bounded inventory ingestion with per-device sequence replay rejection. All enrollments remain pending until a separate trusted activation decision; the current implementation never auto-activates a device.
 
 The endpoint signs this exact UTF-8 message:
 
