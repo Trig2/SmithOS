@@ -263,6 +263,9 @@ class DeviceCertificateAuthority:
                 raise FleetDenied("device_certificate_issuer_invalid")
             if now < cert.not_valid_before_utc or now >= cert.not_valid_after_utc:
                 raise FleetDenied("device_certificate_expired")
+            if (now < self.ca_certificate.not_valid_before_utc
+                    or now >= self.ca_certificate.not_valid_after_utc):
+                raise FleetDenied("certificate_authority_outside_validity")
             issuer_key = self.ca_certificate.public_key()
             if isinstance(issuer_key, rsa.RSAPublicKey):
                 issuer_key.verify(
@@ -285,9 +288,12 @@ class DeviceCertificateAuthority:
         try:
             eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
             san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+            usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
             uris = san.get_values_for_type(x509.UniformResourceIdentifier)
             cn = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
-            if ExtendedKeyUsageOID.CLIENT_AUTH not in eku or len(uris) != 1:
+            if (ExtendedKeyUsageOID.CLIENT_AUTH not in eku or len(uris) != 1
+                    or constraints.ca or not usage.digital_signature or usage.key_cert_sign):
                 raise FleetDenied("device_certificate_profile_invalid")
             parts = uris[0].split(":", 4)
             if len(parts) != 5 or parts[:3] != ["urn", "smithos", "device"]:
