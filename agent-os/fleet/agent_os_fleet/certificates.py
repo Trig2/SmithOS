@@ -125,11 +125,11 @@ class DeviceCertificateAuthority:
             raise ValueError("certificate TTL must be 5 minutes to 30 days")
         if not isinstance(signer.issuer_certificate, x509.Certificate):
             raise ValueError("signer must expose an X.509 issuer certificate")
-        self._validate_root(signer.issuer_certificate)
+        self.clock = clock
+        self._validate_root(signer.issuer_certificate, now=self.clock())
         self.database = _private_database(database)
         self.fleet = fleet
         self.signer = signer
-        self.clock = clock
         self.default_ttl = default_ttl
         self.maximum_ttl = maximum_ttl
         existed = Path(self.database).exists()
@@ -190,15 +190,30 @@ class DeviceCertificateAuthority:
         return db
 
     @staticmethod
-    def _validate_root(root: x509.Certificate) -> None:
+    def _validate_root(root: x509.Certificate, *, now: datetime) -> None:
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise CertificateInvalid("timezone_aware_clock_required")
         try:
-            constraints = root.extensions.get_extension_for_class(x509.BasicConstraints).value
-            usage = root.extensions.get_extension_for_class(x509.KeyUsage).value
+            constraints_ext = root.extensions.get_extension_for_class(x509.BasicConstraints)
+            usage_ext = root.extensions.get_extension_for_class(x509.KeyUsage)
+            constraints = constraints_ext.value
+            usage = usage_ext.value
         except x509.ExtensionNotFound as exc:
             raise CertificateInvalid("ca_certificate_missing_constraints_or_key_usage") from exc
-        if not constraints.ca or not usage.key_cert_sign or root.subject != root.issuer:
-            raise CertificateInvalid("configured_certificate_must_be_self_signed_ca")
+        moment = now.astimezone(timezone.utc).replace(tzinfo=None)
+        if (not constraints_ext.critical or not usage_ext.critical
+                or not constraints.ca or not usage.key_cert_sign
+                or root.subject != root.issuer
+                or root.not_valid_before > moment or root.not_valid_after <= moment):
+            raise CertificateInvalid("configured_certificate_must_be_current_self_signed_ca")
         _verify_signature(root, root.public_key())
+
+    def _ensure_issuer_current(self) -> x509.Certificate:
+        issuer = self.signer.issuer_certificate
+        if not isinstance(issuer, x509.Certificate):
+            raise CertificateInvalid("issuer_certificate_unavailable")
+        self._validate_root(issuer, now=self.clock())
+        return issuer
 
     def renew(self, device_id: str, current_fingerprint: str, *,
               ttl: timedelta | None = None) -> CertificateResult:
@@ -244,7 +259,7 @@ class DeviceCertificateAuthority:
         now = self.clock().astimezone(timezone.utc)
         if certificate.not_valid_before.replace(tzinfo=timezone.utc) > now or certificate.not_valid_after.replace(tzinfo=timezone.utc) <= now:
             raise CertificateDenied("device_certificate_expired_or_not_yet_valid")
-        issuer = self.signer.issuer_certificate
+        issuer = self._ensure_issuer_current()
         if certificate.issuer != issuer.subject:
             raise CertificateDenied("device_certificate_issuer_mismatch")
         _verify_signature(certificate, issuer.public_key())
@@ -362,7 +377,7 @@ class DeviceCertificateAuthority:
             raise CertificateInvalid("timezone_aware_clock_required")
         not_before = now.astimezone(timezone.utc) - timedelta(seconds=30)
         not_after = now.astimezone(timezone.utc) + ttl
-        issuer = self.signer.issuer_certificate
+        issuer = self._ensure_issuer_current()
         serial = x509.random_serial_number()
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {device_uuid}")])
         builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject)

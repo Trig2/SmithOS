@@ -159,3 +159,13 @@ client-auth extension profile. Unexpected extensions, CA-capable key usage,
 or altered extension criticality are rejected before a device identity is
 returned. This protects the authentication boundary if persisted certificate
 state is corrupted or modified outside the normal issuance path.
+
+
+## 22. Issuer CA validity enforcement
+
+The configured self-signed issuer must have critical CA basic constraints and
+critical key usage permitting certificate signing, and must be within its
+validity interval when the authority is constructed. Issuance and certificate
+authentication re-check the current issuer certificate and validity interval,
+so an expired or not-yet-valid CA cannot continue signing or authenticating
+device certificates merely because the authority process was started earlier.
