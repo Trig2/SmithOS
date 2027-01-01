@@ -17,6 +17,7 @@ import secrets
 import sqlite3
 import stat
 import time
+import unicodedata
 import uuid
 from typing import Callable
 from urllib.parse import parse_qs
@@ -28,6 +29,16 @@ _USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _MAX_BODY = 16 * 1024
 _LOG = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@|/-]{0,254}$")
+
+
+def _valid_display_name(value: object) -> bool:
+    """Accept human-readable Unicode labels while rejecting controls and excess length."""
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 256
+        and bool(value.strip())
+        and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in value)
+    )
 
 
 class SCIMError(Exception):
@@ -714,7 +725,7 @@ class SCIMGroupAPI:
         self.credentials = credentials
         self.identity = identity
         self.role_mappings = dict(role_mappings or {})
-        if any(not _ID.fullmatch(name) or not _ID.fullmatch(role)
+        if any(not _valid_display_name(name) or not _ID.fullmatch(role)
                for name, role in self.role_mappings.items()):
             raise ValueError("invalid trusted SCIM role mapping")
         self.service_principal_id = service_principal_id
@@ -773,8 +784,8 @@ class SCIMGroupAPI:
                     raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
                 external_id, name = body.get("externalId"), body.get("displayName")
                 members = body.get("members", [])
-                if not isinstance(external_id, str) or not _ID.fullmatch(external_id) or not isinstance(name, str) or not _ID.fullmatch(name):
-                    raise SCIMError(400, "invalidValue", "Group identifiers are invalid")
+                if not isinstance(external_id, str) or not _ID.fullmatch(external_id) or not _valid_display_name(name):
+                    raise SCIMError(400, "invalidValue", "Group externalId or displayName is invalid")
                 if not isinstance(members, list) or len(members) > 500:
                     raise SCIMError(400, "tooLarge", "Group membership is invalid")
                 ids = []
@@ -823,7 +834,7 @@ class SCIMGroupAPI:
                             if op_name == "remove":
                                 raise SCIMError(400, "mutability", "Group displayName is required")
                             value = operation.get("value")
-                            if not isinstance(value, str) or not _ID.fullmatch(value):
+                            if not _valid_display_name(value):
                                 raise SCIMError(400, "invalidValue", "Group displayName is invalid")
                             display_name = value
                             continue
@@ -868,7 +879,7 @@ class SCIMGroupAPI:
                     if body.get("externalId") != old["external_id"]:
                         raise SCIMError(400, "mutability", "Group externalId is immutable")
                     display_name = body.get("displayName")
-                    if not isinstance(display_name, str) or not _ID.fullmatch(display_name):
+                    if not _valid_display_name(display_name):
                         raise SCIMError(400, "invalidValue", "Group displayName is invalid")
                     members = body.get("members", [])
                     if not isinstance(members, list) or len(members) > 500:
