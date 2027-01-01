@@ -31,13 +31,13 @@ h2{font-size:17px;margin:0 0 14px}.section{margin-top:22px}.muted{color:#9eacc4;
 .pill{display:inline-block;border-radius:99px;padding:5px 10px;font-size:12px;font-weight:700;background:#28354b}
 .healthy{color:#7ee0ad;background:#123c30}.degraded{color:#ffb4a9;background:#4a2428}.unknown{color:#f6d58a;background:#493b1d}
 button{border:1px solid #47628a;background:#1d3557;color:#f3f7ff;border-radius:8px;padding:8px 12px;cursor:pointer}
-button:disabled{opacity:.5;cursor:not-allowed}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid #293750;vertical-align:top}th{color:#9eacc4;font-weight:600}
+button:disabled{opacity:.5;cursor:not-allowed}.sign-in{color:#c5d5ee;margin-right:12px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid #293750;vertical-align:top}th{color:#9eacc4;font-weight:600}
 .table-wrap{overflow:auto}.status{font-family:ui-monospace,monospace}.notice{margin:14px 0;padding:12px 14px;border-radius:8px;background:#17263c;color:#c5d5ee}
 @media(max-width:850px){.row{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.row{grid-template-columns:1fr}header{padding:20px 18px}main{padding:0 14px}}
 </style>
 </head>
 <body>
-<header><div><div class="brand">SMITHOS / ENTERPRISE</div><div class="sub">Identity & provisioning operations</div></div><button id="refresh">Refresh</button></header>
+<header><div><div class="brand">SMITHOS / ENTERPRISE</div><div class="sub">Identity & provisioning operations</div></div><div><a class="sign-in" href="/auth/login">Sign in</a><button id="refresh">Refresh</button></div></header>
 <main>
 <div id="notice" class="notice" role="status">Loading tenant operations…</div>
 <section class="row" aria-label="Operational summary">
