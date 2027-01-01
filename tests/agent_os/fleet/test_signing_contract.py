@@ -85,6 +85,30 @@ class CertificateSigningRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate_certificate_extension_oid"):
             self.request(extensions=(self.extension, duplicate))
 
+    def test_rejects_subject_not_bound_to_device_identity(self):
+        with self.assertRaisesRegex(ValueError, "subject_must_match_device_identity"):
+            self.request(subject_rfc4514="CN=SmithOS Device another-device")
+
+    def test_rejects_self_issued_but_not_self_signed_issuer(self):
+        name = self.issuer.subject
+        other_key = ed25519.Ed25519PrivateKey.generate()
+        now = datetime(2027, 1, 1)
+        impostor = (
+            x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(self.key.public_key()).serial_number(29)
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=30))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False,
+                key_encipherment=False, data_encipherment=False,
+                key_agreement=False, key_cert_sign=True, crl_sign=True,
+                encipher_only=None, decipher_only=None,
+            ), critical=True).sign(other_key, algorithm=None)
+        )
+        with self.assertRaisesRegex(ValueError, "issuer_certificate_must_be_self_signed"):
+            self.request(issuer_certificate_der=impostor.public_bytes(Encoding.DER))
+
     def test_rejects_malformed_public_key_der(self):
         with self.assertRaisesRegex(ValueError, "invalid_public_certificate_input"):
             self.request(device_public_key_spki_der=b"not-der")
