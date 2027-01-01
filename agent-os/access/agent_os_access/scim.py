@@ -580,17 +580,37 @@ class SCIMUserAPI:
                     return self._response(start_response, 204, {})
                 if method == "PATCH":
                     body = self._body(environ)
-                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"]:
-                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema is required")
+                    if body.get("schemas") != ["urn:ietf:params:scim:api:messages:2.0:PatchOp"] or set(body) != {"schemas", "Operations"}:
+                        raise SCIMError(400, "invalidSyntax", "SCIM PatchOp schema and Operations are required")
                     operations = body.get("Operations")
-                    if not isinstance(operations, list) or len(operations) != 1:
-                        raise SCIMError(400, "invalidSyntax", "Exactly one SCIM operation is supported")
-                    op = operations[0]
-                    if not isinstance(op, dict) or set(op) != {"op", "path", "value"} or op["op"].lower() != "replace" or op["path"] != "active" or type(op["value"]) is not bool:
-                        raise SCIMError(400, "invalidSyntax", "Only replace active with a boolean is supported")
-                    active = op["value"]
+                    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
+                        raise SCIMError(400, "invalidSyntax", "Between one and twenty SCIM operations are required")
+                    active, display_name = bool(row["active"]), row["display_name"]
+                    for operation in operations:
+                        if not isinstance(operation, dict) or set(operation) != {"op", "path", "value"}:
+                            raise SCIMError(400, "invalidSyntax", "Each operation requires op, path, and value")
+                        op_name, path_value, value = operation["op"], operation["path"], operation["value"]
+                        if not isinstance(op_name, str) or not isinstance(path_value, str):
+                            raise SCIMError(400, "invalidSyntax", "Operation name and path must be strings")
+                        op_name, path_value = op_name.lower(), path_value.lower()
+                        if op_name not in {"add", "replace", "remove"} or path_value not in {"active", "displayname"}:
+                            raise SCIMError(400, "invalidPath", "Only active and displayName paths are supported")
+                        if path_value == "active":
+                            if op_name == "remove":
+                                active = True
+                            elif type(value) is bool:
+                                active = value
+                            else:
+                                raise SCIMError(400, "invalidValue", "active must be boolean")
+                        else:
+                            if op_name == "remove":
+                                display_name = row["user_name"]
+                            elif isinstance(value, str) and value.strip() and len(value) <= 256:
+                                display_name = value.strip()
+                            else:
+                                raise SCIMError(400, "invalidValue", "displayName must be a non-empty string of at most 256 characters")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], active)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active)
                     return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
                 body = self._body(environ)
                 external_id, user_name, display_name, active = self._user_fields(body)
