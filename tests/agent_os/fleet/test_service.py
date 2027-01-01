@@ -2,6 +2,7 @@ import base64
 import hashlib
 import tempfile
 import unittest
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -116,6 +117,14 @@ class DeviceFleetServiceTests(unittest.TestCase):
     def test_lifecycle_transitions_and_terminal_revocation(self):
         _, _, device = self.enrollment()
         device_id = device["device_id"]
+        with self.assertRaises(FleetDenied):
+            self.service.transition_device(self.admin, device_id, "active")
+        certificate_db = Path(self.temp.name) / "certificates.sqlite3"
+        with sqlite3.connect(certificate_db) as db:
+            db.execute("CREATE TABLE device_certificates (device_id TEXT, status TEXT, not_after TEXT)")
+            db.execute("INSERT INTO device_certificates VALUES (?,?,?)",
+                       (device_id, "active", "2027-01-08T12:00:00Z"))
+        certificate_db.chmod(0o600)
         self.service.transition_device(self.admin, device_id, "active")
         self.service.transition_device(self.admin, device_id, "suspended")
         self.service.transition_device(self.admin, device_id, "active")
@@ -132,7 +141,8 @@ class DeviceFleetServiceTests(unittest.TestCase):
     def test_inventory_requires_active_certificate_bound_device(self):
         _, _, device = self.enrollment(approval=False)
         self.assertEqual(device["lifecycle_state"], "pending")
-        self.service.transition_device(self.admin, device["device_id"], "active")
+        with self.assertRaises(FleetDenied):
+            self.service.transition_device(self.admin, device["device_id"], "active")
         auth = DeviceAuthContext(
             device["device_id"], "tenant-a", device["key_thumbprint"], True
         )
