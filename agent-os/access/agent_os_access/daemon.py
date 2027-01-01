@@ -21,7 +21,7 @@ DEFAULT_CONFIG = "/etc/agent-os/access-daemon.json"
 
 def _load_config(path: Path) -> dict:
     info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+    if path.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise PermissionError("daemon config must be a root-owned regular file not writable by group/other")
     data = json.loads(path.read_text(encoding="utf-8"))
     if set(data) != {"peers", "policy"} or not isinstance(data["peers"], list) or not isinstance(data["policy"], list):
@@ -34,7 +34,7 @@ def _load_config(path: Path) -> dict:
         if type(uid) is not int or type(gid) is not int or uid < 0 or gid < 0 or uid in seen_uids:
             raise ValueError("peer uid/gid must be non-negative integers and UIDs unique")
         seen_uids.add(uid)
-        peers[uid] = WorkloadIdentity(item["subject"], item["tenant_id"],
+        peers[(uid, gid)] = WorkloadIdentity(item["subject"], item["tenant_id"],
                                        item["workload_type"], item["runtime_instance_id"])
     policy = set()
     for item in data["policy"]:
@@ -73,7 +73,7 @@ def main() -> int:
         service = AccessService(database, lambda principal, workload, tenant, op:
             (principal, workload, tenant, op.action, op.resource_type, op.resource_id) in config["policy"])
         listener = _systemd_listener(socket_path)
-        resolver = lambda pid, uid, gid: config["peers"].get(uid)
+        resolver = lambda pid, uid, gid: config["peers"].get((uid, gid))
         server = UnixAccessServer(socket_path, service, resolver, inherited_socket=listener)
     except Exception:
         LOG.exception("Agent OS Access daemon initialization failed")
