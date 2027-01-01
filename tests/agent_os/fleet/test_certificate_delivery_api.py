@@ -75,7 +75,7 @@ class CertificateDeliveryAPITests(unittest.TestCase):
     def request(self, method, path, body=None):
         raw = b"" if body is None else json.dumps(body).encode()
         environ = {"REQUEST_METHOD": method, "PATH_INFO": path,
-                   "CONTENT_LENGTH": str(len(raw)), "wsgi.input": io.BytesIO(raw)}
+                   "CONTENT_LENGTH": str(len(raw)), "CONTENT_TYPE": "application/json", "wsgi.input": io.BytesIO(raw)}
         result = {}
         def start_response(status, headers):
             result["status"] = int(status.split()[0])
@@ -113,10 +113,24 @@ class CertificateDeliveryAPITests(unittest.TestCase):
         })
         self.assertEqual(denied["status"], 403)
 
+    def test_rejects_missing_or_non_json_content_type_and_non_decimal_length(self):
+        raw = json.dumps({"device_id": self.device["device_id"]}).encode()
+        for content_type, length in (("", str(len(raw))),
+                                     ("text/plain", str(len(raw))),
+                                     ("application/json", "+" + str(len(raw)))):
+            environ = {"REQUEST_METHOD": "POST", "PATH_INFO": self.api.CHALLENGE_PATH,
+                       "CONTENT_LENGTH": length, "CONTENT_TYPE": content_type,
+                       "wsgi.input": io.BytesIO(raw)}
+            response = {}
+            def start_response(status, headers):
+                response["status"] = int(status.split()[0])
+            b"".join(self.api(environ, start_response))
+            self.assertEqual(response["status"], 400)
+
     def test_duplicate_json_keys_and_wrong_method_rejected(self):
         raw = b'{"device_id":"a","device_id":"b"}'
         environ = {"REQUEST_METHOD": "POST", "PATH_INFO": self.api.CHALLENGE_PATH,
-                   "CONTENT_LENGTH": str(len(raw)), "wsgi.input": io.BytesIO(raw)}
+                   "CONTENT_LENGTH": str(len(raw)), "CONTENT_TYPE": "application/json", "wsgi.input": io.BytesIO(raw)}
         response = {}
         def start_response(status, headers):
             response["status"] = int(status.split()[0])

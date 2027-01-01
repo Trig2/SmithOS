@@ -149,8 +149,37 @@ class DeviceCertificateAuthority:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_device_certificates_device ON device_certificates(device_id,status)")
-            db.execute("""CREATE TABLE IF NOT EXISTS certificate_delivery_challenges (challenge_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, fingerprint TEXT NOT NULL, key_thumbprint TEXT NOT NULL, challenge_digest TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS certificate_delivery_challenges (
+                challenge_id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                key_thumbprint TEXT NOT NULL,
+                challenge_digest TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                consumed_at TEXT,
+                failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK(failed_attempts BETWEEN 0 AND 3)
+            )""")
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(certificate_delivery_challenges)"
+            )}
+            if "failed_attempts" not in columns:
+                db.execute(
+                    "ALTER TABLE certificate_delivery_challenges "
+                    "ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK(failed_attempts BETWEEN 0 AND 3)"
+                )
             db.execute("CREATE INDEX IF NOT EXISTS idx_certificate_delivery_device ON certificate_delivery_challenges(device_id,expires_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS certificate_delivery_events (
+                event_id TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                challenge_id TEXT NOT NULL,
+                event_type TEXT NOT NULL CHECK(event_type IN (
+                    'challenge_created', 'proof_rejected', 'challenge_exhausted',
+                    'proof_denied', 'certificate_delivered'
+                )),
+                occurred_at TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_certificate_delivery_events_device ON certificate_delivery_events(device_id,occurred_at)")
         if not existed:
             os.chmod(self.database, 0o600)
 
@@ -339,12 +368,16 @@ class DeviceCertificateAuthority:
                 raise CertificateDenied("active_device_certificate_not_found")
             challenge_id = str(uuid.uuid4())
             challenge = secrets.token_bytes(32)
-            db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
+            db.execute("INSERT INTO certificate_delivery_challenges VALUES (?,?,?,?,?,?,NULL,0)", (challenge_id, device_uuid, certificate["fingerprint"], device["key_thumbprint"], hashlib.sha256(challenge).hexdigest(), _stamp(now + challenge_ttl)))
+            db.execute(
+                "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                (str(uuid.uuid4()), device_uuid, challenge_id, "challenge_created", _stamp(now)),
+            )
         import base64
         return {"schema_version": "1.0", "challenge_id": challenge_id, "challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"), "device_id": device_uuid, "certificate_fingerprint": certificate["fingerprint"], "key_thumbprint": device["key_thumbprint"], "expires_at": _stamp(now + challenge_ttl)}
 
     def complete_certificate_delivery(self, device_id: str, *, challenge_id: str, signature: str) -> CertificateResult:
-        """Return the active certificate only after fresh device-key proof."""
+        """Return the active certificate after proof; burn challenges after three bad proofs."""
         import base64
         try:
             device_uuid = str(uuid.UUID(device_id))
@@ -357,25 +390,77 @@ class DeviceCertificateAuthority:
         except (ValueError, TypeError, AttributeError) as exc:
             raise CertificateInvalid("certificate_delivery_proof_invalid") from exc
         now = self.clock()
+        denied = False
+        result = None
         with self._connect() as db:
-            row = db.execute("SELECT * FROM certificate_delivery_challenges WHERE challenge_id=? AND device_id=?", (challenge_uuid, device_uuid)).fetchone()
-            if not row or row["consumed_at"] is not None or _stamp(now) >= row["expires_at"]:
-                raise CertificateDenied("certificate_delivery_challenge_invalid")
-            with self.fleet._connect() as fleet_db:
-                device = fleet_db.execute("SELECT lifecycle_state,public_key_pem,key_thumbprint FROM fleet_devices WHERE device_id=?", (device_uuid,)).fetchone()
-            certificate = db.execute("SELECT * FROM device_certificates WHERE fingerprint=? AND device_id=? AND status='active' AND not_after>?", (row["fingerprint"], device_uuid, _stamp(now))).fetchone()
-            if not device or device["lifecycle_state"] not in {"pending", "active"} or not certificate or device["key_thumbprint"] != row["key_thumbprint"] or certificate["key_thumbprint"] != row["key_thumbprint"]:
-                raise CertificateDenied("certificate_delivery_not_authorized")
-            public_key = serialization.load_pem_public_key(device["public_key_pem"].encode("ascii"))
-            message = ("SmithOS-Device-Cert-Delivery-v1:" + challenge_uuid + ":" + row["challenge_digest"] + ":" + device_uuid + ":" + row["fingerprint"] + ":" + row["key_thumbprint"]).encode("ascii")
-            try:
-                _verify(public_key, raw_signature, message)
-            except FleetDenied as exc:
-                raise CertificateDenied("certificate_delivery_proof_invalid") from exc
-            updated = db.execute("UPDATE certificate_delivery_challenges SET consumed_at=? WHERE challenge_id=? AND consumed_at IS NULL", (_stamp(now), challenge_uuid))
-            if updated.rowcount != 1:
-                raise CertificateDenied("certificate_delivery_challenge_consumed")
-            return CertificateResult(device_uuid, certificate["certificate_pem"], certificate["fingerprint"], certificate["serial_number"], certificate["issued_at"], certificate["not_after"])
+            row = db.execute(
+                "SELECT * FROM certificate_delivery_challenges WHERE challenge_id=? AND device_id=?",
+                (challenge_uuid, device_uuid),
+            ).fetchone()
+            if (not row or row["consumed_at"] is not None
+                    or _stamp(now) >= row["expires_at"] or row["failed_attempts"] >= 3):
+                denied = True
+            else:
+                with self.fleet._connect() as fleet_db:
+                    device = fleet_db.execute(
+                        "SELECT lifecycle_state,public_key_pem,key_thumbprint FROM fleet_devices WHERE device_id=?",
+                        (device_uuid,),
+                    ).fetchone()
+                certificate = db.execute(
+                    "SELECT * FROM device_certificates WHERE fingerprint=? AND device_id=? "
+                    "AND status='active' AND not_after>?",
+                    (row["fingerprint"], device_uuid, _stamp(now)),
+                ).fetchone()
+                if (not device or device["lifecycle_state"] not in {"pending", "active"}
+                        or not certificate or device["key_thumbprint"] != row["key_thumbprint"]
+                        or certificate["key_thumbprint"] != row["key_thumbprint"]):
+                    denied = True
+                else:
+                    public_key = serialization.load_pem_public_key(device["public_key_pem"].encode("ascii"))
+                    message = (
+                        "SmithOS-Device-Cert-Delivery-v1:" + challenge_uuid + ":"
+                        + row["challenge_digest"] + ":" + device_uuid + ":"
+                        + row["fingerprint"] + ":" + row["key_thumbprint"]
+                    ).encode("ascii")
+                    try:
+                        _verify(public_key, raw_signature, message)
+                    except FleetDenied:
+                        attempts = row["failed_attempts"] + 1
+                        db.execute(
+                            "UPDATE certificate_delivery_challenges SET failed_attempts=?, "
+                            "consumed_at=CASE WHEN ?>=3 THEN ? ELSE consumed_at END "
+                            "WHERE challenge_id=? AND consumed_at IS NULL",
+                            (attempts, attempts, _stamp(now), challenge_uuid),
+                        )
+                        db.execute(
+                            "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                            (str(uuid.uuid4()), device_uuid, challenge_uuid,
+                             "challenge_exhausted" if attempts >= 3 else "proof_rejected",
+                             _stamp(now)),
+                        )
+                        denied = True
+                    else:
+                        updated = db.execute(
+                            "UPDATE certificate_delivery_challenges SET consumed_at=? "
+                            "WHERE challenge_id=? AND consumed_at IS NULL",
+                            (_stamp(now), challenge_uuid),
+                        )
+                        if updated.rowcount != 1:
+                            denied = True
+                        else:
+                            result = CertificateResult(
+                                device_uuid, certificate["certificate_pem"],
+                                certificate["fingerprint"], certificate["serial_number"],
+                                certificate["issued_at"], certificate["not_after"],
+                            )
+                            db.execute(
+                                "INSERT INTO certificate_delivery_events VALUES (?,?,?,?,?)",
+                                (str(uuid.uuid4()), device_uuid, challenge_uuid,
+                                 "certificate_delivered", _stamp(now)),
+                            )
+        if denied or result is None:
+            raise CertificateDenied("certificate_delivery_proof_denied")
+        return result
 
     def list_status(self, device_id: str) -> list[dict]:
         try:

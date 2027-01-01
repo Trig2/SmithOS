@@ -466,3 +466,32 @@ mounted by an explicitly configured deployment that injects an approved
 `DeviceCertificateAuthority` backed by a production signer. The endpoint
 routes do not require a browser session because the certificate delivery
 challenge is authenticated by device-key proof, not a user session.
+
+
+## 19. Certificate delivery abuse controls
+
+Delivery challenge completion now permits at most three invalid proof attempts
+for a single challenge. Each invalid cryptographic proof increments a
+persistent counter; the third failure consumes the challenge, and subsequent
+attempts are denied even if a valid signature is later supplied. Successful
+proof still consumes the challenge atomically. Existing databases are upgraded
+in place with a bounded failed_attempts column.
+
+The WSGI delivery API now requires an application/json content type and a
+strict decimal Content-Length between 1 and 4096 bytes before reading the
+request body. This rejects ambiguous framing and non-JSON submissions before
+parsing. Duplicate JSON keys, unknown fields, and unsupported methods remain
+rejected.
+
+The authority also persists a minimal security event journal for
+challenge creation, rejected proofs, exhausted challenges, and successful
+certificate delivery. Events contain device/challenge identifiers, event
+type, and timestamp only; they do not contain nonces, signatures, or
+certificate private material. This journal is an internal persistence
+primitive, not yet a separately authorized administrative audit API.
+
+These controls constrain replay and per-challenge guessing. They do not
+provide source-address throttling, distributed rate limiting, edge request
+quotas, or production monitoring; those remain deployment requirements. The
+production WSGI factory continues not to mount the delivery API without an
+explicit approved signing-authority integration.

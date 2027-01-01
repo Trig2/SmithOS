@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from http import HTTPStatus
 
 from .certificates import (
@@ -40,13 +41,19 @@ class DeviceCertificateDeliveryAPI:
 
     @staticmethod
     def _body(environ):
-        try:
-            length = int(environ.get("CONTENT_LENGTH", ""))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid_content_length") from exc
+        content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise ValueError("json_content_type_required")
+        raw_length = environ.get("CONTENT_LENGTH", "")
+        if not isinstance(raw_length, str) or not re.fullmatch(r"[0-9]{1,5}", raw_length):
+            raise ValueError("invalid_content_length")
+        length = int(raw_length)
         if length < 1 or length > 4096:
             raise ValueError("request_body_size_invalid")
-        raw = environ["wsgi.input"].read(length)
+        stream = environ.get("wsgi.input")
+        if stream is None or not hasattr(stream, "read"):
+            raise ValueError("request_body_unavailable")
+        raw = stream.read(length)
         if len(raw) != length:
             raise ValueError("truncated_request_body")
 
