@@ -43,6 +43,20 @@ jobs:
           python3 -m json.tool packaging/monitoring/grafana/smithos-scim-reconciliation.json >/dev/null
           python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
           ruby -e 'require "yaml"; YAML.load_file("packaging/monitoring/prometheus/smithos-scim-alerts.yml")'
+
+      - name: Build issuer rollout Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends debhelper dpkg-dev
+          dpkg-buildpackage --build=binary --no-sign
+          package="../smithos-issuer-rollout-agent_0.1.0-1_all.deb"
+          test -s "$package"
+          dpkg-deb --info "$package"
+          dpkg-deb --contents "$package" | grep -q 'smithos-issuer-bundle-agent.service'
+          dpkg-deb --contents "$package" | grep -q 'smithos-issuer-trust-snapshot.timer'
+          dpkg-deb --contents "$package" | grep -q 'smithos-device-agent.conf'
   build-image:
     name: Build and boot-test Debian live image
     # This job runs only on pushes to repository branches, not on fork PR code.
