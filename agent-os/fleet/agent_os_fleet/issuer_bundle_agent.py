@@ -4,17 +4,17 @@ from __future__ import annotations
 import re
 import uuid
 
-from .issuer_bundle_installer import IssuerBundleInstallError, NginxIssuerBundleInstaller
+from .issuer_bundle_installer import IssuerBundleInstallError
 from .mtls_transport import MTLSJSONTransportError
 
 
 class IssuerBundleDeliveryAgent:
     """Fetch the assigned bundle over mTLS, install it, and report its result."""
 
-    def __init__(self, transport, installer: NginxIssuerBundleInstaller):
+    def __init__(self, transport, installer):
         if not callable(getattr(transport, "get_bytes", None)) or not callable(getattr(transport, "post", None)):
             raise ValueError("binary mTLS transport is required")
-        if not isinstance(installer, NginxIssuerBundleInstaller):
+        if not callable(getattr(installer, "install", None)):
             raise ValueError("issuer bundle installer is required")
         self.transport = transport
         self.installer = installer
