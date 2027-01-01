@@ -104,7 +104,8 @@ class NginxIssuerBundleInstaller:
         previous = None
         if self.destination.exists():
             info = self.destination.stat()
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o022):
                 raise IssuerBundleInstallError("existing_bundle_file_invalid")
             previous = self.destination.read_bytes()
         try:
