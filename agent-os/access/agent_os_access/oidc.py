@@ -181,7 +181,7 @@ class OIDCClient:
         now = int(self.clock())
         if not isinstance(code, str) or not code or len(code) > 4096:
             raise OIDCError("invalid_authorization_code")
-        if not secrets.compare_digest(returned_state or "", transaction.state):
+        if not isinstance(returned_state, str) or not secrets.compare_digest(returned_state, transaction.state):
             raise OIDCError("state_mismatch")
         if now < transaction.created_at or now - transaction.created_at > 600:
             raise OIDCError("login_transaction_expired")
@@ -233,6 +233,8 @@ class OIDCClient:
             ]
             if len(candidates) != 1:
                 raise OIDCError("signing_key_not_found_or_ambiguous")
+            if candidates[0].get("alg") not in (None, algorithm):
+                raise OIDCError("signing_key_algorithm_mismatch")
             key = jwt.PyJWK.from_dict(candidates[0], algorithm=algorithm).key
             claims = jwt.decode(
                 token,
