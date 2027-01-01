@@ -2,7 +2,7 @@
 
 **Status: partially implemented; production acceptance remains pending.**
 
-The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. A durable SQLite outbox now records Group-to-RBAC assignment/revocation deltas in the same transaction as each Group mutation. A bounded worker claims events with leases, applies idempotent RBAC assignment/revocation operations, marks completed events, and retries failures with capped exponential backoff. The packaged gateway makes a best-effort immediate dispatch; a continuously scheduled worker service/timer, operational backlog API/metrics, and reconciliation repair tooling remain outstanding.
+The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. A durable SQLite outbox now records Group-to-RBAC assignment/revocation deltas in the same transaction as each Group mutation. A bounded worker claims events with leases, applies idempotent RBAC assignment/revocation operations, marks completed events, and retries failures with capped exponential backoff. The packaged gateway makes a best-effort immediate dispatch; a hardened network-isolated systemd worker and persistent 30-second timer are packaged. An RBAC-protected tenant-scoped operations API now exposes backlog counts and bounded event metadata, with an explicit same-origin, CSRF-protected manual requeue action. Metrics export, alerting, and richer repair/reconciliation tooling remain outstanding.
 
 This document defines the audit requirements for the SmithOS SCIM 2.0 provisioning gateway. It is a design contract, not a claim that the current SCIM implementation already emits these events.
 
@@ -76,3 +76,15 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 ## Implementation sequencing
 
 Implement the event table and transaction-aware mutation methods in the SCIM SQLite store first. Then package a continuously scheduled reconciliation worker, expose authorized operational backlog health, and add repair tooling. Keep cross-database completion distinct from the SCIM mutation transaction.
+
+
+## Reconciliation operations API
+
+The browser-session API is mounted separately from SCIM bearer-token endpoints:
+
+- `GET /api/admin/scim/reconciliation` requires the exact `scim.reconciliation.read` permission. It returns tenant-local counts for pending, processing, completed, and stale processing events, plus at most 200 recent metadata records. The optional `count` query parameter is bounded to 1–200.
+- `POST /api/admin/scim/reconciliation` requires `scim.reconciliation.manage`, same-origin validation, and the session's CSRF token in `X-CSRF-Token`. Its only accepted JSON field is a canonical `event_id`. It can requeue a pending event immediately or recover an expired processing lease. Completed events and events belonging to another tenant cannot be requeued.
+
+The API derives tenant scope only from the authenticated server-side session. It never accepts a tenant override and never returns the queued action payload. Requeueing is audited through the existing administrative RBAC path; the original SCIM mutation and audit records are not modified. A requeued event remains subject to the worker's normal idempotent processing and retry policy.
+
+Operational limitation: this reference implementation does not yet export metrics, emit alerts, provide a bulk repair endpoint, or prove convergence against a real external identity provider.
