@@ -643,7 +643,9 @@ class SCIMUserAPI:
             return self._error(start_response, SCIMError(401, "invalidToken", "A valid SCIM bearer token is required"))
         try:
             scope = "scim.read" if method == "GET" else "scim.write"
-            tenant = self.credentials.authenticate(auth[7:], scope)
+            tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
+            correlation_id = str(uuid.uuid4())
+            audit = {"credential_id": credential_id, "correlation_id": correlation_id}
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Users" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""), strict_parsing=False)
@@ -664,7 +666,7 @@ class SCIMUserAPI:
                 if self.credentials.get_by_external(tenant, external_id):
                     raise SCIMError(409, "uniqueness", "A user with this externalId already exists")
                 self.identity.register_principal(context, user_name)
-                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active, name, emails)
+                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active, name, emails, audit=audit)
                 if not active:
                     self.lifecycle.set_principal_status(context, user_name, "disabled")
                 row = self.credentials.get_user(tenant, resource_id)
@@ -685,7 +687,8 @@ class SCIMUserAPI:
                     self.lifecycle.set_principal_status(context, row["user_name"], "disabled")
                     self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], False,
                                                  json.loads(row.get("name_json") or "{}"),
-                                                 json.loads(row.get("emails_json") or "[]"))
+                                                 json.loads(row.get("emails_json") or "[]"),
+                                                 audit={**audit, "operation": "deactivate"})
                     return self._response(start_response, 204, {})
                 if method == "PATCH":
                     body = self._body(environ)
@@ -769,7 +772,8 @@ class SCIMUserAPI:
                         else:
                             raise SCIMError(400, "invalidPath", "Unsupported SCIM User PATCH path")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active, name, emails)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active, name, emails,
+                                                  audit={**audit, "operation": "deactivate" if not active else "patch"})
                     return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
                 body = self._body(environ)
                 external_id, user_name, display_name, active, name, emails = self._user_fields(body)
@@ -778,7 +782,8 @@ class SCIMUserAPI:
                 if user_name != row["user_name"]:
                     raise SCIMError(400, "mutability", "userName is immutable after provisioning")
                 self.lifecycle.set_principal_status(context, user_name, "active" if active else "disabled")
-                self.credentials.update_user(tenant, resource_id, user_name, display_name, active, name, emails)
+                self.credentials.update_user(tenant, resource_id, user_name, display_name, active, name, emails,
+                                              audit={**audit, "operation": "deactivate" if not active else "replace"})
                 return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
             return self._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
@@ -911,7 +916,9 @@ class SCIMGroupAPI:
             if not isinstance(auth, str) or not auth.startswith("Bearer ") or auth.count(" ") != 1:
                 raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
             scope = "scim.read" if method == "GET" else "scim.write"
-            tenant = self.credentials.authenticate(auth[7:], scope)
+            tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
+            correlation_id = str(uuid.uuid4())
+            audit = {"credential_id": credential_id, "correlation_id": correlation_id}
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Groups" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""))
@@ -940,7 +947,7 @@ class SCIMGroupAPI:
                     if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
                         raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
                     ids.append(member["value"])
-                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids)
+                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids, audit=audit)
                 row = self.credentials.get_group(tenant, group_id)
                 self._apply_mapping(context, name, (), row["members"])
                 return SCIMUserAPI._response(start_response, 201, self._resource(row),
@@ -957,7 +964,7 @@ class SCIMGroupAPI:
                     return SCIMUserAPI._response(start_response, 200, self._resource(old))
                 if method == "DELETE":
                     self._apply_mapping(context, old["display_name"], old["members"], ())
-                    self.credentials.delete_group(tenant, group_id)
+                    self.credentials.delete_group(tenant, group_id, audit=audit)
                     return SCIMUserAPI._response(start_response, 204, {})
                 if method == "PATCH":
                     body = SCIMUserAPI._body(environ)
@@ -1011,7 +1018,8 @@ class SCIMGroupAPI:
                         raise SCIMError(400, "invalidPath", "Only displayName and bounded members operations are supported")
                     if len(set(member_ids)) != len(member_ids):
                         raise SCIMError(400, "uniqueness", "Duplicate group member")
-                    self.credentials.update_group(tenant, group_id, display_name, member_ids)
+                    self.credentials.update_group(tenant, group_id, display_name, member_ids,
+                                                   audit={**audit, "operation": "patch"})
                     new = self.credentials.get_group(tenant, group_id)
                     if old["display_name"] == new["display_name"]:
                         self._apply_mapping(context, old["display_name"], old["members"], new["members"])
@@ -1034,7 +1042,8 @@ class SCIMGroupAPI:
                     ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
                     if len(ids) != len(members) or len(set(ids)) != len(ids):
                         raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
-                    self.credentials.update_group(tenant, group_id, display_name, ids)
+                    self.credentials.update_group(tenant, group_id, display_name, ids,
+                                                   audit={**audit, "operation": "replace"})
                     new = self.credentials.get_group(tenant, group_id)
                     if old["display_name"] == new["display_name"]:
                         self._apply_mapping(context, old["display_name"], old["members"], new["members"])
