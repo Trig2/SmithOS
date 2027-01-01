@@ -11,7 +11,7 @@ or Okta has successfully provisioned to SmithOS.
 | SCIM 2.0 discovery | ServiceProviderConfig, Schemas, ResourceTypes | Local contract tests only |
 | User identity | `externalId`, `userName`, `displayName`, `active` | Local contract tests only |
 | User lifecycle | Create, read, list/filter, PATCH, deactivate, delete | Local contract tests and opt-in endpoint probe |
-| User profile schema | Does not currently persist `name.givenName`, `name.familyName`, or `emails` | Not sufficient for the documented Okta minimum profile |
+| User profile schema | Persists and returns `name` (including `givenName` and `familyName`) and multi-valued `emails`; supports bounded PATCH updates | Local contract tests only; no Okta tenant validation |
 | Groups | Create, read, list/filter, replace, PATCH membership, delete | Local contract tests and opt-in endpoint probe |
 | Group-to-role mapping | Exact deployment-owned `displayName` → pre-created role ID mapping; unmapped groups are inert | Local contract tests only |
 | SCIM Bulk, sorting, ETags | Not supported | Explicitly advertised as unsupported where applicable |
