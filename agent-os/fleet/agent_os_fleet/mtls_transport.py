@@ -18,6 +18,7 @@ class MTLSJSONTransportError(Exception):
 
 
 class OpenSSLMTLSJSONTransport:
+    """One-request mTLS client; each invocation creates a fresh TLS session."""
     def __init__(self, origin: str, *, openssl: Path, provider_path: Path,
                  openssl_config: Path, key_uri: str, pin_path: Path,
                  certificate_path: Path, trusted_ca_file: Path,
