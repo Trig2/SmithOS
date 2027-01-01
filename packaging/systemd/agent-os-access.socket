@@ -4,6 +4,7 @@ Documentation=https://github.com/Trig2/SmithOS
 
 [Socket]
 ListenStream=/run/agent-os/access.sock
+FileDescriptorName=access
 SocketUser=root
 SocketGroup=agent-os-clients
 SocketMode=0660

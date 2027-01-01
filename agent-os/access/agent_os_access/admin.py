@@ -9,6 +9,7 @@ import pwd
 from pathlib import Path
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import sys
@@ -86,6 +87,23 @@ def _require_maintenance_mode() -> None:
         if result.returncode not in (3, 4):
             raise RuntimeError(f"cannot establish inactive state for {unit}")
 
+def _admin_request(payload: dict) -> dict:
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(5.0)
+    try:
+        client.connect("/run/agent-os/access-admin.sock")
+        client.sendall((json.dumps(payload, separators=(",", ":")) + "\n").encode())
+        stream = client.makefile("rb")
+        response = stream.readline(16 * 1024 + 1)
+        if not response or len(response) > 16 * 1024 or not response.endswith(b"\n"):
+            raise RuntimeError("invalid administrative IPC response")
+        result = json.loads(response.decode("utf-8"))
+        if not isinstance(result, dict) or "error" in result:
+            raise RuntimeError("administrative IPC request denied or failed")
+        return result
+    finally:
+        client.close()
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-os-admin", description="Root-only Agent OS Access administration")
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
@@ -133,7 +151,15 @@ def main(argv: list[str] | None = None) -> int:
         return 77
     args = _parser().parse_args(argv)
     try:
-        _require_maintenance_mode()
+        if args.command not in ("revoke-delegation", "list-audit"):
+            _require_maintenance_mode()
+        if args.command in ("revoke-delegation", "list-audit"):
+            if args.command == "revoke-delegation":
+                result = _admin_request({"version": 1, "request_id": secrets.token_urlsafe(18), "command": "revoke-delegation", "delegation_id": args.delegation, "tenant_id": args.tenant})
+            else:
+                result = _admin_request({"version": 1, "request_id": secrets.token_urlsafe(18), "command": "list-audit", "tenant_id": args.tenant, "limit": 100})
+            print(json.dumps(result, default=str))
+            return 0
         args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(args.state_dir, 0o700)
         database = args.state_dir / "access.db"
