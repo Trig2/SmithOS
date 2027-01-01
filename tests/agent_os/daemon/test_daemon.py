@@ -2,11 +2,14 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
-from agent_os_access.daemon import _load_config, _systemd_listener
-from agent_os_access import AccessService, WorkloadIdentity
+from agent_os_access import (
+    AccessService, AuthenticatedUser, Operation, ProvisioningContext, WorkloadIdentity,
+)
+from agent_os_access.daemon import _load_config
 from agent_os_access.ipc import UnixAccessServer
 
 
@@ -19,17 +22,54 @@ class DaemonActivationTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_systemd_listener_adoption_does_not_unlink_socket(self):
+    def test_inherited_listener_serves_authorized_request_and_preserves_socket(self):
         path = self.root / "activation.sock"
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(str(path))
         listener.listen(8)
-        service = AccessService(self.root / "access.db", lambda *args: False)
-        adopted = UnixAccessServer(path, service, lambda *args: None,
-                                   inherited_socket=listener)
-        adopted.server_close()
-        self.assertTrue(path.exists())
+        identity = WorkloadIdentity("workload:daemon-test", "tenant-test",
+                                    "tool_runner", "runtime-test")
+        database = self.root / "access.db"
+        service = AccessService(database, lambda *args: True)
+        service.register_workload(
+            ProvisioningContext("admin:test", "tenant-test", True, True), identity)
+        grant = service.issue_delegation(
+            AuthenticatedUser("user:test", "tenant-test", True), identity,
+            task_id="task-test", audience="daemon-test",
+            operations=[Operation("files.read", "file", "file-test")],
+            policy_version="test-policy")
+        server = UnixAccessServer(
+            path, service, lambda pid, uid, gid: identity if uid == os.geteuid() else None,
+            inherited_socket=listener)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(2)
+                client.connect(str(path))
+                request = {
+                    "version": 1, "request_id": "daemon-request-1",
+                    "delegation_id": grant, "audience": "daemon-test",
+                    "operation": {"action": "files.read",
+                                  "resource": {"type": "file", "id": "file-test"}},
+                }
+                client.sendall(json.dumps(request).encode() + b"\\n")
+                response = json.loads(client.makefile("rb").readline())
+            self.assertTrue(response["allowed"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertTrue(path.exists(), "systemd-owned socket path must not be unlinked")
         path.unlink()
+
+        # Reopening the SQLite store preserves replay protection across daemon restarts.
+        restarted = AccessService(database, lambda *args: True)
+        with self.assertRaises(Exception):
+            restarted.authorize_execution(
+                identity, delegation_id=grant, audience="daemon-test",
+                request_id="daemon-request-1",
+                operation=Operation("files.read", "file", "file-test"))
 
     def test_config_requires_root_owned_file(self):
         path = self.root / "config.json"
