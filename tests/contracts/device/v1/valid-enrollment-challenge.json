@@ -1,0 +1,7 @@
+{
+  "schema_version":"1.0",
+  "challenge_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "challenge":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq",
+  "csr_thumbprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "expires_at":"2027-01-01T12:00:00Z"
+}
