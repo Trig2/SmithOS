@@ -15,6 +15,8 @@ from cryptography.x509.oid import NameOID
 
 from agent_os_fleet.certificates import DeviceCertificateAuthority, DeviceCertificateVerifier
 from agent_os_fleet.issuer_trust import IssuerTrustStore
+from agent_os_fleet.issuer_bundle_rollout import IssuerBundleRolloutStore
+from agent_os_fleet.issuer_bundle_rollout_api import IssuerBundleRolloutAPI
 from agent_os_fleet.inventory_api import FleetInventoryAPI
 from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
 
@@ -70,6 +72,8 @@ class FleetInventoryAPITests(unittest.TestCase):
         self.certificate=self.ca.issue(self.device["device_id"])
         self.fleet.transition_device(self.admin,self.device["device_id"],"active")
         self.api=FleetInventoryAPI(self.fleet, self._verifier())
+        self.rollout_store=IssuerBundleRolloutStore(self.root/"rollouts.sqlite3",clock=lambda:self.now)
+        self.rollout_api=IssuerBundleRolloutAPI(self.rollout_store,self._verifier())
 
     def _verifier(self):
         from agent_os_fleet.certificates import DeviceCertificateVerifier
@@ -134,6 +138,43 @@ class FleetInventoryAPITests(unittest.TestCase):
         )
         self.assertEqual(denied["status"], 403)
 
+    def rollout_request(self, rollout_id, body, *, verified="SUCCESS", certificate=None, method="POST"):
+        raw=json.dumps(body).encode()
+        environ={"REQUEST_METHOD":method,
+            "PATH_INFO":IssuerBundleRolloutAPI.PREFIX+rollout_id+"/report",
+            "CONTENT_LENGTH":str(len(raw)),"wsgi.input":io.BytesIO(raw),
+            "HTTP_X_SMITHOS_CLIENT_VERIFY":verified}
+        if certificate is not None:
+            environ["HTTP_X_SMITHOS_CLIENT_CERT"]=quote(certificate,safe="")
+        response={}
+        def start(status,headers):
+            response["status"]=int(status.split()[0])
+        response["body"]=b"".join(self.rollout_api(environ,start))
+        return response
+
+    def test_rollout_report_identity_comes_from_verified_device_certificate(self):
+        digest="a"*64
+        rollout=self.rollout_store.create(digest,[self.device["device_id"]],actor="security-admin")
+        response=self.rollout_request(rollout,{"observed_sha256":digest,"nginx_reloaded":True},certificate=self.certificate.certificate_pem)
+        self.assertEqual(response["status"],200)
+        payload=json.loads(response["body"])
+        self.assertEqual(payload["gateway_identity"],self.device["device_id"])
+        self.assertEqual(payload["state"],"reloaded")
+        self.assertTrue(self.rollout_store.get_rollout(rollout)["summary"]["converged"])
+
+    def test_rollout_report_rejects_unverified_or_self_asserted_gateway_identity(self):
+        digest="b"*64
+        rollout=self.rollout_store.create(digest,[self.device["device_id"]],actor="security-admin")
+        denied=self.rollout_request(rollout,{"observed_sha256":digest,"nginx_reloaded":True},verified="NONE",certificate=self.certificate.certificate_pem)
+        self.assertEqual(denied["status"],403)
+        forged=self.rollout_request(rollout,{"gateway_identity":self.device["device_id"],"observed_sha256":digest,"nginx_reloaded":True},certificate=self.certificate.certificate_pem)
+        self.assertEqual(forged["status"],400)
+        self.assertEqual(self.rollout_store.get_rollout(rollout)["summary"]["pending"],1)
+
+    def test_rollout_report_rejects_unassigned_verified_gateway(self):
+        rollout=self.rollout_store.create("c"*64,["another-gateway"],actor="security-admin")
+        response=self.rollout_request(rollout,{"observed_sha256":"c"*64,"nginx_reloaded":True},certificate=self.certificate.certificate_pem)
+        self.assertEqual(response["status"],403)
     def test_client_certificate_header_without_tls_verification_is_rejected(self):
         response=self.request(self.snapshot(),verified="NONE",
                               certificate=self.certificate.certificate_pem)
