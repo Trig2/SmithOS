@@ -568,3 +568,80 @@ class SCIMDiscoveryFilterTests(SCIMUserAPITests):
             result["status"] = int(status.split()[0])
         SCIMDiscoveryAPI()({"REQUEST_METHOD": "POST", "PATH_INFO": "/scim/v2/Schemas"}, start_response)
         self.assertEqual(result["status"], 405)
+
+
+class SCIMFilteredEmailPatchTests(SCIMUserAPITests):
+    def test_filtered_email_value_patch_add_replace_and_remove(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "filtered-email-001", "userName": "filtered.email.001",
+            "emails": [
+                {"value": "old-work@example.test", "type": "work", "primary": True},
+                {"value": "home@example.test", "type": "home"},
+            ],
+        })
+        self.assertEqual(created["status"], 201)
+        path = "/scim/v2/Users/" + created["body"]["id"]
+
+        replaced = self.request("PATCH", path=path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{
+                "op": "replace", "path": 'emails[type eq "work"].value',
+                "value": "new-work@example.test",
+            }],
+        })
+        self.assertEqual(replaced["status"], 200)
+        self.assertEqual(replaced["body"]["emails"][0]["value"], "new-work@example.test")
+        self.assertEqual(len(replaced["body"]["emails"]), 2)
+
+        added = self.request("PATCH", path=path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{
+                "op": "add", "path": 'emails[type eq "other"].value',
+                "value": "other@example.test",
+            }],
+        })
+        self.assertEqual(added["status"], 200)
+        self.assertEqual(
+            [(item["type"], item["value"]) for item in added["body"]["emails"]],
+            [("work", "new-work@example.test"), ("home", "home@example.test"),
+             ("other", "other@example.test")],
+        )
+
+        removed = self.request("PATCH", path=path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{
+                "op": "remove", "path": 'emails[type eq "home"].value',
+            }],
+        })
+        self.assertEqual(removed["status"], 200)
+        self.assertEqual(
+            [(item["type"], item["value"]) for item in removed["body"]["emails"]],
+            [("work", "new-work@example.test"), ("other", "other@example.test")],
+        )
+
+    def test_filtered_email_patch_rejects_missing_target_and_bad_values(self):
+        created = self.request("POST", body={
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "externalId": "filtered-email-002", "userName": "filtered.email.002",
+            "emails": [{"value": "work@example.test", "type": "work"}],
+        })
+        path = "/scim/v2/Users/" + created["body"]["id"]
+        missing = self.request("PATCH", path=path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{
+                "op": "replace", "path": 'emails[type eq "home"].value',
+                "value": "home@example.test",
+            }],
+        })
+        self.assertEqual(missing["status"], 400)
+        invalid = self.request("PATCH", path=path, body={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{
+                "op": "replace", "path": 'emails[type eq "work"].value',
+                "value": "bad\nemail@example.test",
+            }],
+        })
+        self.assertEqual(invalid["status"], 400)
+        fetched = self.request("GET", path=path)
+        self.assertEqual(fetched["body"]["emails"][0]["value"], "work@example.test")
