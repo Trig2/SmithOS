@@ -3,7 +3,7 @@
 class SCIMMountedApplication:
     """Route SCIM resources and the separate enterprise audit API."""
 
-    def __init__(self, gateway, discovery, users, groups, audit_api=None, reconciliation_api=None, metrics_api=None, operations_console=None):
+    def __init__(self, gateway, discovery, users, groups, audit_api=None, reconciliation_api=None, metrics_api=None, operations_console=None, fleet_api=None):
         self.gateway = gateway
         self.discovery = discovery
         self.users = users
@@ -12,9 +12,16 @@ class SCIMMountedApplication:
         self.reconciliation_api = reconciliation_api
         self.metrics_api = metrics_api
         self.operations_console = operations_console
+        self.fleet_api = fleet_api
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
+        if self.fleet_api is not None and path in {
+            "/fleet/v1/enrollment/challenge", "/fleet/v1/enrollment/complete",
+            "/api/admin/fleet/devices", "/api/admin/fleet/device",
+            "/api/admin/fleet/enrollment-grants", "/api/admin/fleet/device-lifecycle",
+        }:
+            return self.fleet_api(environ, start_response)
         if self.operations_console is not None and path == "/admin/identity/operations":
             return self.operations_console(environ, start_response)
         if self.audit_api is not None and path == "/api/admin/scim/audit":
