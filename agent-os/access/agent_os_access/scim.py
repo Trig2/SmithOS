@@ -864,21 +864,30 @@ class SCIMGroupAPI:
                     body = SCIMUserAPI._body(environ)
                     if body.get("schemas") != ["urn:ietf:params:scim:schemas:core:2.0:Group"] or set(body) - {"schemas", "externalId", "displayName", "members"}:
                         raise SCIMError(400, "invalidSyntax", "Invalid SCIM Group resource")
-                    if body.get("externalId") != old["external_id"] or body.get("displayName") != old["display_name"]:
-                        raise SCIMError(400, "mutability", "Group externalId and displayName are immutable")
+                    if body.get("externalId") != old["external_id"]:
+                        raise SCIMError(400, "mutability", "Group externalId is immutable")
+                    display_name = body.get("displayName")
+                    if not isinstance(display_name, str) or not _ID.fullmatch(display_name):
+                        raise SCIMError(400, "invalidValue", "Group displayName is invalid")
                     members = body.get("members", [])
                     if not isinstance(members, list) or len(members) > 500:
                         raise SCIMError(400, "tooLarge", "Group membership is invalid")
                     ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
                     if len(ids) != len(members) or len(set(ids)) != len(ids):
                         raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
-                    self.credentials.replace_group_members(tenant, group_id, ids)
+                    self.credentials.update_group(tenant, group_id, display_name, ids)
                     new = self.credentials.get_group(tenant, group_id)
-                    self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    if old["display_name"] == new["display_name"]:
+                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
+                    else:
+                        self._apply_mapping(context, old["display_name"], old["members"], ())
+                        self._apply_mapping(context, new["display_name"], (), new["members"])
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
             return SCIMUserAPI._error(start_response, exc)
+        except (ValueError, TypeError):
+            return SCIMUserAPI._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
         except IdentityAuthorizationError:
             return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
         except Exception:
