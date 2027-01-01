@@ -142,3 +142,55 @@ not expose certificate issuance or inventory ingestion. A certificate is not
 accepted unless a trusted adapter calls the authority service and passes its
 verified context to the inventory service. Production activation must be
 gated on successful issuance and an explicit trusted approval decision.
+
+
+## 12. Mutual-TLS inventory ingress
+
+The inventory endpoint is mounted only at
+`POST /fleet-mtls/v1/inventory` and is intended for a dedicated Nginx
+virtual host, not the browser identity hostname. Deploy
+`packaging/nginx/smithos-device-mtls-ingest.conf.example` as a separate
+server block with a distinct DNS name. Configure its TLS server certificate
+and install the device CA certificate at
+`/etc/smithos-identity/device-ca.pem`. The same CA certificate must be
+configured in the Gateway's root-owned fleet configuration:
+
+```json
+{
+  "fleet": {
+    "enabled": true,
+    "certificate_authority_certificate": "/etc/smithos-identity/device-ca.pem"
+  }
+}
+```
+
+The ordinary identity virtual-host snippet explicitly returns 404 for the
+mTLS inventory path. The dedicated server requires a client certificate at
+the TLS layer, overwrites the two internal identity headers with Nginx's
+verified connection state and escaped peer certificate, and forwards only
+the inventory route to the private Gateway Unix socket. Do not expose the
+Gateway socket directly to the network or reuse the mTLS virtual host for
+browser/API traffic.
+
+The Gateway independently checks the presented certificate against its
+local certificate registry: exact registered SHA-256 fingerprint, active
+revocation status, validity interval, configured issuer signature, client
+authentication EKU, non-CA leaf profile, device URI identity, enrolled key
+thumbprint, and active device lifecycle. The resulting trusted device context
+is then passed to the existing bounded inventory validator. Inventory
+sequence numbers remain monotonic and replayed snapshots are denied.
+
+The Gateway uses a read-only `DeviceCertificateVerifier`; it cannot issue
+certificates or access CA private keys. A root-owned, non-group/world-writable
+PEM CA certificate is read at startup. Nginx performs TLS client-certificate
+verification and the application performs a second registry/signature check.
+Both layers are required. The ordinary hostname's explicit 404 is a defense
+against client-supplied proxy headers being mistaken for TLS assertions.
+
+This milestone does not provide a public certificate issuance endpoint,
+device-side certificate installation/rotation agent, CRL/OCSP publication,
+intermediate CA chains, hardware attestation, or production HSM/KMS signer.
+Certificate revocation is enforced by the Gateway registry on every
+inventory request; revocation propagation to other TLS terminators is outside
+this reference deployment. The sample Nginx server block must be validated
+and adapted to the deployment's TLS and network policy before production use.
