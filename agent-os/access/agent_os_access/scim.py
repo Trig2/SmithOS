@@ -1181,8 +1181,8 @@ class SCIMDiscoveryAPI:
                 "bulk": {"supported": False, "maxOperations": 0, "maxPayloadSize": _MAX_BODY},
                 "filter": {"supported": True, "maxResults": 200},
                 "changePassword": {"supported": False},
-                " sort": {"supported": False},
-                " etag": {"supported": False},
+                "sort": {"supported": False},
+                "etag": {"supported": False},
                 "authenticationSchemes": [{
                     "type": "oauthbearertoken", "name": "Bearer Token",
                     "description": "Tenant-scoped SmithOS SCIM bearer credential",
