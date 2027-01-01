@@ -86,7 +86,7 @@ class IdentityGatewayTests(unittest.TestCase):
     def test_callback_consumes_transaction_and_sets_secure_session_cookies(self):
         self.transactions.put(self.oidc.transaction, "b" * 43)
         response, _ = self.request(
-            "/auth/callback", query="code=valid-code&state=" + self.oidc.transaction.state,
+            "/auth/callback", query="code=valid-code&state=" + self.oidc.transaction.state + "&iss=https%3A%2F%2Fid.example.test",
             cookie=LOGIN_COOKIE + "=" + "b" * 43,
         )
         self.assertTrue(response["status"].startswith("303"))
@@ -108,6 +108,15 @@ class IdentityGatewayTests(unittest.TestCase):
             cookie=LOGIN_COOKIE + "=" + "b" * 43,
         )
         self.assertTrue(replay["status"].startswith("401"))
+
+    def test_callback_rejects_authorization_response_issuer_mismatch(self):
+        self.transactions.put(self.oidc.transaction, "b" * 43)
+        response, _ = self.request(
+            "/auth/callback",
+            query="code=valid-code&state=" + self.oidc.transaction.state + "&iss=https%3A%2F%2Fevil.example",
+            cookie=LOGIN_COOKIE + "=" + "b" * 43,
+        )
+        self.assertTrue(response["status"].startswith("401"))
 
     def test_callback_requires_browser_binding(self):
         self.transactions.put(self.oidc.transaction, "b" * 43)
