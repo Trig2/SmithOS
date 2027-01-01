@@ -153,9 +153,11 @@ def encode_tbs_certificate(*, serial_number: int, signature_algorithm_der: bytes
         (subject_public_key_info_der, "subject_public_key_info"),
     ):
         _validate_sequence(value, label)
-    if not_before >= not_after:
+    not_before_der = _encode_time(not_before)
+    not_after_der = _encode_time(not_after)
+    if not_before.astimezone(timezone.utc) >= not_after.astimezone(timezone.utc):
         raise DEREncodingError("invalid_certificate_validity_interval")
-    validity = encode_sequence(_encode_time(not_before), _encode_time(not_after))
+    validity = encode_sequence(not_before_der, not_after_der)
     version_v3 = encode_tlv(0xa0, encode_integer(2))
     extension_field = encode_tlv(0xa3, encode_extensions(extensions))
     return encode_sequence(
