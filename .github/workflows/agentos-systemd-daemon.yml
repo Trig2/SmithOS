@@ -4,24 +4,28 @@ on:
   pull_request:
     paths:
       - 'agent-os/access/**'
+      - 'agent-os/fleet/**'
       - 'packaging/systemd/**'
       - 'packaging/sysusers.d/**'
       - 'packaging/tmpfiles.d/**'
       - 'packaging/config/**'
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
+      - 'tests/agent_os/fleet/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
   push:
     branches:
       - 'runtime/**'
     paths:
       - 'agent-os/access/**'
+      - 'agent-os/fleet/**'
       - 'packaging/systemd/**'
       - 'packaging/sysusers.d/**'
       - 'packaging/tmpfiles.d/**'
       - 'packaging/config/**'
       - 'packaging/nginx/**'
       - 'tests/agent_os/access/**'
+      - 'tests/agent_os/fleet/**'
       - '.github/workflows/agentos-systemd-daemon.yml'
 
 permissions:
@@ -36,13 +40,16 @@ jobs:
         run: python3 -m pip install -r agent-os/access/requirements-gateway.txt
       - name: Run Access Service and IPC tests
         run: PYTHONPATH=agent-os/access:agent-os/fleet python3 -m unittest discover -s tests/agent_os/access -v
+      - name: Run Device Fleet and Linux agent tests
+        run: PYTHONPATH=agent-os/fleet python3 -m unittest discover -s tests/agent_os/fleet -v
       - name: Validate systemd units
         run: |
           sudo apt-get update
           sudo apt-get install -y systemd
-          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service packaging/systemd/smithos-scim-reconcile.service packaging/systemd/smithos-scim-reconcile.timer
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service packaging/systemd/smithos-scim-reconcile.service packaging/systemd/smithos-scim-reconcile.timer packaging/systemd/smithos-device-agent-enroll.service
           python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
           python3 -m json.tool packaging/config/smithos-identity-tenant-map.example.json >/dev/null
+          python3 -m json.tool packaging/config/smithos-device-agent.example.json >/dev/null
       - name: Validate Nginx reverse-proxy snippet
         run: |
           sudo apt-get install -y nginx

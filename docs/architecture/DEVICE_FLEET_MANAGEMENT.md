@@ -266,3 +266,48 @@ that need a private enrollment CA may supply a separately provisioned
 `SSLContext`, but it must retain `CERT_REQUIRED` and hostname checking.
 This transport is for the public grant/challenge enrollment flow; it does not
 implement device-certificate mTLS inventory transport or certificate renewal.
+
+
+## 13. Linux one-shot enrollment service
+
+A first systemd runner is provided by
+`agent-os/fleet/agent_os_fleet/agent_service.py` and
+`packaging/systemd/smithos-device-agent-enroll.service`. It runs as the
+dedicated unprivileged `smithos-device-agent` account, reads its one-time
+enrollment grant through a systemd encrypted credential, loads a root-owned
+configuration and issuer certificate, and invokes the platform-neutral
+enrollment client. The service has no Linux capabilities, uses a private
+device namespace, a strict filesystem view, a private temporary directory,
+and a bounded one-shot execution. It never places the grant on the command
+line or emits it in logs.
+
+The configured keystore provider is an optional separately installed Python
+module with the `smithos_device_keystore_` prefix. The runner verifies that
+the provider module resides in a root-owned, non-writable system Python path
+and implements the `DeviceKeyProvider` contract. It does not dynamically
+load arbitrary paths or provide a file-backed key fallback. The example
+configuration names `smithos_device_keystore_tpm2` as the intended provider
+slot, but that TPM2 provider is **not implemented or packaged by this
+milestone**. The service will fail closed until a reviewed provider module is
+installed. Its private-device sandbox also means direct TPM device access is
+not granted; any future hardware-provider deployment needs a separately
+reviewed, narrowly scoped systemd device-access policy.
+
+Provision the configuration at
+`/etc/smithos-device-agent/agent.json`, the public issuer certificate at
+`/etc/smithos-device-agent/device-ca.pem`, and an encrypted systemd
+credential at
+`/etc/credstore.encrypted/smithos-device-enrollment`. The example JSON is
+`packaging/config/smithos-device-agent.example.json`. Config and CA files
+must be root-owned regular files, with no group/world write permission or
+symlinked path components. The credential must be created with systemd's
+`systemd-creds` tooling for the target host.
+
+This service is currently an explicit one-shot enrollment runner, not a
+resident daemon or timer. It performs proof-based enrollment and reports the
+server-assigned device ID and `pending` state. The server currently returns
+`certificate_issuance: not_configured`; there is no certificate delivery,
+renewal, mTLS inventory reporting, periodic retry, or lifecycle activation
+in this runner. Do not enable it as a fleet-wide deployment until a native
+keystore provider and the server-side certificate delivery workflow have
+both been implemented and reviewed.
