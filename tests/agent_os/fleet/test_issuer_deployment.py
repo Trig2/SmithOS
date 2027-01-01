@@ -99,14 +99,15 @@ class IssuerDeploymentTests(unittest.TestCase):
             self.controller.dispatch(altered, transport)
 
     def test_agent_rejects_tampered_signature_and_stale_generation(self):
-        rollout = self.controller.create_rollout(self.bundle_path)
-        bad_signature = bytes([rollout["signature"][0] ^ 1]) + rollout["signature"][1:]
+        first = self.controller.create_rollout(self.bundle_path)
+        bad_signature = bytes([first["signature"][0] ^ 1]) + first["signature"][1:]
         with self.assertRaisesRegex(DeploymentError, "manifest_signature_invalid"):
-            self.agent.apply(rollout["manifest"], bad_signature, self.bundle)
+            self.agent.apply(first["manifest"], bad_signature, self.bundle)
+        second = self.controller.create_rollout(self.bundle_path)
         with patch("agent_os_fleet.issuer_bundle_agent.subprocess.run"):
-            self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
+            self.agent.apply(second["manifest"], second["signature"], self.bundle)
         with self.assertRaisesRegex(DeploymentError, "stale_rollout_generation"):
-            self.agent.apply(rollout["manifest"], rollout["signature"], self.bundle)
+            self.agent.apply(first["manifest"], first["signature"], self.bundle)
 
     def test_same_signed_generation_repairs_locally_altered_bundle(self):
         rollout = self.controller.create_rollout(self.bundle_path)
