@@ -1,0 +1,10 @@
+{
+  "request_id": "req-authorization-001",
+  "delegation_id": "dlg_0123456789abcdef",
+  "action": "files.read",
+  "resource": {"type": "file", "id": "file-123"},
+  "requested_at": "2027-01-01T12:01:00Z",
+  "principal_id": "user:alice",
+  "tenant_id": "tenant-acme",
+  "approved": true
+}
