@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -16,7 +17,7 @@ from agent_os_access.sessions import SessionService
 class FakeOIDC:
     def __init__(self):
         self.transaction = LoginTransaction(
-            state="s" * 43, nonce="n" * 43, code_verifier="v" * 64, created_at=1_800_000_000
+            state="s" * 43, nonce="n" * 43, code_verifier="v" * 64, created_at=int(time.time())
         )
 
     def begin_login(self):
