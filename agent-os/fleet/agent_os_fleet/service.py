@@ -362,7 +362,7 @@ class DeviceFleetService:
             }
             if target_state not in allowed[current]:
                 raise FleetDenied("device_lifecycle_transition_denied")
-            if current == "pending" and target_state == "active" and not self._has_active_certificate(device_id):
+            if target_state == "active" and not self._has_active_certificate(device_id):
                 raise FleetDenied("active_device_certificate_required")
             now = _stamp(self.clock())
             db.execute("UPDATE fleet_devices SET lifecycle_state=?,updated_at=? WHERE device_id=?",
