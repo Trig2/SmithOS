@@ -99,11 +99,64 @@ class SCIMCredentialStore:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS scim_credentials (
                     token_digest TEXT PRIMARY KEY,
+                    credential_id TEXT NOT NULL UNIQUE,
                     tenant_id TEXT NOT NULL,
                     scopes TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
                     revoked_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS scim_role_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    actions_json TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','processing','completed')),
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    available_at INTEGER NOT NULL,
+                    lease_until INTEGER,
+                    created_at INTEGER NOT NULL,
+                    completed_at INTEGER,
+                    last_error_code TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_role_outbox_due
+                  ON scim_role_outbox(status, available_at, lease_until);
+                CREATE TABLE IF NOT EXISTS scim_reconciliation_worker_runs (
+                    run_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    started_at INTEGER NOT NULL,
+                    finished_at INTEGER NOT NULL,
+                    attempted_count INTEGER NOT NULL,
+                    succeeded_count INTEGER NOT NULL,
+                    failed_count INTEGER NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('success','partial','failure'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_worker_runs_tenant_time
+                  ON scim_reconciliation_worker_runs(tenant_id, finished_at DESC);
+                CREATE TABLE IF NOT EXISTS scim_reconciliation_admin_audit (
+                    audit_id TEXT PRIMARY KEY,
+                    occurred_at INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK(operation IN ('requeue')),
+                    outcome TEXT NOT NULL CHECK(outcome IN ('accepted'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_reconciliation_admin_audit_tenant_time
+                  ON scim_reconciliation_admin_audit(tenant_id, occurred_at, audit_id);
+                CREATE TABLE IF NOT EXISTS scim_audit_events (
+                    event_id TEXT PRIMARY KEY,
+                    occurred_at INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL,
+                    resource_type TEXT NOT NULL CHECK(resource_type IN ('User','Group')),
+                    resource_id TEXT,
+                    operation TEXT NOT NULL CHECK(operation IN ('create','replace','patch','deactivate','delete')),
+                    outcome TEXT NOT NULL CHECK(outcome IN ('success','denied','invalid','conflict','error')),
+                    http_status INTEGER NOT NULL,
+                    correlation_id TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_audit_tenant_time
+                  ON scim_audit_events(tenant_id, occurred_at, event_id);
                 CREATE TABLE IF NOT EXISTS scim_users (
                     resource_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -138,6 +191,14 @@ class SCIMCredentialStore:
                 );
             """)
         with self._connect() as db:
+            credential_columns = {row["name"] for row in db.execute("PRAGMA table_info(scim_credentials)")}
+            if "credential_id" not in credential_columns:
+                db.execute("ALTER TABLE scim_credentials ADD COLUMN credential_id TEXT")
+                rows = db.execute("SELECT token_digest FROM scim_credentials WHERE credential_id IS NULL").fetchall()
+                for row in rows:
+                    db.execute("UPDATE scim_credentials SET credential_id=? WHERE token_digest=?",
+                               (str(uuid.uuid4()), row["token_digest"]))
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_credentials_id ON scim_credentials(credential_id)")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(scim_users)")}
             if "name_json" not in columns:
                 db.execute("ALTER TABLE scim_users ADD COLUMN name_json TEXT NOT NULL DEFAULT '{}'")
@@ -150,6 +211,243 @@ class SCIMCredentialStore:
         db = sqlite3.connect(self.database, timeout=5.0, isolation_level="IMMEDIATE")
         db.row_factory = sqlite3.Row
         return db
+
+    def _insert_audit(self, db, tenant_id, credential_id, resource_type, resource_id, operation, correlation_id, *, outcome="success", http_status=200):
+        if not isinstance(credential_id, str) or not _ID.fullmatch(credential_id):
+            raise ValueError("invalid_scim_credential_id")
+        if not isinstance(correlation_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", correlation_id):
+            raise ValueError("invalid_scim_correlation_id")
+        db.execute(
+            "INSERT INTO scim_audit_events VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), int(self.clock()), tenant_id, credential_id, resource_type,
+             resource_id, operation, outcome, http_status, correlation_id),
+        )
+
+    def record_failed_mutation(self, tenant_id, credential_id, resource_type, resource_id, operation, correlation_id, status):
+        outcome = "denied" if status in (401, 403) else "conflict" if status == 409 else "invalid" if 400 <= status < 500 else "error"
+        with self._connect() as db:
+            self._insert_audit(
+                db, tenant_id, credential_id, resource_type, resource_id,
+                operation, correlation_id, outcome=outcome, http_status=status,
+            )
+
+    def list_audit_events(self, tenant_id, *, start=1, count=100):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(start) is not int or type(count) is not int or not 1 <= start <= 1000000 or not 1 <= count <= 200:
+            raise ValueError("invalid_audit_pagination")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id,occurred_at,tenant_id,credential_id,resource_type,resource_id,operation,outcome,http_status,correlation_id "
+                "FROM scim_audit_events WHERE tenant_id=? ORDER BY occurred_at,event_id LIMIT ? OFFSET ?",
+                (tenant_id, count, start - 1),
+            ).fetchall()
+            total = db.execute("SELECT COUNT(*) FROM scim_audit_events WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
+        return tuple(dict(row) for row in rows), total
+
+    def enqueue_role_reconciliation(self, db, tenant_id, group_id, actions):
+        """Persist bounded, idempotent RBAC deltas in the SCIM mutation transaction."""
+        if not actions:
+            return None
+        if not isinstance(actions, list) or len(actions) > 1000:
+            raise ValueError("invalid_reconciliation_actions")
+        normalized = []
+        for action in actions:
+            if (not isinstance(action, dict) or set(action) != {"action", "principal_id", "role_id"}
+                    or action["action"] not in {"assign", "revoke"}
+                    or not isinstance(action["principal_id"], str) or not _ID.fullmatch(action["principal_id"])
+                    or not isinstance(action["role_id"], str) or not _ID.fullmatch(action["role_id"])):
+                raise ValueError("invalid_reconciliation_action")
+            normalized.append(action)
+        event_id = str(uuid.uuid4())
+        now = int(self.clock())
+        db.execute(
+            """INSERT INTO scim_role_outbox
+            (event_id,tenant_id,group_id,actions_json,status,attempts,available_at,created_at)
+            VALUES (?,?,?,?, 'pending',0,?,?)""",
+            (event_id, tenant_id, group_id, json.dumps(normalized, separators=(",", ":")), now, now),
+        )
+        return event_id
+
+    def claim_role_reconciliation(self, tenant_id, *, lease_seconds=60):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("invalid_outbox_lease")
+        now = int(self.clock())
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT * FROM scim_role_outbox
+                WHERE tenant_id=? AND ((status='pending' AND available_at<=?)
+                   OR (status='processing' AND lease_until<=?))
+                ORDER BY created_at,event_id LIMIT 1""",
+                (tenant_id, now, now),
+            ).fetchone()
+            if row is None:
+                return None
+            changed = db.execute(
+                """UPDATE scim_role_outbox SET status='processing',lease_until=?
+                WHERE event_id=? AND tenant_id=? AND ((status='pending' AND available_at<=?)
+                  OR (status='processing' AND lease_until<=?))""",
+                (now + lease_seconds, row["event_id"], tenant_id, now, now),
+            ).rowcount
+            if changed != 1:
+                return None
+            return dict(row)
+
+    def complete_role_reconciliation(self, event_id):
+        with self._connect() as db:
+            return db.execute(
+                """UPDATE scim_role_outbox SET status='completed',completed_at=?,
+                lease_until=NULL,last_error_code=NULL
+                WHERE event_id=? AND status='processing'""",
+                (int(self.clock()), event_id),
+            ).rowcount == 1
+
+    def retry_role_reconciliation(self, event_id, attempts, error_code="reconciliation_failed"):
+        if not isinstance(error_code, str) or not re.fullmatch(r"[a-z_]{1,64}", error_code):
+            error_code = "reconciliation_failed"
+        delay = min(3600, 2 ** min(max(int(attempts), 1), 10))
+        with self._connect() as db:
+            return db.execute(
+                """UPDATE scim_role_outbox SET status='pending',attempts=attempts+1,
+                available_at=?,lease_until=NULL,last_error_code=?
+                WHERE event_id=? AND status='processing'""",
+                (int(self.clock()) + delay, error_code, event_id),
+            ).rowcount == 1
+
+    def role_reconciliation_status(self, tenant_id, *, limit=100):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("invalid_outbox_limit")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT event_id,group_id,status,attempts,available_at,created_at,
+                completed_at,last_error_code FROM scim_role_outbox
+                WHERE tenant_id=? ORDER BY created_at DESC LIMIT ?""",
+                (tenant_id, limit),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+
+    def role_reconciliation_summary(self, tenant_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT status,COUNT(*) AS count,
+                SUM(CASE WHEN status='processing' AND lease_until<=? THEN 1 ELSE 0 END) AS stale
+                FROM scim_role_outbox WHERE tenant_id=? GROUP BY status""",
+                (now, tenant_id),
+            ).fetchall()
+        summary = {"pending": 0, "processing": 0, "completed": 0, "stale_processing": 0}
+        for row in rows:
+            summary[row["status"]] = row["count"]
+            if row["status"] == "processing":
+                summary["stale_processing"] = row["stale"] or 0
+        return summary
+
+    def record_reconciliation_worker_run(
+        self, tenant_id, *, started_at, finished_at,
+        attempted_count, succeeded_count, failed_count,
+    ):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        values = (started_at, finished_at, attempted_count, succeeded_count, failed_count)
+        if any(type(value) is not int or value < 0 for value in values):
+            raise ValueError("invalid_worker_run_metrics")
+        if finished_at < started_at or succeeded_count + failed_count != attempted_count:
+            raise ValueError("invalid_worker_run_metrics")
+        outcome = "success" if failed_count == 0 else ("partial" if succeeded_count else "failure")
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO scim_reconciliation_worker_runs
+                (run_id,tenant_id,started_at,finished_at,attempted_count,
+                 succeeded_count,failed_count,outcome)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()), tenant_id, started_at, finished_at,
+                 attempted_count, succeeded_count, failed_count, outcome),
+            )
+
+    def role_reconciliation_observability(self, tenant_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            backlog = db.execute(
+                """SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+                   SUM(CASE WHEN status='processing' THEN 1 ELSE 0 END) AS processing,
+                   SUM(CASE WHEN status='processing' AND lease_until<=? THEN 1 ELSE 0 END) AS stale_processing,
+                   SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
+                   MAX(CASE WHEN status='pending' THEN created_at END) AS oldest_pending_at,
+                   MAX(attempts) AS max_attempts,
+                   SUM(CASE WHEN status='pending' AND attempts>0 THEN 1 ELSE 0 END) AS retrying
+                   FROM scim_role_outbox WHERE tenant_id=?""",
+                (now, tenant_id),
+            ).fetchone()
+            last_run = db.execute(
+                """SELECT started_at,finished_at,attempted_count,succeeded_count,
+                   failed_count,outcome FROM scim_reconciliation_worker_runs
+                   WHERE tenant_id=? ORDER BY finished_at DESC LIMIT 1""",
+                (tenant_id,),
+            ).fetchone()
+            totals = db.execute(
+                """SELECT COALESCE(SUM(attempted_count),0) AS attempted,
+                   COALESCE(SUM(succeeded_count),0) AS succeeded,
+                   COALESCE(SUM(failed_count),0) AS failed
+                   FROM scim_reconciliation_worker_runs WHERE tenant_id=?""",
+                (tenant_id,),
+            ).fetchone()
+        oldest = backlog["oldest_pending_at"]
+        run = dict(last_run) if last_run else None
+        return {
+            "backlog_total": backlog["total"] or 0,
+            "pending": backlog["pending"] or 0,
+            "processing": backlog["processing"] or 0,
+            "stale_processing": backlog["stale_processing"] or 0,
+            "completed": backlog["completed"] or 0,
+            "retrying": backlog["retrying"] or 0,
+            "max_attempts": backlog["max_attempts"] or 0,
+            "oldest_pending_age_seconds": max(0, now - oldest) if oldest is not None else 0,
+            "last_worker_run": run,
+            "worker_heartbeat_age_seconds": max(0, now - run["finished_at"]) if run else None,
+            "last_run_duration_seconds": max(0, run["finished_at"] - run["started_at"]) if run else None,
+            "worker_events_attempted_total": totals["attempted"],
+            "worker_events_succeeded_total": totals["succeeded"],
+            "worker_events_failed_total": totals["failed"],
+        }
+
+    def requeue_role_reconciliation(self, tenant_id, event_id, actor_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        if not isinstance(actor_id, str) or not _ID.fullmatch(actor_id):
+            raise ValueError("invalid_actor_id")
+        if not isinstance(event_id, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            event_id,
+        ):
+            raise ValueError("invalid_event_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            changed = db.execute(
+                """UPDATE scim_role_outbox
+                SET status='pending',available_at=?,lease_until=NULL,last_error_code=NULL
+                WHERE tenant_id=? AND event_id=? AND (
+                    status='pending' OR (status='processing' AND lease_until<=?)
+                )""",
+                (now, tenant_id, event_id, now),
+            ).rowcount
+            if changed == 1:
+                db.execute(
+                    """INSERT INTO scim_reconciliation_admin_audit
+                    (audit_id,occurred_at,tenant_id,actor_id,event_id,operation,outcome)
+                    VALUES (?,?,?,?,?,'requeue','accepted')""",
+                    (str(uuid.uuid4()), now, tenant_id, actor_id, event_id),
+                )
+        return changed == 1
 
     def provision(self, token: str, tenant_id: str, scopes=("scim.read", "scim.write")) -> None:
         """Register a deployment-injected bearer secret without storing it."""
@@ -179,8 +477,8 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id),
             )
             db.execute(
-                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
-                (digest, tenant_id, scope_value, int(self.clock())),
+                "INSERT INTO scim_credentials(token_digest,credential_id,tenant_id,scopes,created_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+                (digest, str(uuid.uuid4()), tenant_id, scope_value, int(self.clock())),
             )
 
     def issue(self, tenant_id: str, scopes=("scim.read", "scim.write")) -> str:
@@ -194,8 +492,8 @@ class SCIMCredentialStore:
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._connect() as db:
             db.execute(
-                "INSERT INTO scim_credentials VALUES (?,?,?,?,NULL)",
-                (digest, tenant_id, " ".join(sorted(set(scopes))), int(self.clock())),
+                "INSERT INTO scim_credentials(token_digest,credential_id,tenant_id,scopes,created_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+                (digest, str(uuid.uuid4()), tenant_id, " ".join(sorted(set(scopes))), int(self.clock())),
             )
         return token
 
@@ -208,20 +506,23 @@ class SCIMCredentialStore:
             ).rowcount
         return changed == 1
 
-    def authenticate(self, token: str, scope: str):
+    def authenticate_with_id(self, token: str, scope: str):
         if not isinstance(token, str) or not token or len(token) > 256:
             raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with self._connect() as db:
             row = db.execute(
-                "SELECT tenant_id,scopes FROM scim_credentials WHERE token_digest=? AND revoked_at IS NULL",
+                "SELECT tenant_id,scopes,credential_id FROM scim_credentials WHERE token_digest=? AND revoked_at IS NULL",
                 (digest,),
             ).fetchone()
         if row is None or scope not in row["scopes"].split():
             raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
-        return row["tenant_id"]
+        return row["tenant_id"], row["credential_id"]
 
-    def create_user(self, tenant_id, external_id, user_name, display_name, active, name=None, emails=None):
+    def authenticate(self, token: str, scope: str):
+        return self.authenticate_with_id(token, scope)[0]
+
+    def create_user(self, tenant_id, external_id, user_name, display_name, active, name=None, emails=None, *, audit=None):
         now = int(self.clock())
         resource_id = str(uuid.uuid4())
         with self._connect() as db:
@@ -233,6 +534,9 @@ class SCIMCredentialStore:
                  int(active), now, now, json.dumps(name or {}, separators=(",", ":")),
                  json.dumps(emails or [], separators=(",", ":"))),
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "User", resource_id,
+                                   "create", audit["correlation_id"], http_status=201)
         return resource_id
 
     def get_user(self, tenant_id, resource_id):
@@ -251,7 +555,7 @@ class SCIMCredentialStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def update_user(self, tenant_id, resource_id, user_name, display_name, active, name=None, emails=None):
+    def update_user(self, tenant_id, resource_id, user_name, display_name, active, name=None, emails=None, *, audit=None):
         with self._connect() as db:
             changed = db.execute(
                 """UPDATE scim_users SET user_name=?,display_name=?,active=?,updated_at=?,name_json=?,emails_json=?
@@ -260,6 +564,10 @@ class SCIMCredentialStore:
                  json.dumps(name or {}, separators=(",", ":")),
                  json.dumps(emails or [], separators=(",", ":")), tenant_id, resource_id),
             ).rowcount
+            if changed == 1 and audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "User", resource_id,
+                                   audit["operation"], audit["correlation_id"],
+                                   http_status=204 if audit["operation"] == "deactivate" else 200)
         return changed == 1
 
     def list_users(self, tenant_id, start, count, filter_spec=None):
@@ -291,7 +599,7 @@ class SCIMCredentialStore:
             )
         return resource_id
 
-    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids):
+    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids, *, audit=None, reconciliation_actions=None):
         """Atomically create a Group and validate/persist its tenant-local members."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -313,6 +621,10 @@ class SCIMCredentialStore:
                 "INSERT INTO scim_group_members VALUES (?,?,?)",
                 [(tenant_id, resource_id, user_id) for user_id in user_ids],
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", resource_id,
+                                   "create", audit["correlation_id"], http_status=201)
+            self.enqueue_role_reconciliation(db, tenant_id, resource_id, reconciliation_actions or [])
         return resource_id
 
     def get_group(self, tenant_id, resource_id):
@@ -372,7 +684,7 @@ class SCIMCredentialStore:
                 (int(self.clock()), tenant_id, group_id),
             )
 
-    def update_group(self, tenant_id, group_id, display_name, user_ids):
+    def update_group(self, tenant_id, group_id, display_name, user_ids, *, audit=None, reconciliation_actions=None):
         """Atomically replace a Group display name and tenant-local membership."""
         if len(set(user_ids)) != len(user_ids):
             raise SCIMError(400, "uniqueness", "Duplicate group member")
@@ -402,14 +714,66 @@ class SCIMCredentialStore:
                 "INSERT INTO scim_group_members VALUES (?,?,?)",
                 [(tenant_id, group_id, user_id) for user_id in user_ids],
             )
+            if audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
+                                   audit["operation"], audit["correlation_id"], http_status=200)
+            self.enqueue_role_reconciliation(db, tenant_id, group_id, reconciliation_actions or [])
 
-    def delete_group(self, tenant_id, group_id):
+    def delete_group(self, tenant_id, group_id, *, audit=None, reconciliation_actions=None):
         with self._connect() as db:
             changed = db.execute(
                 "DELETE FROM scim_groups WHERE tenant_id=? AND resource_id=?",
                 (tenant_id, group_id),
             ).rowcount
+            if changed == 1 and audit:
+                self._insert_audit(db, tenant_id, audit["credential_id"], "Group", group_id,
+                                   "delete", audit["correlation_id"], http_status=204)
+            if changed == 1:
+                self.enqueue_role_reconciliation(db, tenant_id, group_id, reconciliation_actions or [])
         return changed == 1
+
+
+class SCIMRoleReconciliationWorker:
+    """Retryable idempotent bridge from committed SCIM group changes to RBAC."""
+
+    def __init__(self, store, identity):
+        self.store = store
+        self.identity = identity
+
+    def run_once(self, context, *, limit=25):
+        processed = 0
+        attempted = 0
+        failed = 0
+        for _ in range(limit):
+            event = self.store.claim_role_reconciliation(context.tenant_id)
+            if event is None:
+                break
+            attempted += 1
+            try:
+                actions = json.loads(event["actions_json"])
+                if not isinstance(actions, list) or len(actions) > 1000:
+                    raise ValueError("invalid_outbox_payload")
+                for action in actions:
+                    if action["action"] == "assign":
+                        self.identity.assign_role(context, action["principal_id"], action["role_id"])
+                    elif action["action"] == "revoke":
+                        self.identity.revoke_role(context, action["principal_id"], action["role_id"])
+                    else:
+                        raise ValueError("invalid_outbox_action")
+                if not self.store.complete_role_reconciliation(event["event_id"]):
+                    raise RuntimeError("outbox_completion_lost")
+                processed += 1
+            except Exception:
+                failed += 1
+                self.store.retry_role_reconciliation(
+                    event["event_id"], event["attempts"] + 1,
+                )
+        self.last_run_stats = {
+            "attempted_count": attempted,
+            "succeeded_count": processed,
+            "failed_count": failed,
+        }
+        return processed
 
 
 class SCIMUserAPI:
@@ -576,7 +940,20 @@ class SCIMUserAPI:
             return self._error(start_response, SCIMError(401, "invalidToken", "A valid SCIM bearer token is required"))
         try:
             scope = "scim.read" if method == "GET" else "scim.write"
-            tenant = self.credentials.authenticate(auth[7:], scope)
+            tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
+            correlation_id = str(uuid.uuid4())
+            audit = {"credential_id": credential_id, "correlation_id": correlation_id}
+            resource_type = "User"
+            audit_operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "deactivate"}.get(method, "patch")
+            resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Users" else None
+            original_start_response = start_response
+            def correlated_start_response(status, headers, exc_info=None):
+                response_headers = list(headers)
+                response_headers.append(("X-Correlation-ID", correlation_id))
+                if exc_info is None:
+                    return original_start_response(status, response_headers)
+                return original_start_response(status, response_headers, exc_info)
+            start_response = correlated_start_response
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Users" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""), strict_parsing=False)
@@ -597,7 +974,7 @@ class SCIMUserAPI:
                 if self.credentials.get_by_external(tenant, external_id):
                     raise SCIMError(409, "uniqueness", "A user with this externalId already exists")
                 self.identity.register_principal(context, user_name)
-                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active, name, emails)
+                resource_id = self.credentials.create_user(tenant, external_id, user_name, display_name, active, name, emails, audit=audit)
                 if not active:
                     self.lifecycle.set_principal_status(context, user_name, "disabled")
                 row = self.credentials.get_user(tenant, resource_id)
@@ -618,7 +995,8 @@ class SCIMUserAPI:
                     self.lifecycle.set_principal_status(context, row["user_name"], "disabled")
                     self.credentials.update_user(tenant, resource_id, row["user_name"], row["display_name"], False,
                                                  json.loads(row.get("name_json") or "{}"),
-                                                 json.loads(row.get("emails_json") or "[]"))
+                                                 json.loads(row.get("emails_json") or "[]"),
+                                                 audit={**audit, "operation": "deactivate"})
                     return self._response(start_response, 204, {})
                 if method == "PATCH":
                     body = self._body(environ)
@@ -702,7 +1080,8 @@ class SCIMUserAPI:
                         else:
                             raise SCIMError(400, "invalidPath", "Unsupported SCIM User PATCH path")
                     self.lifecycle.set_principal_status(context, row["user_name"], "active" if active else "disabled")
-                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active, name, emails)
+                    self.credentials.update_user(tenant, resource_id, row["user_name"], display_name, active, name, emails,
+                                                  audit={**audit, "operation": "deactivate" if not active else "patch"})
                     return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
                 body = self._body(environ)
                 external_id, user_name, display_name, active, name, emails = self._user_fields(body)
@@ -711,16 +1090,45 @@ class SCIMUserAPI:
                 if user_name != row["user_name"]:
                     raise SCIMError(400, "mutability", "userName is immutable after provisioning")
                 self.lifecycle.set_principal_status(context, user_name, "active" if active else "disabled")
-                self.credentials.update_user(tenant, resource_id, user_name, display_name, active, name, emails)
+                self.credentials.update_user(tenant, resource_id, user_name, display_name, active, name, emails,
+                                              audit={**audit, "operation": "deactivate" if not active else "replace"})
                 return self._response(start_response, 200, self._resource(self.credentials.get_user(tenant, resource_id)))
             return self._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
+            if "tenant" in locals() and "audit" in locals() and audit_operation in {"create", "replace", "patch", "deactivate", "delete"}:
+                try:
+                    self.credentials.record_failed_mutation(
+                        tenant, credential_id, resource_type, resource_id, audit_operation,
+                        correlation_id, exc.status,
+                    )
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    exc = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
             return self._error(start_response, exc)
         except (ValueError, TypeError):
-            return self._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
+            error = SCIMError(400, "invalidValue", "Invalid SCIM request")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 400)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return self._error(start_response, error)
         except IdentityAuthorizationError:
-            return self._error(start_response, SCIMError(403, "forbidden", "SCIM provisioning is not authorized"))
+            error = SCIMError(403, "forbidden", "SCIM provisioning is not authorized")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 403)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return self._error(start_response, error)
         except Exception:
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 500)
+                except Exception:
+                    _LOG.error("SCIM failure audit write failed")
             return self._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 
 
@@ -809,6 +1217,31 @@ class SCIMGroupAPI:
                for name, role in self.role_mappings.items()):
             raise ValueError("invalid trusted SCIM role mapping")
         self.service_principal_id = service_principal_id
+        self.reconciliation_worker = SCIMRoleReconciliationWorker(credentials, identity)
+
+    def _mapping_actions(self, old_name, old_members, new_name, new_members):
+        actions = []
+        old_role = self.role_mappings.get(old_name)
+        new_role = self.role_mappings.get(new_name)
+        old_users = {member["user_name"] for member in old_members}
+        new_users = {member["user_name"] for member in new_members}
+        if old_role == new_role:
+            if old_role is not None:
+                actions.extend({"action": "revoke", "principal_id": user, "role_id": old_role}
+                               for user in sorted(old_users - new_users))
+                actions.extend({"action": "assign", "principal_id": user, "role_id": old_role}
+                               for user in sorted(new_users - old_users))
+        else:
+            if old_role is not None:
+                actions.extend({"action": "revoke", "principal_id": user, "role_id": old_role}
+                               for user in sorted(old_users))
+            if new_role is not None:
+                actions.extend({"action": "assign", "principal_id": user, "role_id": new_role}
+                               for user in sorted(new_users))
+        return actions
+
+    def _dispatch_reconciliation(self, context):
+        self.reconciliation_worker.run_once(context)
 
     @staticmethod
     def _resource(row):
@@ -844,7 +1277,20 @@ class SCIMGroupAPI:
             if not isinstance(auth, str) or not auth.startswith("Bearer ") or auth.count(" ") != 1:
                 raise SCIMError(401, "invalidToken", "A valid SCIM bearer token is required")
             scope = "scim.read" if method == "GET" else "scim.write"
-            tenant = self.credentials.authenticate(auth[7:], scope)
+            tenant, credential_id = self.credentials.authenticate_with_id(auth[7:], scope)
+            correlation_id = str(uuid.uuid4())
+            audit = {"credential_id": credential_id, "correlation_id": correlation_id}
+            resource_type = "Group"
+            audit_operation = {"POST": "create", "PUT": "replace", "PATCH": "patch", "DELETE": "delete"}.get(method, "patch")
+            resource_id = path.rsplit("/", 1)[-1] if path != "/scim/v2/Groups" else None
+            original_start_response = start_response
+            def correlated_start_response(status, headers, exc_info=None):
+                response_headers = list(headers)
+                response_headers.append(("X-Correlation-ID", correlation_id))
+                if exc_info is None:
+                    return original_start_response(status, response_headers)
+                return original_start_response(status, response_headers, exc_info)
+            start_response = correlated_start_response
             context = AdminContext(self.service_principal_id, tenant, int(self.identity.clock()))
             if path == "/scim/v2/Groups" and method == "GET":
                 query = parse_qs(environ.get("QUERY_STRING", ""))
@@ -873,9 +1319,13 @@ class SCIMGroupAPI:
                     if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
                         raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
                     ids.append(member["value"])
-                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids)
+                target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in ids]
+                actions = self._mapping_actions(None, (), name, target_members)
+                group_id = self.credentials.create_group_with_members(
+                    tenant, external_id, name, ids, audit=audit, reconciliation_actions=actions,
+                )
                 row = self.credentials.get_group(tenant, group_id)
-                self._apply_mapping(context, name, (), row["members"])
+                self._dispatch_reconciliation(context)
                 return SCIMUserAPI._response(start_response, 201, self._resource(row),
                     [("Location", "/scim/v2/Groups/" + group_id)])
             prefix = "/scim/v2/Groups/"
@@ -889,8 +1339,11 @@ class SCIMGroupAPI:
                 if method == "GET":
                     return SCIMUserAPI._response(start_response, 200, self._resource(old))
                 if method == "DELETE":
-                    self._apply_mapping(context, old["display_name"], old["members"], ())
-                    self.credentials.delete_group(tenant, group_id)
+                    actions = self._mapping_actions(old["display_name"], old["members"], None, ())
+                    self.credentials.delete_group(
+                        tenant, group_id, audit=audit, reconciliation_actions=actions,
+                    )
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 204, {})
                 if method == "PATCH":
                     body = SCIMUserAPI._body(environ)
@@ -944,13 +1397,14 @@ class SCIMGroupAPI:
                         raise SCIMError(400, "invalidPath", "Only displayName and bounded members operations are supported")
                     if len(set(member_ids)) != len(member_ids):
                         raise SCIMError(400, "uniqueness", "Duplicate group member")
-                    self.credentials.update_group(tenant, group_id, display_name, member_ids)
+                    target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in member_ids]
+                    actions = self._mapping_actions(old["display_name"], old["members"], display_name, target_members)
+                    self.credentials.update_group(
+                        tenant, group_id, display_name, member_ids,
+                        audit={**audit, "operation": "patch"}, reconciliation_actions=actions,
+                    )
                     new = self.credentials.get_group(tenant, group_id)
-                    if old["display_name"] == new["display_name"]:
-                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
-                    else:
-                        self._apply_mapping(context, old["display_name"], old["members"], ())
-                        self._apply_mapping(context, new["display_name"], (), new["members"])
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
                 if method == "PUT":
                     body = SCIMUserAPI._body(environ)
@@ -967,22 +1421,48 @@ class SCIMGroupAPI:
                     ids = [m.get("value") for m in members if isinstance(m, dict) and set(m) == {"value"} and isinstance(m.get("value"), str)]
                     if len(ids) != len(members) or len(set(ids)) != len(ids):
                         raise SCIMError(400, "invalidValue", "Invalid or duplicate group members")
-                    self.credentials.update_group(tenant, group_id, display_name, ids)
+                    target_members = [{"user_name": self.credentials.get_user(tenant, user_id)["user_name"]} for user_id in ids]
+                    actions = self._mapping_actions(old["display_name"], old["members"], display_name, target_members)
+                    self.credentials.update_group(
+                        tenant, group_id, display_name, ids,
+                        audit={**audit, "operation": "replace"}, reconciliation_actions=actions,
+                    )
                     new = self.credentials.get_group(tenant, group_id)
-                    if old["display_name"] == new["display_name"]:
-                        self._apply_mapping(context, old["display_name"], old["members"], new["members"])
-                    else:
-                        self._apply_mapping(context, old["display_name"], old["members"], ())
-                        self._apply_mapping(context, new["display_name"], (), new["members"])
+                    self._dispatch_reconciliation(context)
                     return SCIMUserAPI._response(start_response, 200, self._resource(new))
             return SCIMUserAPI._response(start_response, 405, {"detail": "Method not allowed"})
         except SCIMError as exc:
+            if "tenant" in locals() and "audit" in locals() and audit_operation in {"create", "replace", "patch", "delete"}:
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, exc.status)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    exc = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
             return SCIMUserAPI._error(start_response, exc)
         except (ValueError, TypeError):
-            return SCIMUserAPI._error(start_response, SCIMError(400, "invalidValue", "Invalid SCIM request"))
+            error = SCIMError(400, "invalidValue", "Invalid SCIM request")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 400)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return SCIMUserAPI._error(start_response, error)
         except IdentityAuthorizationError:
-            return SCIMUserAPI._error(start_response, SCIMError(403, "forbidden", "SCIM group mapping is not authorized"))
+            error = SCIMError(403, "forbidden", "SCIM group mapping is not authorized")
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 403)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
+                    error = SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable")
+            return SCIMUserAPI._error(start_response, error)
         except Exception:
+            if "tenant" in locals() and "audit" in locals():
+                try:
+                    self.credentials.record_failed_mutation(tenant, credential_id, resource_type, resource_id, audit_operation, correlation_id, 500)
+                except Exception:
+                    _LOG.error("SCIM Group failure audit write failed")
             _LOG.exception("SCIM Group request failed")
             return SCIMUserAPI._error(start_response, SCIMError(503, "temporarilyUnavailable", "SCIM service unavailable"))
 

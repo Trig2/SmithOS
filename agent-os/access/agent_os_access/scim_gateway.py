@@ -1,16 +1,25 @@
 """WSGI routing composition for the SmithOS SCIM and browser identity services."""
 
 class SCIMMountedApplication:
-    """Route SCIM resources to the SCIM adapters; keep browser BFF routes separate."""
+    """Route SCIM resources and the separate enterprise audit API."""
 
-    def __init__(self, gateway, discovery, users, groups):
+    def __init__(self, gateway, discovery, users, groups, audit_api=None, reconciliation_api=None, metrics_api=None):
         self.gateway = gateway
         self.discovery = discovery
         self.users = users
         self.groups = groups
+        self.audit_api = audit_api
+        self.reconciliation_api = reconciliation_api
+        self.metrics_api = metrics_api
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
+        if self.audit_api is not None and path == "/api/admin/scim/audit":
+            return self.audit_api(environ, start_response)
+        if self.reconciliation_api is not None and path in {"/api/admin/scim/reconciliation", "/api/admin/scim/reconciliation/metrics"}:
+            return self.reconciliation_api(environ, start_response)
+        if self.metrics_api is not None and path == "/metrics/scim-reconciliation":
+            return self.metrics_api(environ, start_response)
         if path in (
             "/scim/v2/ServiceProviderConfig",
             "/scim/v2/Schemas",
@@ -22,4 +31,3 @@ class SCIMMountedApplication:
         if path == "/scim/v2/Groups" or path.startswith("/scim/v2/Groups/"):
             return self.groups(environ, start_response)
         return self.gateway(environ, start_response)
-

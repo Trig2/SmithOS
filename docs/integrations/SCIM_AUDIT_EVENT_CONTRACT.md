@@ -1,6 +1,8 @@
 # SCIM provisioning audit event contract
 
-**Status: proposed contract; implementation and security validation are pending.**
+**Status: partially implemented; production acceptance remains pending.**
+
+The SCIM SQLite store writes successful User and Group mutation events in the same transaction as the resource mutation, with tenant-scoped opaque credential IDs and correlation IDs. Authenticated provisioning failures produce bounded invalid/denied/conflict/error events after tenant authentication, and mutation responses carry an `X-Correlation-ID`. A separate read-only audit API is implemented at `GET /api/admin/scim/audit`; it requires a browser session and the exact `scim.audit.read` RBAC permission, derives tenant scope from the authenticated server-side session, and does not accept SCIM bearer credentials or a caller-supplied tenant ID. Automated tests cover tenant isolation, authorization denial, pagination bounds, PII minimization, and rollback when an audit insert fails. A durable SQLite outbox now records Group-to-RBAC assignment/revocation deltas in the same transaction as each Group mutation. A bounded worker claims events with leases, applies idempotent RBAC assignment/revocation operations, marks completed events, and retries failures with capped exponential backoff. The packaged gateway makes a best-effort immediate dispatch; a hardened network-isolated systemd worker and persistent 30-second timer are packaged. An RBAC-protected tenant-scoped operations API exposes backlog counts, bounded event metadata, worker run outcomes, heartbeat age, retry counts and oldest-pending age. Manual requeue is same-origin and CSRF protected. External metrics scraping, alert delivery and richer bulk repair remain outstanding.
 
 This document defines the audit requirements for the SmithOS SCIM 2.0 provisioning gateway. It is a design contract, not a claim that the current SCIM implementation already emits these events.
 
@@ -48,10 +50,10 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 2. Validation failures, uniqueness conflicts and authorization denials after tenant authentication should produce bounded failure events. Failed mutations must not leave partial resource changes.
 3. Never write success before the resource transaction commits or emit success from an in-memory callback after returning the HTTP response.
 4. If the audit insert fails, the mutation transaction must roll back. The gateway must fail closed and return a generic server error.
-5. Cross-database effects, especially Group-to-RBAC role reconciliation, are not atomic with the SCIM database today. Record SCIM transaction outcome separately from downstream reconciliation status, and add a durable outbox/reconciliation mechanism before claiming end-to-end atomic provisioning.
+5. Cross-database effects, especially Group-to-RBAC role reconciliation, are not atomic with the SCIM database. The SCIM transaction now commits a durable outbox event containing bounded, deployment-derived role assignment/revocation deltas. A worker claims events using expiring leases, applies idempotent RBAC operations, and marks completion; failures return to pending with capped exponential backoff. SCIM resource/audit commit is therefore distinct from downstream reconciliation completion. The gateway attempts immediate dispatch. A separate hardened, network-isolated systemd oneshot worker and persistent 30-second timer now process pending events independently of SCIM request traffic, including after restarts. The timer is packaged as `smithos-scim-reconcile.timer` and invokes `agent_os_access.scim_reconcile`; backlog inspection, metrics, and operator repair controls remain outstanding.
 6. Audit reads must be tenant-filtered, independently authorized, bounded and paginated.
 
-## Integrity, retention and operations
+## Audit retrieval API\n\nThe audit API is deliberately outside `/scim/v2` and is not authenticated with the SCIM provisioning bearer token. The identity authorization middleware protects `/api/admin/scim/audit` with the exact `scim.audit.read` permission. The tenant ID is taken only from the authenticated server-side session; query parameters are limited to `start` and `count` (maximum 200 records per page). Unknown parameters, duplicate parameters and invalid pagination are rejected. The API is read-only and emits no-store responses. Deployments must grant `scim.audit.read` only to designated enterprise audit roles.\n\n## Integrity, retention and operations
 
 - Restrict the audit database and backups to the dedicated service identity.
 - Make events append-only through the application API. Database administrators can still alter SQLite files; this is not tamper-evident storage.
@@ -73,4 +75,55 @@ Read-only discovery, list and GET requests are excluded. Authentication failures
 
 ## Implementation sequencing
 
-Implement the event table and transaction-aware mutation methods in the SCIM SQLite store first. Then add tenant-authorized audit retrieval, correlation headers, failure-path coverage, and a durable outbox for cross-database role reconciliation. Keep current SCIM API behavior unchanged until these invariants are covered by tests.
+The event journal, transaction-aware SCIM mutation methods, scheduled worker, tenant-scoped operations API and bounded manual repair path are implemented in the reference branch. Remaining work includes production deployment/monitoring integration, external metrics scraping and alerting, retention/backup policy, richer repair tooling, and validation against real enterprise identity-provider tenants. Keep cross-database completion distinct from the SCIM mutation transaction.
+
+
+## Reconciliation operations API
+
+The browser-session API is mounted separately from SCIM bearer-token endpoints:
+
+- `GET /api/admin/scim/reconciliation` requires the exact `scim.reconciliation.read` permission. It returns tenant-local counts for pending, processing, completed, and stale processing events, plus at most 200 recent metadata records. The optional `count` query parameter is bounded to 1–200.
+- `POST /api/admin/scim/reconciliation` requires `scim.reconciliation.manage`, same-origin validation, and the session's CSRF token in `X-CSRF-Token`. Its only accepted JSON field is a canonical `event_id`. It can requeue a pending event immediately or recover an expired processing lease. Completed events and events belonging to another tenant cannot be requeued.
+
+The API derives tenant scope only from the authenticated server-side session. It never accepts a tenant override and never returns the queued action payload. Each accepted requeue is recorded in a dedicated tenant-scoped administrative audit table in the same SQLite transaction as the outbox state change, including the authenticated administrator principal and event ID. The original SCIM mutation and provisioning audit records are not modified. A requeued event remains subject to the worker's normal idempotent processing and retry policy.
+
+Operational limitation: this reference implementation does not yet export metrics, emit alerts, provide a bulk repair endpoint, or prove convergence against a real external identity provider.
+
+
+## Worker observability
+
+Each scheduled worker execution records a tenant-scoped run record containing start/finish timestamps, attempted/succeeded/failed event counts, and an aggregate outcome. The operations API exposes these values alongside:
+
+- pending, processing and completed queue depth;
+- number of pending events that have previously failed;
+- maximum retry attempt count;
+- age of the oldest pending event;
+- last worker run and heartbeat age.
+
+The session-protected `GET /api/admin/scim/reconciliation/metrics` endpoint returns JSON suitable for the SmithOS enterprise operations console. It requires `scim.reconciliation.read` and derives tenant scope from the authenticated session. Health is `unknown` before the first worker run, `degraded` when the last run failed/partially failed, its heartbeat is older than 120 seconds, any processing lease has expired, or the oldest pending event is older than 300 seconds, and `healthy` otherwise. This is an application health view, not yet a Prometheus scrape endpoint or an alerting integration. Metrics intentionally contain no usernames, email addresses, group payloads, credential material or action JSON.
+
+
+## Prometheus scraping
+
+An optional Prometheus text exposition endpoint is available at `GET /metrics/scim-reconciliation`. It is mounted only when the Gateway receives the optional systemd credential `scim-metrics-token`, provisioned from `/etc/smithos-identity/scim-metrics-token`. The token must use the `sos_metrics_` prefix followed by 32–128 URL-safe random characters. The same secret should be installed as a restricted Prometheus `bearer_token_file`; do not put it directly in scrape configuration or source control.
+
+The exporter uses constant-time bearer-token comparison, emits the Prometheus text format (0.0.4), uses fixed metric names and bounded state/result labels, and emits no tenant, principal, group, resource, or credential labels. It reports queue depth, retries, stale leases, oldest pending age, worker heartbeat, last run duration, worker health, and cumulative attempted/succeeded/failed event counters. The optional Nginx route is included in the Gateway snippet; deployments must further restrict its source network at the reverse proxy/firewall and rotate the credential when monitoring access changes.
+
+The session-protected JSON metrics endpoint remains available to the enterprise console independently of this optional exporter. Neither endpoint is a substitute for alert routing, durable log retention, or a full operational dashboard.
+
+
+Example Prometheus scrape configuration (adjust the target and secret-file path for the deployment):
+
+```yaml
+scrape_configs:
+  - job_name: smithos-scim-reconciliation
+    scheme: https
+    metrics_path: /metrics/scim-reconciliation
+    static_configs:
+      - targets: ["console.example.com"]
+    bearer_token_file: /etc/prometheus/credentials/smithos-scim-metrics-token
+    scrape_interval: 30s
+    scrape_timeout: 5s
+```
+
+Import `packaging/monitoring/grafana/smithos-scim-reconciliation.json` into Grafana and select the deployment's Prometheus datasource. Load `packaging/monitoring/prometheus/smithos-scim-alerts.yml` into the Prometheus rule_files configuration. The alert rule assumes the scrape job name shown above.

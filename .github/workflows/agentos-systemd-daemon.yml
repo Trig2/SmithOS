@@ -40,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y systemd
-          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service
+          systemd-analyze verify packaging/systemd/agent-os-access.socket packaging/systemd/agent-os-access-admin.socket packaging/systemd/agent-os-access.service packaging/systemd/smithos-identity-gateway.service packaging/systemd/smithos-scim-reconcile.service packaging/systemd/smithos-scim-reconcile.timer
           python3 -m json.tool packaging/config/smithos-identity-gateway.example.json >/dev/null
           python3 -m json.tool packaging/config/smithos-identity-tenant-map.example.json >/dev/null
       - name: Validate Nginx reverse-proxy snippet

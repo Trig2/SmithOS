@@ -10,15 +10,17 @@ import os
 from pathlib import Path
 import stat
 
+from .authorization import IdentityAuthorizationMiddleware
 from .gateway import IdentityGateway, OIDCTransactionStore
 from .identity import IdentityAuthorizationService
 from .lifecycle import IdentityLifecycleService
 from .oidc import OIDCClient, OIDCConfig
 from .scim import SCIMCredentialStore, SCIMDiscoveryAPI, SCIMGroupAPI, SCIMUserAPI
+from .scim_audit_api import SCIMAuditAPI
+from .scim_reconciliation_api import SCIMReconciliationAPI
+from .scim_prometheus import SCIMPrometheusMetricsAPI
 from .sessions import SessionService
 from .scim_gateway import SCIMMountedApplication
-
-
 
 
 def _read_root_config(path: Path) -> dict:
@@ -137,7 +139,32 @@ def create_application():
         scim_store, identity, role_mappings=role_mappings,
         service_principal_id=service_principal_id,
     )
-    return SCIMMountedApplication(gateway, SCIMDiscoveryAPI(), users, groups)
+    audit_api = SCIMAuditAPI(scim_store)
+    reconciliation_api = SCIMReconciliationAPI(
+        scim_store, sessions, public_origin=config["public_origin"],
+    )
+    metrics_secret = _read_credential("scim-metrics-token", required=False)
+    metrics_api = (
+        SCIMPrometheusMetricsAPI(scim_store, tenant_id, metrics_secret.decode("ascii"))
+        if metrics_secret else None
+    )
+    mounted = SCIMMountedApplication(
+        gateway, SCIMDiscoveryAPI(), users, groups, audit_api,
+        reconciliation_api, metrics_api,
+    )
+    return IdentityAuthorizationMiddleware(
+        mounted,
+        sessions,
+        identity,
+        {
+            (method, SCIMAuditAPI.PATH): "scim.audit.read"
+            for method in ("GET", "POST", "PUT", "PATCH", "DELETE")
+        } | {
+            ("GET", SCIMReconciliationAPI.PATH): "scim.reconciliation.read",
+            ("GET", SCIMReconciliationAPI.METRICS_PATH): "scim.reconciliation.read",
+            ("POST", SCIMReconciliationAPI.PATH): "scim.reconciliation.manage",
+        },
+    )
 
 
 application = create_application()

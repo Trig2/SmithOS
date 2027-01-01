@@ -1,0 +1,48 @@
+groups:
+  - name: smithos-scim-reconciliation
+    rules:
+      - alert: SmithOSSCIMReconciliationWorkerDegraded
+        expr: smithos_scim_reconciliation_worker_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: identity
+        annotations:
+          summary: SmithOS SCIM reconciliation worker is degraded
+          description: The worker has not reported a healthy run, has a failed run, or has a stale lease/backlog.
+      - alert: SmithOSSCIMReconciliationScrapeMissing
+        expr: up{job="smithos-scim-reconciliation"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: identity
+        annotations:
+          summary: SmithOS SCIM reconciliation metrics endpoint is unavailable
+          description: Prometheus cannot scrape the authenticated SmithOS reconciliation exporter.
+      - alert: SmithOSSCIMReconciliationStaleLease
+        expr: smithos_scim_reconciliation_stale_processing_events > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: identity
+        annotations:
+          summary: SmithOS SCIM reconciliation has expired processing leases
+          description: One or more outbox events have processing leases that expired and require worker recovery.
+      - alert: SmithOSSCIMReconciliationBacklogAged
+        expr: smithos_scim_reconciliation_oldest_pending_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: identity
+        annotations:
+          summary: SmithOS SCIM reconciliation backlog is aging
+          description: The oldest pending event has remained in the outbox for more than five minutes.
+      - alert: SmithOSSCIMReconciliationFailures
+        expr: increase(smithos_scim_reconciliation_worker_events_total{result="failed"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: identity
+        annotations:
+          summary: SmithOS SCIM role reconciliation is failing
+          description: At least one reconciliation event failed during the last ten minutes.
