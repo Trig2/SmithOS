@@ -1,0 +1,15 @@
+[Unit]
+Description=Agent OS Access administrative IPC socket
+Documentation=https://github.com/Trig2/SmithOS
+
+[Socket]
+ListenStream=/run/agent-os/access-admin.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0750
+RemoveOnStop=true
+Accept=no
+
+[Install]
+WantedBy=sockets.target
