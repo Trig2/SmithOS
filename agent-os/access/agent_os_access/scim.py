@@ -301,6 +301,30 @@ class SCIMCredentialStore:
             )
         return resource_id
 
+    def create_group_with_members(self, tenant_id, external_id, display_name, user_ids):
+        """Atomically create a Group and validate/persist its tenant-local members."""
+        if len(set(user_ids)) != len(user_ids):
+            raise SCIMError(400, "uniqueness", "Duplicate group member")
+        now = int(self.clock())
+        resource_id = str(uuid.uuid4())
+        with self._connect() as db:
+            for user_id in user_ids:
+                exists = db.execute(
+                    "SELECT 1 FROM scim_users WHERE tenant_id=? AND resource_id=?",
+                    (tenant_id, user_id),
+                ).fetchone()
+                if exists is None:
+                    raise SCIMError(400, "invalidValue", "Group members must reference users in the same tenant")
+            db.execute(
+                "INSERT INTO scim_groups VALUES (?,?,?,?,?,?)",
+                (resource_id, tenant_id, external_id, display_name, now, now),
+            )
+            db.executemany(
+                "INSERT INTO scim_group_members VALUES (?,?,?)",
+                [(tenant_id, resource_id, user_id) for user_id in user_ids],
+            )
+        return resource_id
+
     def get_group(self, tenant_id, resource_id):
         with self._connect() as db:
             row = db.execute(
@@ -701,15 +725,12 @@ class SCIMGroupAPI:
                     raise SCIMError(400, "invalidValue", "Group identifiers are invalid")
                 if not isinstance(members, list) or len(members) > 500:
                     raise SCIMError(400, "tooLarge", "Group membership is invalid")
-                group_id = self.credentials.create_group(tenant, external_id, name)
                 ids = []
                 for member in members:
                     if not isinstance(member, dict) or set(member) != {"value"} or not isinstance(member["value"], str):
                         raise SCIMError(400, "invalidValue", "Each member must contain a user resource value")
                     ids.append(member["value"])
-                if len(set(ids)) != len(ids):
-                    raise SCIMError(400, "uniqueness", "Duplicate group member")
-                self.credentials.replace_group_members(tenant, group_id, ids)
+                group_id = self.credentials.create_group_with_members(tenant, external_id, name, ids)
                 row = self.credentials.get_group(tenant, group_id)
                 self._apply_mapping(context, name, (), row["members"])
                 return SCIMUserAPI._response(start_response, 201, self._resource(row),
