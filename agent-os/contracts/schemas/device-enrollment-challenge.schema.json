@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smithos.dev/schemas/device-enrollment-challenge.schema.json",
+  "title": "SmithOS Device Enrollment Challenge",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "challenge_id", "challenge", "csr_thumbprint", "expires_at"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "challenge_id": {"type": "string", "format": "uuid"},
+    "challenge": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43,128}$"},
+    "csr_thumbprint": {"type": "string", "pattern": "^[A-Fa-f0-9]{64}$"},
+    "expires_at": {"type": "string", "format": "date-time"}
+  }
+}
