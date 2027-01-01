@@ -6,7 +6,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier
 
 from agent_os_fleet.certificates import (
     CertificateDenied, CertificateInvalid, DeviceCertificateAuthority,
@@ -83,6 +83,47 @@ class DeviceCertificateAuthorityTests(unittest.TestCase):
         self.assertEqual(context.device_id, self.device["device_id"])
         self.assertEqual(context.tenant_id, "tenant-a")
         self.assertTrue(context.certificate_valid)
+
+    def test_authentication_rejects_ca_capable_certificate_in_registry(self):
+        issued = self.ca.issue(self.device["device_id"])
+        self.fleet.transition_device(self.admin, self.device["device_id"], "active")
+        original = x509.load_pem_x509_certificate(issued.certificate_pem.encode("ascii"))
+        device_id = self.device["device_id"]
+        issuer = self.signer.issuer_certificate
+        malformed = (
+            x509.CertificateBuilder()
+            .subject_name(original.subject).issuer_name(issuer.subject)
+            .public_key(original.public_key()).serial_number(original.serial_number)
+            .not_valid_before(original.not_valid_before)
+            .not_valid_after(original.not_valid_after)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False,
+                key_encipherment=False, data_encipherment=False,
+                key_agreement=False, key_cert_sign=True, crl_sign=True,
+                encipher_only=None, decipher_only=None,
+            ), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([
+                x509.UniformResourceIdentifier("urn:smithos:device:" + device_id)
+            ]), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(original.public_key()), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()), critical=False)
+            .add_extension(x509.UnrecognizedExtension(
+                ObjectIdentifier("1.3.6.1.4.1.55555.1.1"), device_id.encode("ascii")
+            ), critical=False)
+            .sign(self.signer.key, algorithm=None)
+        )
+        pem = malformed.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        fingerprint = malformed.fingerprint(hashes.SHA256()).hex()
+        import sqlite3
+        with sqlite3.connect(self.ca.database) as db:
+            db.execute(
+                "UPDATE device_certificates SET fingerprint=?,certificate_pem=? WHERE fingerprint=?",
+                (fingerprint, pem, issued.fingerprint_sha256),
+            )
+        with self.assertRaises(CertificateDenied):
+            self.ca.authenticate(pem)
 
     def test_rejects_signer_returning_ca_certificate_before_persisting(self):
         root_signer = self.signer

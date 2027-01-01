@@ -147,3 +147,15 @@ The following require individual ADRs before production implementation:
 - Building a custom desktop environment before evaluating mature options.
 - Claiming compliance certification or broad hardware certification without evidence.
 - Committing to support periods beyond demonstrated engineering capacity.
+
+
+## 21. Certificate authentication profile enforcement
+
+Certificate authentication applies the same complete SmithOS leaf-profile checks
+used at issuance. A registry entry is not sufficient on its own: the presented
+certificate must have the exact device subject, device URI and device-ID
+extension, the expected key binding and issuer, and the complete non-CA
+client-auth extension profile. Unexpected extensions, CA-capable key usage,
+or altered extension criticality are rejected before a device identity is
+returned. This protects the authentication boundary if persisted certificate
+state is corrupted or modified outside the normal issuance path.

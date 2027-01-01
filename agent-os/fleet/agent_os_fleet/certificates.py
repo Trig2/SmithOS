@@ -248,18 +248,16 @@ class DeviceCertificateAuthority:
         if certificate.issuer != issuer.subject:
             raise CertificateDenied("device_certificate_issuer_mismatch")
         _verify_signature(certificate, issuer.public_key())
-        try:
-            constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
-            usage = certificate.extensions.get_extension_for_class(x509.KeyUsage).value
-            eku = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-            sans = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        except x509.ExtensionNotFound as exc:
-            raise CertificateDenied("device_certificate_profile_invalid") from exc
-        expected_uri = DEVICE_URI_PREFIX + row["device_id"]
-        if (constraints.ca or not usage.digital_signature or usage.key_cert_sign
-                or ExtendedKeyUsageOID.CLIENT_AUTH not in eku
-                or expected_uri not in sans.get_values_for_type(x509.UniformResourceIdentifier)):
-            raise CertificateDenied("device_certificate_profile_invalid")
+        expected_subject = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, f"SmithOS Device {row['device_id']}")
+        ])
+        self._validate_issued_certificate(
+            certificate, issuer=issuer, subject=expected_subject,
+            public_key=certificate.public_key(), serial=certificate.serial_number,
+            not_before=certificate.not_valid_before.replace(tzinfo=timezone.utc),
+            not_after=certificate.not_valid_after.replace(tzinfo=timezone.utc),
+            device_id=row["device_id"],
+        )
         device_key_thumbprint = _spki_thumbprint(certificate.public_key())
         if device_key_thumbprint != row["key_thumbprint"]:
             raise CertificateDenied("device_certificate_key_mismatch")
