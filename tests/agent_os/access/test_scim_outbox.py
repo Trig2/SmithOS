@@ -89,6 +89,18 @@ class SCIMRoleOutboxTests(unittest.TestCase):
         row = self.store.role_reconciliation_status("tenant-a")[0]
         self.assertEqual(row["status"], "completed")
 
+    def test_worker_claims_only_its_authenticated_tenant(self):
+        self._enqueue()
+        with self.store._connect() as db:
+            self.store.enqueue_role_reconciliation(db, "tenant-b", "group-2", [
+                {"action": "assign", "principal_id": "alice", "role_id": "engineering"},
+            ])
+        self.assertEqual(self.worker.run_once(self.context), 1)
+        statuses_a = self.store.role_reconciliation_status("tenant-a")
+        statuses_b = self.store.role_reconciliation_status("tenant-b")
+        self.assertEqual(statuses_a[0]["status"], "completed")
+        self.assertEqual(statuses_b[0]["status"], "pending")
+
     def test_reconciliation_actions_are_transactional_with_group_mutation(self):
         self.store.create_user("tenant-a", "external-1", "alice", "Alice", True)
         user = self.store.get_by_external("tenant-a", "external-1")
