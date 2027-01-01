@@ -120,6 +120,18 @@ class SCIMCredentialStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_scim_role_outbox_due
                   ON scim_role_outbox(status, available_at, lease_until);
+                CREATE TABLE IF NOT EXISTS scim_reconciliation_worker_runs (
+                    run_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    started_at INTEGER NOT NULL,
+                    finished_at INTEGER NOT NULL,
+                    attempted_count INTEGER NOT NULL,
+                    succeeded_count INTEGER NOT NULL,
+                    failed_count INTEGER NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('success','partial','failure'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_scim_worker_runs_tenant_time
+                  ON scim_reconciliation_worker_runs(tenant_id, finished_at DESC);
                 CREATE TABLE IF NOT EXISTS scim_reconciliation_admin_audit (
                     audit_id TEXT PRIMARY KEY,
                     occurred_at INTEGER NOT NULL,
@@ -336,6 +348,64 @@ class SCIMCredentialStore:
             if row["status"] == "processing":
                 summary["stale_processing"] = row["stale"] or 0
         return summary
+
+    def record_reconciliation_worker_run(
+        self, tenant_id, *, started_at, finished_at,
+        attempted_count, succeeded_count, failed_count,
+    ):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        values = (started_at, finished_at, attempted_count, succeeded_count, failed_count)
+        if any(type(value) is not int or value < 0 for value in values):
+            raise ValueError("invalid_worker_run_metrics")
+        if finished_at < started_at or succeeded_count + failed_count != attempted_count:
+            raise ValueError("invalid_worker_run_metrics")
+        outcome = "success" if failed_count == 0 else ("partial" if succeeded_count else "failure")
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO scim_reconciliation_worker_runs
+                (run_id,tenant_id,started_at,finished_at,attempted_count,
+                 succeeded_count,failed_count,outcome)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()), tenant_id, started_at, finished_at,
+                 attempted_count, succeeded_count, failed_count, outcome),
+            )
+
+    def role_reconciliation_observability(self, tenant_id):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid_tenant_id")
+        now = int(self.clock())
+        with self._connect() as db:
+            backlog = db.execute(
+                """SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+                   SUM(CASE WHEN status='processing' THEN 1 ELSE 0 END) AS processing,
+                   SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
+                   MAX(CASE WHEN status='pending' THEN created_at END) AS oldest_pending_at,
+                   MAX(attempts) AS max_attempts,
+                   SUM(CASE WHEN status='pending' AND attempts>0 THEN 1 ELSE 0 END) AS retrying
+                   FROM scim_role_outbox WHERE tenant_id=?""",
+                (tenant_id,),
+            ).fetchone()
+            last_run = db.execute(
+                """SELECT started_at,finished_at,attempted_count,succeeded_count,
+                   failed_count,outcome FROM scim_reconciliation_worker_runs
+                   WHERE tenant_id=? ORDER BY finished_at DESC LIMIT 1""",
+                (tenant_id,),
+            ).fetchone()
+        oldest = backlog["oldest_pending_at"]
+        run = dict(last_run) if last_run else None
+        return {
+            "backlog_total": backlog["total"] or 0,
+            "pending": backlog["pending"] or 0,
+            "processing": backlog["processing"] or 0,
+            "completed": backlog["completed"] or 0,
+            "retrying": backlog["retrying"] or 0,
+            "max_attempts": backlog["max_attempts"] or 0,
+            "oldest_pending_age_seconds": max(0, now - oldest) if oldest is not None else 0,
+            "last_worker_run": run,
+            "worker_heartbeat_age_seconds": max(0, now - run["finished_at"]) if run else None,
+        }
 
     def requeue_role_reconciliation(self, tenant_id, event_id, actor_id):
         if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
@@ -659,10 +729,13 @@ class SCIMRoleReconciliationWorker:
 
     def run_once(self, context, *, limit=25):
         processed = 0
+        attempted = 0
+        failed = 0
         for _ in range(limit):
             event = self.store.claim_role_reconciliation(context.tenant_id)
             if event is None:
                 break
+            attempted += 1
             try:
                 actions = json.loads(event["actions_json"])
                 if not isinstance(actions, list) or len(actions) > 1000:
@@ -678,9 +751,15 @@ class SCIMRoleReconciliationWorker:
                     raise RuntimeError("outbox_completion_lost")
                 processed += 1
             except Exception:
+                failed += 1
                 self.store.retry_role_reconciliation(
                     event["event_id"], event["attempts"] + 1,
                 )
+        self.last_run_stats = {
+            "attempted_count": attempted,
+            "succeeded_count": processed,
+            "failed_count": failed,
+        }
         return processed
 
 
