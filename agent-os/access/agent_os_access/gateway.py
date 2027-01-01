@@ -163,6 +163,8 @@ class IdentityGateway:
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
         try:
+            if method == "GET" and path == "/healthz":
+                return self._respond(start_response, HTTPStatus.OK, {"status": "ok"})
             if method == "GET" and path == "/auth/login":
                 return self._login(start_response)
             if method == "GET" and path == CALLBACK_PATH:
