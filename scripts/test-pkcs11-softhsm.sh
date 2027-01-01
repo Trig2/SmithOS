@@ -278,6 +278,11 @@ proof = base64.urlsafe_b64encode(provider.sign(proof_message)).rstrip(b"=").deco
 device = fleet.complete_enrollment(
     grant, challenge_id=challenge_data["challenge_id"], signature=proof,
 )
+print("CA debug subject/issuer:", ca_certificate.subject.rfc4514_string(), ca_certificate.issuer.rfc4514_string())
+print("CA debug extensions:", [(e.oid.dotted_string, e.critical, type(e.value).__name__) for e in ca_certificate.extensions])
+print("CA debug validity:", ca_certificate.not_valid_before_utc, ca_certificate.not_valid_after_utc)
+print("CA debug constraints:", ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value)
+print("CA debug key usage:", ca_certificate.extensions.get_extension_for_class(x509.KeyUsage).value)
 authority = DeviceCertificateAuthority(
     certificate_db, fleet, issuer,
     clock=lambda: datetime.now(timezone.utc),
