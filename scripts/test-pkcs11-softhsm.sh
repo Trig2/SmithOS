@@ -242,36 +242,79 @@ ca_pem = ca_provider._run([
     "-outform", "PEM",
 ], maximum=16384)
 ca_certificate = x509.load_pem_x509_certificate(ca_pem)
+
+import base64
+import hashlib
+from agent_os_fleet.service import DeviceFleetService, FleetAdminContext
+from agent_os_fleet.certificates import DeviceCertificateAuthority, CertificateDenied
 from agent_os_fleet.pkcs11_ca_signer import PKCS11CertificateSigningAdapter
-from agent_os_fleet.signing import CertificateExtensionSpec, CertificateSigningRequest
-import uuid
-device_id = str(uuid.uuid4())
-device_spki = csr.public_key().public_bytes(
-    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-valid_from = datetime.now(timezone.utc).replace(microsecond=0)
-valid_until = valid_from + timedelta(days=2)
-extensions = (
-    CertificateExtensionSpec("2.5.29.19", True, bytes.fromhex("3000")),
-    CertificateExtensionSpec("2.5.29.15", True, bytes.fromhex("03020780")),
-    CertificateExtensionSpec("2.5.29.37", False, bytes.fromhex("300a06082b06010505070302")),
-)
-signing_request = CertificateSigningRequest(
-    issuer_certificate_der=ca_certificate.public_bytes(serialization.Encoding.DER),
-    device_public_key_spki_der=device_spki,
-    device_id=device_id,
-    subject_rfc4514="CN=SmithOS Device " + device_id,
-    serial_number=987654321,
-    not_before=valid_from, not_after=valid_until, extensions=extensions,
-)
+
+class TokenIssuer:
+    issuer_certificate = ca_certificate
+    def __init__(self, adapter):
+        self.adapter = adapter
+    def sign_request(self, request):
+        return self.adapter.sign_request(request)
+
 issuer_adapter = PKCS11CertificateSigningAdapter(ca_certificate, ca_provider)
-issued_der = issuer_adapter.sign(signing_request)
-issued = x509.load_der_x509_certificate(issued_der)
+issuer = TokenIssuer(issuer_adapter)
+fleet_db = root / "state/fleet.sqlite3"
+certificate_db = root / "state/certificates.sqlite3"
+fleet = DeviceFleetService(fleet_db, certificate_database=certificate_db)
+admin = FleetAdminContext("admin:softhsm-ci", "tenant-softhsm", True, True)
+grant = fleet.create_enrollment_grant(admin, platform="smithos-linux")
+challenge_data = fleet.begin_enrollment(
+    grant, platform="smithos-linux", csr_pem=csr_pem, agent_version="ci",
+)
+challenge_bytes = base64.urlsafe_b64decode(
+    challenge_data["challenge"] + "=" * (-len(challenge_data["challenge"]) % 4)
+)
+proof_message = (
+    "SmithOS-Device-Enroll-v1:" + challenge_data["challenge_id"] + ":"
+    + hashlib.sha256(challenge_bytes).hexdigest() + ":"
+    + challenge_data["csr_thumbprint"]
+).encode()
+proof = base64.urlsafe_b64encode(provider.sign(proof_message)).rstrip(b"=").decode()
+device = fleet.complete_enrollment(
+    grant, challenge_id=challenge_data["challenge_id"], signature=proof,
+)
+authority = DeviceCertificateAuthority(
+    certificate_db, fleet, issuer,
+    clock=lambda: datetime.now(timezone.utc),
+)
+issued_result = authority.issue(device["device_id"])
+issued = x509.load_pem_x509_certificate(issued_result.certificate_pem.encode("ascii"))
+assert len(issued.extensions) == 7
+assert issued.subject.rfc4514_string() == "CN=SmithOS Device " + device["device_id"]
 ca_certificate.public_key().verify(
     issued.signature, issued.tbs_certificate_bytes,
-    ec.ECDSA(issued.signature_hash_algorithm))
-assert issued.public_key().public_bytes(
-    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-) == device_spki
+    ec.ECDSA(issued.signature_hash_algorithm),
+)
+fleet.transition_device(admin, device["device_id"], "active")
+authenticated = authority.authenticate(issued_result.certificate_pem)
+assert authenticated.device_id == device["device_id"]
+assert authenticated.tenant_id == "tenant-softhsm"
 
-print("OpenSSL 3 PKCS#11 SoftHSM device-key CSR/mTLS and opaque CA issuer signing passed")
+# A token signing failure during renewal must leave the existing certificate active.
+original_sign = ca_provider.sign
+def fail_sign(_message):
+    raise RuntimeError("simulated_token_failure")
+ca_provider.sign = fail_sign
+try:
+    try:
+        authority.renew(device["device_id"], issued_result.fingerprint_sha256)
+        raise AssertionError("renewal unexpectedly succeeded")
+    except CertificateDenied:
+        pass
+finally:
+    ca_provider.sign = original_sign
+import sqlite3
+with sqlite3.connect(certificate_db) as db:
+    rows = db.execute(
+        "SELECT fingerprint,status FROM device_certificates WHERE device_id=?",
+        (device["device_id"],),
+    ).fetchall()
+assert rows == [(issued_result.fingerprint_sha256, "active")], rows
+
+print("Full DeviceCertificateAuthority issuance, activation, authentication and failed-renewal safety passed with SoftHSM")
 PY
