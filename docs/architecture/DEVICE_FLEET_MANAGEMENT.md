@@ -442,3 +442,27 @@ Do not configure endpoint agents to call these paths until a separately
 reviewed Gateway signer integration and public route are deployed. The current
 client test uses a fake transport and software test key; it does not establish
 production CA, TPM, or end-to-end deployment readiness.
+
+## 18. Certificate delivery WSGI API boundary
+
+`DeviceCertificateDeliveryAPI` implements the two proof-gated POST routes
+and is optionally routable through `SCIMMountedApplication`. It returns
+certificate material only after the authority verifies the device's signed
+challenge. Responses are non-cacheable, request bodies are bounded, duplicate
+JSON keys are rejected, and unknown fields or methods are denied.
+
+The authority currently permits at most five outstanding, unconsumed delivery
+challenges per device. This is a persistent per-device concurrency bound, not
+a complete abuse-control system: it does not rate-limit by source network,
+protect against distributed request floods, or replace edge/WAF controls.
+Production deployments must add infrastructure-level rate limits and
+monitoring.
+
+The WSGI production factory deliberately does not construct or mount this API.
+It only constructs the read-only verifier when the CA certificate path is
+configured. No production signer configuration, HSM/KMS integration, or
+certificate-issuing endpoint is enabled by this change. The API must only be
+mounted by an explicitly configured deployment that injects an approved
+`DeviceCertificateAuthority` backed by a production signer. The endpoint
+routes do not require a browser session because the certificate delivery
+challenge is authenticated by device-key proof, not a user session.
