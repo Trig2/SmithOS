@@ -218,7 +218,7 @@ def create_application():
         if ca_certificate_path is not None:
             ca_certificate = _read_root_ca_certificate(Path(ca_certificate_path))
             verifier = DeviceCertificateVerifier(
-                state_dir / "device-certificates.sqlite3", fleet_service, ca_certificate,
+                state_dir / "certificates.sqlite3", fleet_service, ca_certificate,
             )
             inventory_api = FleetInventoryAPI(fleet_service, verifier)
         route_permissions.update(FleetAdminAPI.ADMIN_PERMISSIONS)
