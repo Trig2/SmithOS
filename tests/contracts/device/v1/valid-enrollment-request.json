@@ -1,0 +1,9 @@
+{
+  "schema_version":"1.0",
+  "enrollment_grant":"sos_enroll_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+  "platform":"smithos-linux",
+  "device_key_csr":"-----BEGIN CERTIFICATE REQUEST-----\nMIIB...bounded-test-fixture...\n-----END CERTIFICATE REQUEST-----",
+  "agent_version":"0.1.0",
+  "device_label":"build-node-01",
+  "capabilities":["inventory.read","policy.receive"]
+}
