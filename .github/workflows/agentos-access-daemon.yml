@@ -1,0 +1,32 @@
+name: Agent OS Access Daemon
+
+on:
+  pull_request:
+    paths:
+      - 'agent-os/access/**'
+      - 'systemd/**'
+      - 'packaging/**'
+      - 'tests/agent_os/**'
+      - '.github/workflows/agentos-access-daemon.yml'
+  push:
+    branches:
+      - 'runtime/**'
+    paths:
+      - 'agent-os/access/**'
+      - 'systemd/**'
+      - 'packaging/**'
+      - 'tests/agent_os/**'
+      - '.github/workflows/agentos-access-daemon.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  daemon-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Access Service, IPC, and daemon tests
+        run: |
+          PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/access -v
+          PYTHONPATH=agent-os/access python3 -m unittest discover -s tests/agent_os/daemon -v
