@@ -66,6 +66,17 @@ if [ "$probe_status" -ne 0 ]; then
   echo "PKCS#11 provider diagnostic (PIN value omitted):"
   sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/provider-diagnostic.log"
 fi
+set +e
+openssl req -new -provider-path "$(dirname "$provider_module")" -provider default -provider pkcs11 \
+  -key "pkcs11:token=SmithOS;object=smithos-device;type=private;pin-source=file://$tmp/credentials/pkcs11-pin" \
+  -subj "/CN=SmithOS Device softhsm-ci" -out "$tmp/direct-request.pem" -outform PEM \
+  2>"$tmp/request-diagnostic.log"
+request_status=$?
+set -e
+if [ "$request_status" -ne 0 ]; then
+  echo "CSR provider diagnostic (PIN value omitted):"
+  sed -E 's/(pin-value=)[^; ]+/\\1[REDACTED]/g' "$tmp/request-diagnostic.log"
+fi
 PYTHONPATH=agent-os/fleet python3 - "$tmp" "$provider_module" <<'PY'
 import sys
 from datetime import datetime, timedelta, timezone
